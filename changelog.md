@@ -4,6 +4,26 @@
 
 ---
 
+## [v4.0.5 — Finestra Desktop Dedicata su PC & Aggiornamento Rapido 1-Click] — 21 Novembre 2026
+
+### Finestra Desktop Dedicata su PC (`sources/manager.py`, `sources/release_manager.py`, `sources/ui.html`)
+* **Finestra Nativa Qt6 (`PySide6.QtWebEngineWidgets` / `PyQt6`):**
+  * Su PC Bazzite, BSM non si apre più in una scheda del browser generico ma in una **finestra desktop dedicata** con titolo `Bazzite Shortcuts Manager 4.0.5`, icona ufficiale (`assets/bsm-icon.png`), `DesktopFileName` / `StartupWMClass=bazzite-shortcuts-manager` integrati con KDE Plasma, tema scuro nativo (`#10141c`), accesso diretto agli appunti di sistema e finestra di dialogo KDE nativa per il salvataggio dei PDF e dei profili esportati.
+  * Chiudendo la finestra con la `X` o cliccando **Exit manager**, il server locale `127.0.0.1` termina automaticamente senza lasciare processi in background.
+  * Aggiunto fallback automatico in modalità finestra standalone (`--app=URL`) per browser Chromium/Chrome/Brave (nativi o Flatpak) e opzione CLI `--browser` qualora si volesse forzare l'apertura nel browser di sistema.
+
+### Aggiornamento Semplificato per Chi Ha Già BSM Installato (`sources/update_install.py`, `sources/manager.py`, `sources/ui.html`, `build_release.py`)
+* **Aggiornamento 1-Click senza selezionare file (`/api/update/self`):**
+  * Aprendo il nuovo `bazzite-shortcuts-manager-4.0.5.pyz` su un PC con una versione precedente installata, compare subito un banner **1-Click Update Available** in **Overview** (e il pulsante dedicato in **Install & updates**) per aggiornare l'app KDE permanente e tutti i componenti installati con un solo clic.
+* **Supporto sia `.zip` che `.pyz` nell'Update Manager:**
+  * Il selettore file in **Install & updates → Update the complete Manager** accetta ora sia il pacchetto `bsm-4.0.5.zip` (incluso direttamente anche nel repository GitHub) sia l'eseguibile `bazzite-shortcuts-manager-4.0.5.pyz`.
+* **Aggiornamento da Terminale in 1 comando:**
+  * Aggiunti i comandi `./bazzite-shortcuts-manager-4.0.5.pyz --update` e `python3 build_release.py --install`.
+* **Eliminazione richieste `sudo` ridondanti in aggiornamento (`install-components.py`, `decky_installer.py`):**
+  * Durante `--upgrade`, se i file di sistema (`keyboard_hotkeys.py`, regole `sudoers` e file runtime del plugin Decky) sono già installati e invariati, non viene richiesta inutilmente la password `sudo`.
+
+---
+
 ## [v4.0.4 — Setup Repository Git & Sorgenti in Chiaro] — 21 Novembre 2026
 
 ### Novità Architetturali & Collaborazione Git

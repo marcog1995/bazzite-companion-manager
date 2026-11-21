@@ -2,13 +2,13 @@
 
 > [!IMPORTANT]
 > **Nota per l'IA (Antigravity / Nuove Chat):**
-> Leggi questo file all'inizio di ogni nuova conversazione per avere il quadro completo dell'architettura di **Bazzite Shortcuts Manager (BSM v4.0.4+)**, delle scelte progettuali prese finora, di come sono organizzati i sorgenti nella cartella `sources/` e di come compilare il pacchetto `.pyz` e lo `.zip` di release.
+> Leggi questo file all'inizio di ogni nuova conversazione per avere il quadro completo dell'architettura di **Bazzite Shortcuts Manager (BSM v4.0.5+)**, delle scelte progettuali prese finora, di come sono organizzati i sorgenti nella cartella `sources/` e di come compilare il pacchetto `.pyz` e lo `.zip` di release.
 
 ---
 
 ## 1. Stato Attuale del Progetto & Scelte Prese
 
-* **Nome Progetto:** **Bazzite Shortcuts Manager (BSM)** — Versione attuale: **`4.0.4`** (`org.bazzite.ShortcutsManager`).
+* **Nome Progetto:** **Bazzite Shortcuts Manager (BSM)** — Versione attuale: **`4.0.5`** (`org.bazzite.ShortcutsManager`).
 * **Scopo:** Gestore unificato per **Bazzite Linux** (KDE Plasma Desktop + Steam Game Mode) che permette di configurare e sincronizzare scorciatoie da **Controller** (`Steam Controller`, `DualSense`, `DualShock 4`, `Xbox`), **Tastiera**, **Alias SSH** (`~/.local/share/bazzite-shortcuts-manager/bin/bsm-action`), **Plugin Decky Loader** e interfaccia **LAN Web** (`http://<IP_PC>:8765`).
 * **Decisione sull'App Mobile (Archiviata/Scartata):**
   * Era stata valutata e testata un'app Android nativa separata, ma è stata **scartata** di comune accordo perché superflua e troppo complessa da mantenere rispetto alle funzioni già integrate in BSM (**LAN Web `mobile.html` sulla porta `:8765`**, **Plugin Decky** in Game Mode e **Scorciatoie Controller**).
@@ -18,21 +18,21 @@
 
 ---
 
-## 2. Struttura della Cartella `bsm-4.0.4` (Repository Git)
+## 2. Struttura della Cartella `bsm-4.0.5` (Repository Git)
 
 Per permettere a più sviluppatori (Alberto e il suo amico) e all'IA di lavorare insieme con **Git / GitHub** vedendo le modifiche riga per riga (diff), l'archivio eseguibile `.pyz` è stato estratto in chiaro nella sottocartella **`sources/`**:
 
 ```text
 mughen/
-├── bsm-4.0.4.zip                              # Pacchetto ZIP di release pronto per l'Update Manager di BSM
+├── bsm-4.0.5.zip                              # Pacchetto ZIP di release pronto per l'Update Manager di BSM
 ├── guida_progetto_e_git.md                    # Copia di questa guida nella cartella principale mughen
-└── bsm-4.0.4/                                 # <-- REPOSITORY GIT PRINCIPALE
+└── bsm-4.0.5/                                 # <-- REPOSITORY GIT PRINCIPALE
     ├── .git/                                  # Repository Git inizializzato (branch: main)
     ├── .gitignore
     ├── guida_progetto_e_git.md                # Questa guida (contesto IA + manuale Git)
     ├── build_release.py                       # Script che ricompila il .pyz e lo .zip a partire da sources/
     ├── canonical_pyz_paths.json               # Mappa dei percorsi case-sensitive ufficiali dentro il .pyz
-    ├── bazzite-shortcuts-manager-4.0.4.pyz    # Eseguibile Python zipapp compilato
+    ├── bazzite-shortcuts-manager-4.0.5.pyz    # Eseguibile Python zipapp compilato
     ├── readme.md                              # Readme utente della release
     ├── assets/bsm-icon.png                    # Icona ufficiale BSM
     ├── documentation/                         # Guide utente Markdown (controllers, decky, lan_web, ssh, ecc.)
@@ -72,7 +72,7 @@ mughen/
    ```bash
    python3 sources/__main__.py
    ```
-3. **Per ricompilare e verificare `bazzite-shortcuts-manager-4.0.4.pyz` e `../bsm-4.0.4.zip`:**
+3. **Per ricompilare e verificare `bazzite-shortcuts-manager-4.0.5.pyz` e `../bsm-4.0.5.zip`:**
    ```bash
    python3 build_release.py
    ```
@@ -85,16 +85,16 @@ mughen/
 
 ## 4. Come Metterlo su GitHub e Lavorarci in Due col tuo Amico
 
-Il repository Git locale dentro `bsm-4.0.4` è **già inizializzato e pronto con il primo commit** (`branch: main`).
+Il repository Git locale dentro `bsm-4.0.5` è **già inizializzato e pronto con il primo commit** (`branch: main`).
 
 ### Passo A — Collegarlo al tuo GitHub (una sola volta)
 1. Vai su **[github.com/new](https://github.com/new)** col tuo account **`AlbiB97`**.
 2. Come **Repository name** scrivi: `bazzite-shortcuts-manager`
 3. Scegli **Private** (così non compare sul tuo portfolio pubblico finché non lo vorrai tu) e **NON** spuntare *"Add a README file"*.
 4. Clicca **Create repository**.
-5. Apri **Konsole** nella cartella `bsm-4.0.4` (o dillo all'IA in chat!) ed esegui:
+5. Apri **Konsole** nella cartella `bsm-4.0.5` (o dillo all'IA in chat!) ed esegui:
    ```bash
-   cd "/run/media/Albus/4C5AEBDD5AEBC236/d-bazzite/progetti antigravity/mughen/bsm-4.0.4"
+   cd "/run/media/Albus/4C5AEBDD5AEBC236/d-bazzite/progetti antigravity/mughen/bsm-4.0.5"
    git remote add origin git@github.com:AlbiB97/bazzite-shortcuts-manager.git
    git push -u origin main
    ```
@@ -124,5 +124,5 @@ Il repository Git locale dentro `bsm-4.0.4` è **già inizializzato e pronto con
 Quando apri una nuova chat su Antigravity, incolla semplicemente questa frase:
 
 ```text
-Leggi il file "/run/media/Albus/4C5AEBDD5AEBC236/d-bazzite/progetti antigravity/mughen/bsm-4.0.4/guida_progetto_e_git.md" per avere tutto il contesto sul progetto Bazzite Shortcuts Manager (BSM), la struttura dei sorgenti in sources/ e lo script build_release.py.
+Leggi il file "/run/media/Albus/4C5AEBDD5AEBC236/d-bazzite/progetti antigravity/mughen/bsm-4.0.5/guida_progetto_e_git.md" per avere tutto il contesto sul progetto Bazzite Shortcuts Manager (BSM), la struttura dei sorgenti in sources/ e lo script build_release.py.
 ```

@@ -16,7 +16,7 @@ import stat
 import tempfile
 import zipfile
 
-VERSION = '4.0.4'
+VERSION = '4.0.5'
 APP_ID = 'org.bazzite.ShortcutsManager'
 APP_DIR = Path.home()/'.local/opt/bazzite-shortcuts-manager'
 APP_FILE = APP_DIR/'Bazzite-Shortcuts-Manager.pyz'
@@ -347,6 +347,7 @@ def install_launcher(pyz):
         'Comment=Configure Bazzite actions and shortcuts\n'
         f'Exec=python3 "{executable}"\nIcon={icon_name}\n'
         'Terminal=false\nCategories=Utility;Settings;\n'
+        'StartupWMClass=bazzite-shortcuts-manager\n'
         'X-Bazzite-Shortcuts-Manager=true\n')
     _atomic_bytes(DESKTOP_FILE,desktop.encode('utf-8'))
     # Check the actual installed application, desktop entry, and icon before

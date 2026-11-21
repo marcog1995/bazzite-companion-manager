@@ -20,6 +20,12 @@ def main():
     if os.geteuid() == 0:
         raise SystemExit('Run Bazzite Shortcuts Manager as a regular desktop user, not root.')
     app=Path(sys.argv[0]).expanduser().resolve()
+    if app.name == '__main__.py' and (app.parent/'manager.py').is_file():
+        candidates=sorted(app.parent.parent.glob('bazzite-shortcuts-manager-*.pyz'))
+        if candidates:
+            os.environ['BSM_SOURCE_PYZ']=str(candidates[-1])
+        runpy.run_path(str(app.parent/'manager.py'),run_name='__main__')
+        return
     release_manager.inspect_pyz(app)
     os.environ['BSM_SOURCE_PYZ']=str(app)
     fingerprint=hashlib.sha256(app.read_bytes()).hexdigest()[:18]

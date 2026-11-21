@@ -106,12 +106,17 @@ def build_pyz(version: str) -> Path:
     pyz_out = HERE / f"bazzite-shortcuts-manager-{version}.pyz"
     pyz_out.write_bytes(pyz_bytes)
     pyz_out.chmod(0o755)
+    for old_pyz in HERE.glob("bazzite-shortcuts-manager-*.pyz"):
+        if old_pyz != pyz_out and old_pyz.is_file() and not old_pyz.is_symlink():
+            old_pyz.unlink(missing_ok=True)
     return pyz_out
 
 
 def build_release_zip(version: str, pyz_path: Path) -> Path:
-    zip_out = HERE.parent / f"bsm-{version}.zip"
-    with zipfile.ZipFile(zip_out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    import shutil
+    repo_zip = HERE / f"bsm-{version}.zip"
+    parent_zip = HERE.parent / f"bsm-{version}.zip"
+    with zipfile.ZipFile(repo_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.write(pyz_path, f"Bazzite-Shortcuts-Manager-{version}.pyz")
         readme = HERE / "readme.md"
         if readme.is_file():
@@ -126,7 +131,12 @@ def build_release_zip(version: str, pyz_path: Path) -> Path:
                     if item.is_file():
                         rel = item.relative_to(HERE).as_posix()
                         zf.write(item, rel)
-    return zip_out
+    shutil.copy2(repo_zip, parent_zip)
+    for folder, keep in ((HERE, repo_zip), (HERE.parent, parent_zip)):
+        for old_zip in folder.glob("bsm-*.zip"):
+            if old_zip != keep and old_zip.is_file() and not old_zip.is_symlink():
+                old_zip.unlink(missing_ok=True)
+    return repo_zip
 
 
 def verify_build(pyz_path: Path, zip_path: Path) -> dict:
@@ -141,6 +151,7 @@ def verify_build(pyz_path: Path, zip_path: Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build BSM .pyz and release .zip from unpacked src/")
     ap.add_argument("--version", help="Aggiorna la versione (es. 4.0.5) prima di compilare")
+    ap.add_argument("--install", action="store_true", help="Aggiorna anche l'installazione locale di BSM sul PC")
     args = ap.parse_args()
 
     if not SRC_DIR.is_dir():
@@ -157,6 +168,10 @@ def main() -> int:
     print(f"OK! BSM v{version} compilato e verificato con successo:")
     print(f"  - Eseguibile PYZ: {pyz_path} (SHA-256: {verified['pyz']['sha256'][:12]}...)")
     print(f"  - Release ZIP:    {zip_path} ({verified['zip']['size']} bytes)")
+    if args.install:
+        import update_install  # type: ignore
+        print(f"\n=== Aggiornamento installazione locale a BSM v{version} ===")
+        update_install.apply(pyz_path, "manager")
     return 0
 
 

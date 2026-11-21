@@ -133,12 +133,33 @@ def restart_loader():
     return 'Plugin installed; start Decky Loader to load it'
 
 
-def install():
+def install(upgrade=False):
     if os.geteuid()==0:
         raise ValueError('Launch installation as your desktop user, not root')
     ok,message=ready_backend()
     if not ok:raise ValueError(message)
     validate_target()
+    runtime_files=('plugin.json', 'main.py', 'bridge.py', 'dist/index.js', 'README.md', 'LICENSE')
+    if upgrade and DEST.is_dir() and all(
+            (DEST/name).is_file() and not (DEST/name).is_symlink() and sha(DEST/name)==sha(SOURCE/name)
+            for name in runtime_files):
+        pkg_dest=DEST/'package.json'
+        pkg_src=SOURCE/'package.json'
+        if pkg_dest.is_file() and not pkg_dest.is_symlink() and sha(pkg_dest)!=sha(pkg_src):
+            if os.access(pkg_dest,os.W_OK):
+                pkg_dest.write_bytes(pkg_src.read_bytes())
+            elif subprocess.run(['sudo','-n','true'],capture_output=True).returncode==0:
+                subprocess.run(['sudo','install','-m','0644',str(pkg_src),str(pkg_dest)],check=False)
+        manifest=CONF/'components.json'
+        try:
+            data=json.loads(manifest.read_text(encoding='utf-8')) if manifest.is_file() else {}
+            if not isinstance(data,dict):data={}
+            data['components']=sorted(set(data.get('components',[]))|{'decky'})
+            manifest.write_text(json.dumps(data,indent=2)+'\n',encoding='utf-8')
+        except (OSError, ValueError, TypeError):
+            pass
+        print('Decky plugin runtime files already up to date; shared backend updated to '+VERSION+'.')
+        return
     # Decky generally owns its plugins directory as root. Request sudo only
     # when the destination cannot be modified by the desktop user.
     plugins=PLUGINS
@@ -219,6 +240,7 @@ def main():
     parser=argparse.ArgumentParser(description='Install the bundled Decky plugin')
     parser.add_argument('--dry-run',action='store_true')
     parser.add_argument('--uninstall',action='store_true')
+    parser.add_argument('--upgrade',action='store_true')
     args=parser.parse_args()
     if args.uninstall:
         if args.dry_run:raise ValueError('Choose either --dry-run or --uninstall')
@@ -236,7 +258,7 @@ def main():
         print('SHARED RUNTIME: the same installation will update the core and both controller readers first.')
         print('PREVIEW ONLY: no Decky files or services changed.')
     else:
-        install()
+        install(upgrade=args.upgrade)
     return 0
 
 if __name__=='__main__':

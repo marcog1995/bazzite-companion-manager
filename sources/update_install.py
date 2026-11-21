@@ -87,22 +87,35 @@ def current_minimum():
         release.version_tuple(recorded)
         candidates.append(recorded)
     except (OSError,ValueError):pass
-    return max(candidates,key=release.version_tuple) if candidates else release.VERSION
+    return min(candidates,key=release.version_tuple) if candidates else release.VERSION
+
+
+def inspect_package(path):
+    """Accept either a complete release ZIP or a verified Manager PYZ."""
+    path=Path(path)
+    try:
+        return {**release.inspect_archive(path),'kind':'zip'}
+    except ValueError as zip_err:
+        try:
+            meta=release.inspect_pyz(path)
+            return {**meta,'kind':'pyz','member':path.name,'size':path.stat().st_size}
+        except (ValueError,OSError):
+            raise zip_err
 
 
 def preview(path,mode):
     if mode!='manager':raise ValueError('Only full Manager updates are supported')
-    info=release.inspect_archive(path)
+    info=inspect_package(path)
     current=current_minimum()
     incoming=release.version_tuple(info['version'])
     comparison=(incoming>release.version_tuple(current)) - (incoming<release.version_tuple(current))
     if incoming<release.version_tuple(release.VERSION):
-        raise ValueError('The ZIP is older than the Manager currently running ('+release.VERSION+').')
-    if comparison<=0:
-        raise ValueError('The selected release must be newer than the installed Manager/components ('+current+').')
+        raise ValueError('The selected package is older than the Manager currently running ('+release.VERSION+').')
+    if comparison<0:
+        raise ValueError('The selected release must not be older than the installed Manager/components ('+current+').')
     parts=installed_components()
     return {'version':info['version'],'currentVersion':current,'scope':'manager',
-            'fullUpdate':True,'components':parts,
+            'fullUpdate':True,'components':parts,'kind':info.get('kind','zip'),
             'description':'Complete Manager update: update the permanent KDE app and every installed component, including installed Decky and LAN Web.'}
 
 
@@ -117,7 +130,12 @@ def apply(package,mode,restart_port=0,restart_secret="",restart_token=""):
     with tempfile.TemporaryDirectory(prefix='bsm-release-') as workspace:
         directory=Path(workspace)
         candidate=directory/'candidate.pyz'
-        release.extract_app_from_archive(package,candidate)
+        if plan.get('kind')=='pyz':
+            import shutil
+            shutil.copyfile(package,candidate)
+            release.inspect_pyz(candidate)
+        else:
+            release.extract_app_from_archive(package,candidate)
         source=directory/'source'
         release.extract_payload(candidate,source)
         # Keep the currently working KDE launch target in place until all
@@ -135,7 +153,7 @@ def apply(package,mode,restart_port=0,restart_secret="",restart_token=""):
                     subprocess.run(['bash',str(source/'Bazzite-Complete/Bazzite-Controller-Shortcuts/install.sh'),'--upgrade'],check=True)
                 if 'decky' in parts:
                     print('\n=== Update installed Decky plugin ===',flush=True)
-                    subprocess.run([sys.executable,str(source/'decky_installer.py')],check=True)
+                    subprocess.run([sys.executable,str(source/'decky_installer.py'),'--upgrade'],check=True)
             print('\n=== Install/update permanent KDE application ===',flush=True)
             installed=release.install_launcher(candidate)
             print(installed['path'],flush=True)

@@ -28,9 +28,9 @@ Queste istruzioni sono **sempre attive** per qualsiasi conversazione avviata in 
 > **NON modificare mai direttamente il file binario `.pyz` senza passare da `sources/`!**
 
 1. **Cartella del Repository Git:**
-   `/run/media/Albus/4C5AEBDD5AEBC236/d-bazzite/progetti antigravity/mughen/bsm-4.0.4`
+   `/run/media/Albus/4C5AEBDD5AEBC236/d-bazzite/progetti antigravity/mughen/bsm-4.0.5`
 2. **Sorgenti in chiaro (`sources/`):**
-   Tutti i file sorgente che compongono l'eseguibile `.pyz` si trovano dentro `bsm-4.0.4/sources/`:
+   Tutti i file sorgente che compongono l'eseguibile `.pyz` si trovano dentro `bsm-4.0.5/sources/`:
    * `sources/__main__.py` — Entrypoint dell'app desktop
    * `sources/manager.py` — Logica principale, API, cataloghi azioni, gestione controller/tastiera/alias
    * `sources/ui.html` — Interfaccia grafica desktop (KDE)
@@ -51,9 +51,9 @@ Queste istruzioni sono **sempre attive** per qualsiasi conversazione avviata in 
 Ogni volta che completi una modifica al codice o alla documentazione di BSM, **DEVI eseguire tutti i seguenti passaggi in ordine**:
 
 1. **Sincronizzazione iniziale (se si inizia una nuova sessione di lavoro):**
-   * Esegui `git pull --rebase` dentro `bsm-4.0.4` per scaricare eventuali modifiche fatte dal collaboratore su GitHub.
+   * Esegui `git pull --rebase` dentro `bsm-4.0.5` per scaricare eventuali modifiche fatte dal collaboratore su GitHub.
 2. **Compilazione e Verifica del Pacchetto (`.pyz` e `.zip`):**
-   * Dalla cartella `bsm-4.0.4`, esegui:
+   * Dalla cartella `bsm-4.0.5`, esegui:
      ```bash
      /usr/bin/python3 build_release.py
      ```

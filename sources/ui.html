@@ -87,6 +87,7 @@
 <main class="content">
 <input type="file" id="configurationFileInput" accept=".json,application/json" hidden>
 <section class="view visible" id="overview"><div class="topline"><div><h2>Shortcuts Manager</h2><p class="lead">Configure shortcuts for controllers, keyboard and SSH.</p></div><span class="chip">Local only · 127.0.0.1</span></div>
+<div id="selfUpdateBanner" class="panel" style="border-color:#658ed0;background:#1e2b3e" hidden><div class="topline"><div><h3 style="margin:0 0 4px">1-Click Update Available</h3><p class="mini-note" id="selfUpdateBannerText" style="margin:0">Update the permanent KDE application and all installed components to this version while keeping your settings.</p></div><button class="btn primary" id="overviewSelfUpdate" type="button">Update Installed Manager Now</button></div></div>
 <div id="overview-stats" class="stats"></div>
 <div class="grid2"><div class="panel"><h3>Quick start</h3><p>Install the components you need, then choose an action and assign a shortcut.</p><div class="controls"><button class="btn primary" data-goto="install">Install components</button><button class="btn" data-goto="screens">Configure displays</button><button class="btn warning" id="overviewReset">Cleanup &amp; Restore</button></div></div><div class="panel"><h3>Important</h3><p>Saving a shortcut does not run it. Applying a display profile or running an action requires your confirmation where shown.</p></div></div>
 <div class="panel"><div class="topline"><h3>System services</h3><div class="controls"><button class="btn tiny" id="refreshState">Refresh</button><button class="btn tiny warning" id="restartManagedServices">Restart All Managed Services</button></div></div><div id="overview-services" class="stats"></div><p class="mini-note">Restarts installed Manager services and clears start-limit errors. Disabled services stay off.</p></div></section>
@@ -98,9 +99,9 @@
   <p class="mini-note" id="kdeInstallDetails">Installed app: ~/.local/opt/bazzite-shortcuts-manager/Bazzite-Shortcuts-Manager.pyz · KDE menu: search for Bazzite Shortcuts Manager. If it does not appear, use Refresh KDE Menu.</p>
 </div>
 <div class="panel"><h3>Update the complete Manager</h3>
-  <p class="mini-note">Select a newer complete Manager <strong>ZIP</strong>. The update refreshes all installed components, including Decky and LAN Web, while keeping your settings. Use only trusted release files.</p>
-  <input type="file" id="managerUpdateZip" accept=".zip,application/zip" hidden>
-  <div class="controls"><button class="btn" id="chooseManagerUpdate">Choose Manager Update ZIP…</button><button class="btn primary" id="applyManagerUpdate" disabled>Install Manager Update</button></div>
+  <p class="mini-note">Update in 1 click directly from this running package, or select a newer Manager <strong>ZIP / PYZ</strong> file. The update refreshes all installed components, including Decky and LAN Web, while keeping your settings.</p>
+  <input type="file" id="managerUpdateZip" accept=".zip,.pyz,application/zip,application/octet-stream" hidden>
+  <div class="controls"><button class="btn primary" id="selfUpdateNow" type="button" hidden>Update Installed Manager (1-Click)</button><button class="btn" id="chooseManagerUpdate">Choose Release ZIP / PYZ…</button><button class="btn primary" id="applyManagerUpdate" disabled>Install Selected Update</button></div>
   <pre id="managerUpdatePreview" hidden></pre>
   <p class="mini-note">Follow the result in Konsole. The Manager reloads after a successful update. Reboot if Bazzite requests it for system packages.</p>
 </div>
@@ -311,7 +312,7 @@ function updatePreferredControllerUI(s){
   controllerPreferenceInitialized=true;
  }
 }
-async function loadState(){const s=await api('/api/state');updateNavigation(s);updatePreferredControllerUI(s);if($('runningVersion'))$('runningVersion').textContent=s.version;if($('installedAppVersion'))$('installedAppVersion').textContent=s.application?.version||'Not installed';if($('kdeLauncherState'))$('kdeLauncherState').textContent=s.application?.installed?'Installed (menu entry registered)':'Not installed';if($('uninstallDecky'))$('uninstallDecky').disabled=!s.components?.decky;let names={'core':'Toolkit','controllers':'Controller Support'}; $('overview-stats').innerHTML=Object.keys(s.installed).map(k=>`<div class="stat"><b class="${s.installed[k]?'success':'dim'}">${s.installed[k]?'Installed':'Not installed'}</b><span>${names[k]}</span></div>`).join('');document.querySelectorAll('[data-installed]').forEach(el=>{const found=el.dataset.installed==='controllers'?Boolean(s.installed?.controllers):Boolean(s.components?.[el.dataset.installed]);el.textContent=found?'Installed':'Not installed';el.classList.toggle('installed',found)});$('overview-services').innerHTML=Object.entries(s.services).length?Object.entries(s.services).map(([k,v])=>`<div class="stat"><b class="${v==='active'?'success':'dim'}" style="font-size:16px">${esc(v)}</b><span>${esc(k)}</span></div>`).join(''):'<div class="empty">No installed services detected yet.</div>'; }
+async function loadState(){const s=await api('/api/state');updateNavigation(s);updatePreferredControllerUI(s);if($('runningVersion'))$('runningVersion').textContent=s.version;if($('installedAppVersion'))$('installedAppVersion').textContent=s.application?.version||(s.installedCoreVersion?s.installedCoreVersion+' (core only)':'Not installed');if($('kdeLauncherState'))$('kdeLauncherState').textContent=s.application?.installed?'Installed (menu entry registered)':'Not installed';if($('uninstallDecky'))$('uninstallDecky').disabled=!s.components?.decky;if($('selfUpdateBanner')){$('selfUpdateBanner').hidden=!s.needsSelfUpdate;if(s.needsSelfUpdate)$('selfUpdateBannerText').textContent=`Installed version (${s.application?.version||s.installedCoreVersion||'older'}) can be updated to v${s.version} in 1 click, preserving all settings.`;}if($('selfUpdateNow')){$('selfUpdateNow').hidden=!s.canSelfUpdate;$('selfUpdateNow').textContent=s.needsSelfUpdate?`Update Installed Manager to v${s.version} (1-Click)`:`Refresh Installed Manager (v${s.version})`;}let names={'core':'Toolkit','controllers':'Controller Support'}; $('overview-stats').innerHTML=Object.keys(s.installed).map(k=>`<div class="stat"><b class="${s.installed[k]?'success':'dim'}">${s.installed[k]?'Installed':'Not installed'}</b><span>${names[k]}</span></div>`).join('');document.querySelectorAll('[data-installed]').forEach(el=>{const found=el.dataset.installed==='controllers'?Boolean(s.installed?.controllers):Boolean(s.components?.[el.dataset.installed]);el.textContent=found?'Installed':'Not installed';el.classList.toggle('installed',found)});$('overview-services').innerHTML=Object.entries(s.services).length?Object.entries(s.services).map(([k,v])=>`<div class="stat"><b class="${v==='active'?'success':'dim'}" style="font-size:16px">${esc(v)}</b><span>${esc(k)}</span></div>`).join(''):'<div class="empty">No installed services detected yet.</div>'; }
 async function refreshLan(){
  const info=await api('/api/lan/info');
  const el=$('lanStatus');
@@ -439,7 +440,7 @@ async function selectManagerRelease(){
  const epoch=installDraftEpoch;
  const input=$('managerUpdateZip');const chosen=input.files?.[0];if(!chosen)return;
  $('applyManagerUpdate').disabled=true;pendingManagerRelease=null;
- if(!/\.zip$/i.test(chosen.name))throw Error('Choose a .zip release package');
+ if(!/\.(zip|pyz)$/i.test(chosen.name))throw Error('Choose a .zip or .pyz release package');
  if(chosen.size<=0||chosen.size>24*1024*1024)throw Error('Package must be between 1 byte and 24 MiB');
  const response=await fetch('/api/update/upload?scope=manager',{
    method:'POST',headers:{'X-Bazzite-Token':TOKEN,'Content-Type':'application/zip'},body:chosen
@@ -450,6 +451,15 @@ async function selectManagerRelease(){
  output('managerUpdatePreview',`Selected: ${chosen.name}\nCurrent: ${result.currentVersion}\nRelease: ${result.version}\n\n${result.description}\n\nInstalled components to refresh: ${result.components.join(', ')||'(application only)'}\n\nNo changes have been made yet.`);
  input.value='';
 }
+async function triggerSelfUpdate(){
+ const currentVer=$('runningVersion')?.textContent||'this release';
+ if(!confirm(`Update the installed Manager and all installed components to v${currentVer}?\n\nExisting settings and service paths will be preserved.`))return;
+ const result=await api('/api/update/self',{confirmed:true});
+ notify(result.message+' Waiting for the updated Manager to restart.');
+ awaitUpdatedManager(result.plan?.version||currentVer);
+}
+if($('selfUpdateNow'))$('selfUpdateNow').onclick=()=>run(triggerSelfUpdate);
+if($('overviewSelfUpdate'))$('overviewSelfUpdate').onclick=()=>run(triggerSelfUpdate);
 $('chooseManagerUpdate').onclick=()=>$('managerUpdateZip').click();
 $('managerUpdateZip').onchange=()=>run(selectManagerRelease);
 $('applyManagerUpdate').onclick=()=>run(async()=>{
@@ -924,6 +934,6 @@ $('resetNow').onclick=()=>run(async()=>{
 $('runDiagnostic').onclick=()=>run(async()=>{const r=await api('/api/diagnose',{});output('diagnosticLog',r.output)});
 $('refreshDiagnosticState').onclick=()=>run(async()=>{await loadState();notify('Service status refreshed.');});
 document.querySelectorAll('[data-doc]').forEach(b=>b.onclick=()=>run(async()=>{let r=await api('/api/document',{key:b.dataset.doc});output('docLog',r.text)}));
-$('quit').onclick=()=>run(async()=>{if(!confirm('Close Bazzite Shortcuts Manager?'))return;await api('/api/stop',{});document.body.innerHTML='<main style="padding:4rem;color:white;font:20px system-ui">Manager closed. You can close this browser tab.</main>'});
+$('quit').onclick=()=>run(async()=>{if(!confirm('Close Bazzite Shortcuts Manager?'))return;await api('/api/stop',{});document.body.innerHTML='<main style="padding:4rem;color:white;font:20px system-ui">Manager closed. You can close this window.</main>';try{window.close()}catch(_){}});
 run(async()=>{await loadState();const state=await api('/api/state');if(!state.installed.core&&!state.installed.controllers)tab('install')});
 </script></body></html>

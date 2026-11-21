@@ -244,8 +244,9 @@ def setup_ssh(upgrade=False):
         sudo('systemctl','enable','--now','sshd.service')
     elif command_available('sshd'):
         print('SSH server package verified; existing SSH service state preserved on update.')
+        return
     else:print('NOTE: SSH server package staged; enable sshd after reboot.')
-    if shutil.which('firewall-cmd'):
+    if not upgrade and shutil.which('firewall-cmd'):
         active=subprocess.run(['systemctl','is-active','--quiet','firewalld.service']).returncode==0
         if active:
             query=subprocess.run(['sudo','firewall-cmd','--query-service=ssh'],capture_output=True).returncode
@@ -264,6 +265,19 @@ def setup_keyboard(upgrade=False):
     username=pwd.getpwuid(os.getuid()).pw_name
     if not re.fullmatch(r'[A-Za-z_][\w.-]*',username):raise ValueError('Unsupported user name')
     lib='/usr/local/libexec/bazzite-shortcuts-manager'
+    if upgrade:
+        target_py=Path(lib+'/keyboard_hotkeys.py')
+        unchanged=(target_py.is_file() and target_py.read_bytes()==(SRC/'root/keyboard_hotkeys.py').read_bytes())
+        for unit,action in [('bazzite-audio-hotkey','audio'),('bazzite-session-hotkey','plasma')]:
+            service=Path('/etc/systemd/system/'+unit+'.service')
+            rendered=(SRC/'services'/(unit+'.service.in')).read_text().replace('@USERNAME@',username)
+            drop=Path('/etc/systemd/system/'+unit+'.service.d/zzzz-bazzite-shortcuts.conf')
+            override=f'[Service]\nExecStart=\nExecStart=/usr/bin/python3 {lib}/keyboard_hotkeys.py {action} {username}\n'
+            unchanged=(unchanged and service.is_file() and service.read_text(errors='replace')==rendered
+                       and drop.is_file() and drop.read_text(errors='replace')==override)
+        if unchanged:
+            print('Keyboard services and listener already up to date; preserved on update.')
+            return
     sudo('install','-d','-m','0755',lib)
     sudo('install','-m','0755',SRC/'root/keyboard_hotkeys.py',lib+'/keyboard_hotkeys.py')
     for unit,action in [('bazzite-audio-hotkey','audio'),('bazzite-session-hotkey','plasma')]:
@@ -294,9 +308,15 @@ def setup_keyboard(upgrade=False):
     else:
         sudo('systemctl','enable','--now',*units)
 
-def setup_power():
+def setup_power(upgrade=False):
     username=pwd.getpwuid(os.getuid()).pw_name
     target='/etc/sudoers.d/bazzite-shortcuts-power-'+username
+    if upgrade:
+        checks=[subprocess.run(['sudo','-n','-l','/usr/bin/systemctl',op],capture_output=True,text=True)
+                for op in ('poweroff','reboot','suspend')]
+        if all(c.returncode==0 for c in checks):
+            print('Power sudoers rule already active; preserved on update.')
+            return
     content=f'{username} ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot, /usr/bin/systemctl suspend\n'
     with tempfile.NamedTemporaryFile('w',delete=False) as f:
         f.write(content);tmp=f.name
@@ -305,10 +325,15 @@ def setup_power():
         sudo('install','-m','0440',tmp,target)
     finally:os.unlink(tmp)
 
-def setup_display_manager():
+def setup_display_manager(upgrade=False):
     """Grant exactly one noninteractive command. Only selected explicitly by user."""
     username=pwd.getpwuid(os.getuid()).pw_name
     if not re.fullmatch(r'[A-Za-z_][\w.-]*',username):raise ValueError('Unsupported user name')
+    if upgrade and (CONF/'display-manager-installed.json').is_file():
+        chk=subprocess.run(['sudo','-n','-l','/usr/bin/systemctl','restart','display-manager.service'],capture_output=True,text=True)
+        if chk.returncode==0:
+            print('Display Manager sudoers rule already active; preserved on update.')
+            return
     target='/etc/sudoers.d/bazzite-shortcuts-display-manager-'+username
     content=f'{username} ALL=(root) NOPASSWD: /usr/bin/systemctl restart display-manager.service\n'
     with tempfile.NamedTemporaryFile('w',delete=False) as f:
@@ -400,15 +425,15 @@ def main():
     essentials=['python3','systemctl','systemd-run','loginctl','sudo','visudo','konsole']
     if any(not command_available(c) for c in essentials):
         raise ValueError('Missing host prerequisite: '+', '.join(c for c in essentials if not command_available(c)))
-    # Stage missing host dependencies first. If rpm-ostree needs a reboot,
-    # keep user settings and existing services untouched until installation succeeds.
-    if pkgs:
+    # Stage missing host dependencies only on explicit component install,
+    # never block or force rpm-ostree layering during a Manager update (--upgrade).
+    if pkgs and not a.upgrade:
         if not shutil.which('rpm-ostree'):
             raise ValueError('rpm-ostree required for missing system packages')
         sudo('rpm-ostree','install',*pkgs)
         print('System packages staged. Reboot may be required to activate missing commands.')
-        if a.upgrade and any(not command_available(cmd) for comp in expanded for cmd in SYSTEM_COMMANDS.get(comp,{})):
-            raise ValueError('Missing dependencies staged with rpm-ostree. Reboot and repeat this update to finish without a partial deployment.')
+    elif pkgs and a.upgrade:
+        print('NOTE: optional host packages not present ('+', '.join(pkgs)+'); skipping rpm-ostree layering during Manager update.')
     installed=store_scripts(scripts)
     setup_shared_backend()
     for c in expanded:write_config(c)
@@ -435,8 +460,8 @@ def main():
         else:print('NOTE: ydotool not yet available, activate service after reboot.')
     if 'ssh' in expanded:setup_ssh(upgrade=a.upgrade)
     if 'lan-web' in expanded:setup_lan_service(upgrade=a.upgrade)
-    if 'power' in expanded:setup_power()
-    if 'display-manager' in expanded:setup_display_manager()
+    if 'power' in expanded:setup_power(upgrade=a.upgrade)
+    if 'display-manager' in expanded:setup_display_manager(upgrade=a.upgrade)
     if 'keyboard' in expanded:setup_keyboard(upgrade=a.upgrade)
     # Record only files this particular installer placed. Preserve installed components.
     manifest=CONF/'components.json'

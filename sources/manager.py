@@ -110,6 +110,15 @@ def installed_core():
     return (CONF/'version').is_file()
 
 
+def installed_core_version():
+    try:
+        v=(CONF/'version').read_text(encoding='utf-8').strip()
+        release_manager.version_tuple(v)
+        return v
+    except (OSError,ValueError):
+        return None
+
+
 def installed_universal():
     return ((BIN/'steam_hid.py').is_file() and
             (BIN/'bazzite-controller-gamepads.py').is_file() and
@@ -272,7 +281,17 @@ def selectable_actions():
 def response_state():
     path=Path('/usr/local/libexec/bazzite-shortcuts-manager/keyboard_hotkeys.py')
     hotkey_ready = path.exists() and 'CONFIGURABLE_HOTKEYS' in path.read_text(errors='replace')
-    return {'version':APP_VERSION,'application':release_manager.launcher_state(),
+    app_state=release_manager.launcher_state()
+    core_ver=installed_core_version()
+    source_pyz=os.environ.get('BSM_SOURCE_PYZ','')
+    can_self_update=bool(source_pyz and Path(source_pyz).is_file())
+    has_install=bool(installed_core() or app_state.get('installed'))
+    needs_self_update=bool(can_self_update and has_install and (
+        app_state.get('version')!=APP_VERSION or (installed_core() and core_ver!=APP_VERSION)))
+    return {'version':APP_VERSION,'application':app_state,
+            'installedCoreVersion':core_ver,
+            'canSelfUpdate':can_self_update,
+            'needsSelfUpdate':needs_self_update,
             'installed':{'core':installed_core(), 'controllers':installed_universal()},
             'components':installed_components(),
             'preferredController':preferred_controller(),
@@ -1530,6 +1549,41 @@ def install_kde_launcher():
     return release_manager.install_launcher(source)
 
 
+def start_self_update(http,confirmed):
+    """One-click full update directly from the currently running Manager PYZ."""
+    if confirmed is not True:
+        raise ValueError('Confirm the Manager update')
+    source=os.environ.get('BSM_SOURCE_PYZ','')
+    if not source or not Path(source).is_file():
+        raise ValueError('Cannot locate the running Manager package (.pyz). Use Choose Manager Update ZIP instead.')
+    package=Path(source).resolve()
+    plan=update_install.preview(package,'manager')
+    with http.update_lock:
+        jobdir=Path(tempfile.mkdtemp(prefix='bsm-update-job-'))
+        jobdir.chmod(0o700)
+        try:
+            shutil.copyfile(package,jobdir/'release.pyz')
+            for script in ('update_install.py','release_manager.py'):
+                shutil.copy2(Path(__file__).parent/script,jobdir/script)
+            launcher=jobdir/'run-update.sh'
+            http.update_restart_token=secrets.token_urlsafe(32)
+            command=shlex.join([sys.executable,str(jobdir/'update_install.py'),
+                                 '--apply',str(jobdir/'release.pyz'),
+                                 '--mode','manager',
+                                 '--restart-port',str(http.server_port),
+                                 '--restart-secret',http.secret,
+                                 '--restart-token',http.update_restart_token])
+            launcher.write_text('#!/usr/bin/env bash\nset -euo pipefail\n'
+                + "trap 'rm -rf -- \""+str(jobdir)+"\"' EXIT\n"
+                + command+'\n',encoding='utf-8')
+            launcher.chmod(0o700)
+            result=terminal([launcher],'Bazzite Shortcuts Manager — 1-click update')
+        except Exception:
+            shutil.rmtree(jobdir,ignore_errors=True)
+            raise
+    return {**result,'plan':plan}
+
+
 def remove_decky_plugin(confirmed):
     if confirmed is not True:raise ValueError('Confirm Decky plugin removal')
     if not decky_plugin_installed():
@@ -2489,6 +2543,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/launcher/install':out=install_kde_launcher()
             elif path=='/api/launcher/refresh':out=release_manager.refresh_kde_menu()
             elif path=='/api/decky/uninstall':out=remove_decky_plugin(data.get('confirmed'))
+            elif path=='/api/update/self':out=start_self_update(self.server,data.get('confirmed'))
             elif path=='/api/update/start':out=start_release_update(self.server,data.get('token'),data.get('confirmed'))
             elif path=='/api/update/complete':
                 if not getattr(self.server,'update_restart_token',None) or data.get('token')!=self.server.update_restart_token:
@@ -2528,6 +2583,7 @@ class Handler(BaseHTTPRequestHandler):
             else:return self._json(404,{'error':'Unknown operation'})
             self._json(200,out)
             if path in ('/api/reset/start','/api/stop','/api/update/complete'):
+                self.server.stop_requested=True
                 threading.Thread(target=self.server.shutdown,daemon=True).start()
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, json.JSONDecodeError) as e:
             self._json(400,{'error':str(e)})
@@ -2562,7 +2618,141 @@ class LocalServer(ThreadingHTTPServer):
             self._slots.release()
 
 
-def serve(no_browser=False, port=0, restart_fd=-1):
+def _run_qt_dedicated_window(http, url):
+    """Open BSM in a native Qt6 (PySide6 / PyQt6) desktop window."""
+    try:
+        from PySide6.QtCore import QTimer, QUrl
+        from PySide6.QtGui import QColor, QIcon
+        from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow
+        from PySide6.QtWebEngineCore import QWebEngineSettings
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+    except ImportError:
+        from PyQt6.QtCore import QTimer, QUrl  # type: ignore
+        from PyQt6.QtGui import QColor, QIcon  # type: ignore
+        from PyQt6.QtWidgets import QApplication, QFileDialog, QMainWindow  # type: ignore
+        from PyQt6.QtWebEngineCore import QWebEngineSettings  # type: ignore
+        from PyQt6.QtWebEngineWidgets import QWebEngineView  # type: ignore
+
+    server_thread = threading.Thread(target=http.serve_forever, kwargs={'poll_interval': 0.2}, daemon=True)
+    server_thread.start()
+
+    qt_argv = [sys.argv[0]]
+    app = QApplication.instance() or QApplication(qt_argv)
+    app.setApplicationName('Bazzite Shortcuts Manager')
+    app.setApplicationDisplayName('Bazzite Shortcuts Manager')
+    if hasattr(app, 'setDesktopFileName'):
+        app.setDesktopFileName('bazzite-shortcuts-manager')
+    icon_file = Path(__file__).resolve().parent / 'assets/bsm-icon.png'
+    if icon_file.is_file():
+        app.setWindowIcon(QIcon(str(icon_file)))
+
+    win = QMainWindow()
+    win.setWindowTitle(f'Bazzite Shortcuts Manager {APP_VERSION}')
+    if icon_file.is_file():
+        win.setWindowIcon(QIcon(str(icon_file)))
+    win.setMinimumSize(860, 560)
+    screen = app.primaryScreen()
+    if screen is not None:
+        avail = screen.availableGeometry()
+        w = min(1320, max(860, avail.width() - 80))
+        h = min(860, max(560, avail.height() - 80))
+        win.resize(w, h)
+        win.move(avail.x() + (avail.width() - w) // 2, avail.y() + (avail.height() - h) // 2)
+    else:
+        win.resize(1280, 840)
+
+    view = QWebEngineView(win)
+    view.page().setBackgroundColor(QColor('#10141c'))
+    settings = view.settings()
+    settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
+    settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanPaste, True)
+
+    def on_download(download):
+        suggested = download.downloadFileName() or 'bazzite-shortcuts.pdf'
+        downloads_dir = HOME / 'Downloads'
+        base_dir = downloads_dir if downloads_dir.is_dir() else HOME
+        chosen, _ = QFileDialog.getSaveFileName(win, 'Save File', str(base_dir / suggested))
+        if chosen:
+            target = Path(chosen)
+            download.setDownloadDirectory(str(target.parent))
+            download.setDownloadFileName(target.name)
+            download.accept()
+        else:
+            download.cancel()
+
+    view.page().profile().downloadRequested.connect(on_download)
+    win.setCentralWidget(view)
+
+    stop_timer = QTimer(win)
+    def check_server_stopped():
+        if getattr(http, 'stop_requested', False):
+            stop_timer.stop()
+            win.close()
+            app.quit()
+    stop_timer.timeout.connect(check_server_stopped)
+    stop_timer.start(150)
+
+    view.load(QUrl(url))
+    win.show()
+    app.exec()
+    http.stop_requested = True
+    threading.Thread(target=http.shutdown, daemon=True).start()
+    server_thread.join(timeout=2.0)
+    return True
+
+
+def _run_app_mode_browser_window(http, url):
+    """Fallback chromeless app-mode window (--app=URL) if QtWebEngine is unavailable."""
+    profile_dir = HOME / '.cache/bazzite-shortcuts-manager/window-profile'
+    profile_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    common_flags = [
+        f'--app={url}',
+        '--class=bazzite-shortcuts-manager',
+        f'--user-data-dir={profile_dir}',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--window-size=1320,860',
+    ]
+    candidates = []
+    for binary in ('chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable', 'brave-browser', 'microsoft-edge'):
+        found = shutil.which(binary)
+        if found:
+            candidates.append([found, *common_flags])
+    if shutil.which('flatpak'):
+        for app_id in ('com.google.Chrome', 'com.brave.Browser', 'org.chromium.Chromium', 'com.microsoft.Edge'):
+            chk = subprocess.run(['flatpak', 'info', app_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if chk.returncode == 0:
+                candidates.append(['flatpak', 'run', app_id, *common_flags])
+    if not candidates:
+        return False
+    server_thread = threading.Thread(target=http.serve_forever, kwargs={'poll_interval': 0.2}, daemon=True)
+    server_thread.start()
+    proc = subprocess.Popen(candidates[0], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        while proc.poll() is None and not getattr(http, 'stop_requested', False):
+            time.sleep(0.25)
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+        http.stop_requested = True
+        threading.Thread(target=http.shutdown, daemon=True).start()
+        server_thread.join(timeout=2.0)
+    return True
+
+
+def _launch_dedicated_window(http, url):
+    if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+        return False
+    try:
+        return _run_qt_dedicated_window(http, url)
+    except Exception:
+        try:
+            return _run_app_mode_browser_window(http, url)
+        except Exception:
+            return False
+
+
+def serve(no_browser=False, port=0, restart_fd=-1, force_browser=False):
     addr=('127.0.0.1', port)
     http=LocalServer(addr,Handler)
     http.secret=secrets.token_urlsafe(32)
@@ -2580,47 +2770,65 @@ def serve(no_browser=False, port=0, restart_fd=-1):
     http.pending_update=None
     http.update_restart_token=None
     http.restart_after_shutdown=False
+    http.stop_requested=False
     cache=HOME/'.cache/bazzite-shortcuts-manager'
     cache.mkdir(parents=True,exist_ok=True)
     http.update_dir=Path(tempfile.mkdtemp(prefix='staging-',dir=cache))
     http.update_dir.chmod(0o700)
     url=f'http://127.0.0.1:{http.server_port}/?token={http.secret}'
     print('Bazzite Shortcuts Manager - local interface: '+url,flush=True)
-    if not no_browser:
-        threading.Timer(0.6,lambda:webbrowser.open(url)).start()
-    try:http.serve_forever(poll_interval=.2)
+    dedicated_window=False
+    try:
+        if not no_browser and not force_browser:
+            dedicated_window=_launch_dedicated_window(http,url)
+        if not dedicated_window:
+            if not no_browser:
+                threading.Timer(0.6,lambda:webbrowser.open(url)).start()
+            http.serve_forever(poll_interval=.2)
     except KeyboardInterrupt:pass
     finally:
         http.server_close()
         shutil.rmtree(http.update_dir,ignore_errors=True)
         if http.restart_after_shutdown and release_manager.APP_FILE.is_file():
-            # Reuse the loopback port and session token. The original browser
-            # tab polls /api/state and reloads itself once the new process is up.
-            # The original HTTP process is completely closed before binding.
-            read_fd,write_fd=os.pipe()
-            try:
-                os.write(write_fd,http.secret.encode('ascii'))
-                os.close(write_fd)
-                write_fd=-1
-                subprocess.Popen([sys.executable,str(release_manager.APP_FILE),
-                                  '--no-browser','--port',str(http.server_port),
-                                  '--restart-fd',str(read_fd)],
-                                 pass_fds=(read_fd,),stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                                 start_new_session=True)
-            finally:
-                os.close(read_fd)
-                if write_fd>=0:os.close(write_fd)
+            if dedicated_window:
+                subprocess.Popen([sys.executable,str(release_manager.APP_FILE)],
+                                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL,start_new_session=True)
+            else:
+                # Reuse the loopback port and session token. The original browser
+                # tab polls /api/state and reloads itself once the new process is up.
+                # The original HTTP process is completely closed before binding.
+                read_fd,write_fd=os.pipe()
+                try:
+                    os.write(write_fd,http.secret.encode('ascii'))
+                    os.close(write_fd)
+                    write_fd=-1
+                    subprocess.Popen([sys.executable,str(release_manager.APP_FILE),
+                                      '--no-browser','--port',str(http.server_port),
+                                      '--restart-fd',str(read_fd)],
+                                     pass_fds=(read_fd,),stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                                     start_new_session=True)
+                finally:
+                    os.close(read_fd)
+                    if write_fd>=0:os.close(write_fd)
 
 
 if __name__=='__main__':
     ap=argparse.ArgumentParser(description='Portable Bazzite Shortcuts Manager')
     ap.add_argument('--set-preferred-controller',choices=CONTROLLER_KINDS,help=argparse.SUPPRESS)
     ap.add_argument('--no-browser',action='store_true')
+    ap.add_argument('--browser',action='store_true',help='Open in the system web browser instead of the dedicated desktop window')
+    ap.add_argument('--update',action='store_true',help='Update the installed KDE application and all installed components from this package')
     ap.add_argument('--port',type=int,default=0)
     ap.add_argument('--restart-fd',type=int,default=-1,help=argparse.SUPPRESS)
     args=ap.parse_args()
     if args.set_preferred_controller:
         set_preferred_controller(args.set_preferred_controller)
+    elif args.update:
+        source=os.environ.get('BSM_SOURCE_PYZ','')
+        if not source or not Path(source).is_file():
+            raise SystemExit('Run --update from the Bazzite-Shortcuts-Manager .pyz package.')
+        raise SystemExit(update_install.apply(Path(source),'manager'))
     else:
-        serve(no_browser=args.no_browser,port=args.port,restart_fd=args.restart_fd)
+        serve(no_browser=args.no_browser,port=args.port,restart_fd=args.restart_fd,force_browser=args.browser)
