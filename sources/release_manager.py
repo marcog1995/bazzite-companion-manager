@@ -16,7 +16,7 @@ import stat
 import tempfile
 import zipfile
 
-VERSION = '4.0.5'
+VERSION = '4.0.6'
 APP_ID = 'org.bazzite.ShortcutsManager'
 APP_DIR = Path.home()/'.local/opt/bazzite-shortcuts-manager'
 APP_FILE = APP_DIR/'Bazzite-Shortcuts-Manager.pyz'
@@ -62,6 +62,7 @@ MINIMUM_CONTENT = {
     '__main__.py','manager.py','release_manager.py','update_install.py',
     'decky_installer.py','reset_tool.py','selective_uninstall.py','service_maintenance.py','lan_auth.py','lan_server.py','mobile.html','ui.html','button_glyphs.json',
     'assets/bsm-icon.png','Bazzite-Complete/Bazzite-Toolkit/install-components.py',
+    'Bazzite-Complete/Bazzite-Toolkit/bin/display_audio.py',
     'Bazzite-Complete/Bazzite-Controller-Shortcuts/install.sh',
     'Decky/BazziteShortcutsManager/plugin.json',
     'Decky/BazziteShortcutsManager/package.json',

@@ -2,7 +2,7 @@
 
 **Install:** [Installation and updates](installation_and_updates.md)
 
-**Create shortcuts:** [Controllers](controllers.md) · [Action aliases](action_aliases.md) · [Custom actions](custom_actions.md)
+**Create shortcuts:** [Displays & audio](displays_and_audio.md) · [Controllers](controllers.md) · [Action aliases](action_aliases.md) · [Custom actions](custom_actions.md)
 
 **Remote control:** [iPhone/iPad SSH](ios_ssh.md) · [Android SSH](android_ssh.md) · [LAN Web](lan_web.md) · [Decky Loader](decky_loader.md)
 

@@ -4,6 +4,29 @@
 
 ---
 
+## [v4.0.6 — Automatic Display-Linked Audio Switching & SSH Capture] — 2026-11-21
+
+### Resilient Audio Output Capture & Switching (`display_audio.py`, `display_profiles.py`, `manager.py`, `ui.html`)
+* **Automatic Audio with Display Profiles (Automatic by Default):**
+  * Added `sources/bazzite-complete/bazzite-toolkit/bin/display_audio.py` to discover PipeWire/PulseAudio sinks and switchable ALSA card ports using `pactl --format=json`, `/sys/class/drm/*/edid`, and `/proc/asound/card*/eld#*`.
+  * Each display profile supports four audio behaviors (`mode`):
+    * **`auto` (Automatic — default for newly captured and created profiles):** Restores the captured/selected audio output via multi-tier hardware matching, and automatically falls back to the enabled primary display's HDMI/DP audio if that device is unplugged or offline.
+    * **`display` (Follow enabled display audio):** Dynamically resolves and switches to the HDMI/DisplayPort audio output of the enabled primary display (using DRM EDID + ALSA ELD + PipeWire card ports).
+    * **`device` (Selected audio device only):** Targets only the selected/captured audio device without falling back.
+    * **`keep` (Keep current audio):** Leaves audio output untouched.
+  * **Why Linux output changes don't break switching:** Stores a hardware/EDID fingerprint (`sink_name`, `port_name`, `card_name`, `card_profile`, `device_serial`, USB vendor/product IDs, Bluetooth MAC, EDID `product_name`, `node_nick`, `display_output`) instead of volatile numeric sink IDs; automatically waits up to 4.5s for HDMI/DP hotplug after `kscreen-doctor` wakes a screen, switches ALSA card profiles (while preserving `+input:` duplex on analog cards), selects the right sink port (e.g. Headphones vs Line Out), updates default sink, and moves active audio streams (`move-sink-input`).
+
+### SSH / CLI & Desktop UI Enhancements (`display_profiles.py`, `manager.py`, `ui.html`, `documentation/displays_and_audio.md`)
+* **SSH & Terminal Capture Commands:**
+  * Added `display-profiles capture NAME [--force] [--desc TEXT] [--audio auto|device|display|keep] [--no-move-streams]` to capture both the live KDE Plasma display layout and current active audio output in one command over SSH or terminal, syncing SSH aliases immediately.
+  * Added `display-profiles capture-audio NAME` to capture/attach the current audio output to an existing display profile without altering display resolutions or positions.
+  * Added `display-profiles audio-list` (and optional `AudioOutputs` built-in alias in `bsm_action_registry.py`) and updated `display-profiles configure` and `display-profiles preview`.
+* **Desktop Displays UI:**
+  * Added the **Audio output (applied with layout)** panel inside the **Displays** tab with audio mode selector, live + offline-preserved output selector, **Capture current audio**, **Refresh audio outputs**, **Test audio switch**, and **Move active audio streams** toggle.
+  * **Capture current layout** now automatically captures the active audio output in `auto` mode.
+
+---
+
 ## [v4.0.5 — Dedicated Desktop Window & 1-Click Update] — 2026-11-21
 
 ### Dedicated Desktop Window on PC (`sources/manager.py`, `sources/release_manager.py`, `sources/ui.html`)

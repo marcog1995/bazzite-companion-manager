@@ -313,6 +313,7 @@ def load_py(name, location):
 
 
 SCREENS = load_py('bazzite_screen_profiles', 'display_profiles.py')
+DISPLAY_AUDIO = load_py('bazzite_display_audio', 'display_audio.py')
 ALIASES = load_py('bazzite_action_registry', 'bsm_action_registry.py')
 CONTROLLER = load_py('bazzite_controller_configurator','controller_configurator.py')
 
@@ -609,7 +610,19 @@ def save_alias_settings(doc):
 def screen_preview(name, doc=None):
     obj=(SCREENS.validate(doc) if doc is not None else get_screens()['doc'])['profiles'].get(name)
     if not obj:raise ValueError('Screen profile not found')
-    return {'command':shlex.join(SCREENS.command(obj)),'profile':obj}
+    cmd=shlex.join(SCREENS.command(obj))
+    audio_note=DISPLAY_AUDIO.preview_profile_audio(obj)
+    return {'command':cmd+'\n'+audio_note,'audioPreview':audio_note,'profile':obj}
+
+
+def screen_audio_outputs():
+    return DISPLAY_AUDIO.inventory()
+
+
+def screen_test_audio(name, doc=None):
+    obj=(SCREENS.validate(doc) if doc is not None else get_screens()['doc'])['profiles'].get(name)
+    if not obj:raise ValueError('Screen profile not found')
+    return DISPLAY_AUDIO.apply_profile_audio(obj, wait_seconds=1.5)
 
 
 def apply_screen(name, confirmed):
@@ -1812,7 +1825,8 @@ def ssh_command_catalog():
     display=[
         item('Display status','~/.local/share/bazzite-shortcuts-manager/bin/display-profiles status','Read the current KDE output status. Desktop Mode is required.','displays'),
         item('List saved layouts','~/.local/share/bazzite-shortcuts-manager/bin/display-profiles list','Show all saved layout names.','displays'),
-        item('Edit layouts on PC','~/.local/share/bazzite-shortcuts-manager/bin/display-profiles configure','Interactive editor in the local terminal (not recommended for a one-tap phone button).','displays'),
+        item('Audio outputs','~/.local/share/bazzite-shortcuts-manager/bin/display-profiles audio-list','List active and available PipeWire/PulseAudio outputs with matched displays.','displays'),
+        item('Edit layouts on PC','~/.local/share/bazzite-shortcuts-manager/bin/display-profiles configure','Interactive editor in the local terminal (or use display-profiles capture NAME over SSH to capture layout + audio automatically).','displays'),
     ]
     for name,desc in sorted(get_screens()['doc']['profiles'].items()):
         display.extend([
@@ -2423,6 +2437,7 @@ class Handler(BaseHTTPRequestHandler):
                 data=export_portable_profile(kind)
             elif path.path=='/api/screens':data=get_screens()
             elif path.path=='/api/screens/detect':data=detect_displays()
+            elif path.path=='/api/screens/audio':data=screen_audio_outputs()
             elif path.path=='/api/controller/preference':data={'preferredController':preferred_controller(),'controllerOrder':controller_order()}
             elif path.path=='/api/controllers':
                 from urllib.parse import parse_qs
@@ -2496,6 +2511,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/profile/import':out=import_portable_profile(data.get('section'),data.get('document'))
             elif path=='/api/screens/save':out=save_screens(data['doc'])
             elif path=='/api/screens/preview':out=screen_preview(data['name'],data.get('doc'))
+            elif path=='/api/screens/audio/test':out=screen_test_audio(data['name'],data.get('doc'))
             elif path=='/api/screens/apply':out=apply_screen(data['name'],data.get('confirmed'))
             elif path=='/api/screens/status':out={'output':script_check([str(BIN/'display-ssh'),'-o'],15)['output']} if (BIN/'display-ssh').exists() else {'output':'Toolkit is not installed'}
             elif path=='/api/controller/save':

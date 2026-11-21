@@ -28,7 +28,7 @@ These instructions are **always active** for any conversation in this workspace.
 > **NEVER edit the `.pyz` binary directly without modifying `sources/`!**
 
 1. **Git Repository Directory:**
-   `/run/media/Albus/4C5AEBDD5AEBC236/d-bazzite/progetti antigravity/mughen/bsm-4.0.5`
+   `/run/media/Albus/4C5AEBDD5AEBC236/d-bazzite/progetti antigravity/mughen/bsm-4.0.6`
 2. **Unpacked Sources (`sources/`):**
    * `sources/__main__.py` — Portable launcher entrypoint
    * `sources/manager.py` — Main desktop window, localhost API, action catalogs, controller/keyboard/alias management
@@ -46,7 +46,7 @@ These instructions are **always active** for any conversation in this workspace.
 
 ## 3. Mandatory Workflow on Every Change (Build + English Changelog + GitHub)
 
-1. **Initial Sync:** Run `git pull --rebase` inside `bsm-4.0.5`.
+1. **Initial Sync:** Run `git pull --rebase` inside `bsm-4.0.6`.
 2. **Build & Verify (`.pyz` and `../bsm-<version>.zip`):**
    ```bash
    /usr/bin/python3 build_release.py

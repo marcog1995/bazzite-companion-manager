@@ -38,6 +38,7 @@ BUILTIN = {
     'MediaPrevious': ('audio-control','media-previous'),
     'DisplayStatus': ('display-profiles','status'),
     'DisplayList': ('display-profiles','list'),
+    'AudioOutputs': ('display-profiles','audio-list'),
     'SteamRefresh': ('steam-ssh','refresh-ui'),
     'SteamQuitGame': ('steam-ssh','force-quit-game'),
     'SteamRestart': ('steam-ssh','restart-steam'),

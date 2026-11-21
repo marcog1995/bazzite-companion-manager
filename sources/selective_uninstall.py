@@ -28,7 +28,7 @@ FEATURES=('ssh','clipboard','audio','displays','session','steam','power','system
 SCRIPTS={
   'clipboard':('clipboard-ssh','clipboard_bridge.py'),
   'audio':('audio-control',),
-  'displays':('display-ssh','display-profiles','display_profiles.py'),
+  'displays':('display-ssh','display-profiles','display_profiles.py','display_audio.py'),
   'session':('session-switch',),
   'steam':('steam-ssh','steam-actions.py'),
   'power':('power-ssh',),

@@ -20,6 +20,7 @@
   "bazzite-complete/bazzite-toolkit/bin/controller_configurator.py": "Bazzite-Complete/Bazzite-Toolkit/bin/controller_configurator.py",
   "bazzite-complete/bazzite-toolkit/bin/display-profiles": "Bazzite-Complete/Bazzite-Toolkit/bin/display-profiles",
   "bazzite-complete/bazzite-toolkit/bin/display-ssh": "Bazzite-Complete/Bazzite-Toolkit/bin/display-ssh",
+  "bazzite-complete/bazzite-toolkit/bin/display_audio.py": "Bazzite-Complete/Bazzite-Toolkit/bin/display_audio.py",
   "bazzite-complete/bazzite-toolkit/bin/display_profiles.py": "Bazzite-Complete/Bazzite-Toolkit/bin/display_profiles.py",
   "bazzite-complete/bazzite-toolkit/bin/power-ssh": "Bazzite-Complete/Bazzite-Toolkit/bin/power-ssh",
   "bazzite-complete/bazzite-toolkit/bin/session-switch": "Bazzite-Complete/Bazzite-Toolkit/bin/session-switch",

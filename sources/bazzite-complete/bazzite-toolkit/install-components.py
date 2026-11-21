@@ -28,7 +28,7 @@ ALL = {'ssh', 'clipboard', 'audio', 'displays', 'session', 'steam', 'power', 'sy
 SCRIPTS = {
   'clipboard': ['clipboard-ssh','clipboard_bridge.py'],
   'audio': ['audio-control'],
-  'displays': ['display-ssh','display-profiles','display_profiles.py'],
+  'displays': ['display-ssh','display-profiles','display_profiles.py','display_audio.py'],
   'session': ['session-switch'],
   'steam': ['steam-ssh','steam-actions.py'],
   'power': ['power-ssh'],
@@ -154,7 +154,7 @@ def setup_shared_backend():
         ('Bazzite-Controller-Shortcuts/src',('steam.json','generic.json',
                                            'steam_hid.py','bazzite-controller-gamepads.py')),
         ('Bazzite-Toolkit/bin',('bsm_action_registry.py','controller_configurator.py',
-                                'display_profiles.py')),
+                                'display_profiles.py','display_audio.py')),
     ):
         source_dir=source/'Bazzite-Complete'/sub
         target_dir=dest/'Bazzite-Complete'/sub

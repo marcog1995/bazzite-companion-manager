@@ -3,7 +3,9 @@
 Editing and previews never alter connected displays.
 """
 from __future__ import annotations
+import argparse
 import copy
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -23,6 +25,35 @@ MODE = re.compile(r'^(?:\d+|\d{3,5}x\d{3,5}@\d+(?:\.\d+)?)$')
 ORIENTATIONS = ('normal', 'left', 'right', 'inverted')
 
 
+def _load_sibling_module(name, candidates):
+    for path in candidates:
+        if path.is_file() and not path.is_symlink():
+            spec = importlib.util.spec_from_file_location(name, str(path))
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+    return None
+
+
+def _display_audio():
+    here = Path(__file__).resolve().parent
+    return _load_sibling_module('bsm_display_audio', [
+        here / 'display_audio.py',
+        Path.home() / '.local/share/bazzite-shortcuts-manager/bin/display_audio.py',
+        Path.home() / '.local/share/bazzite-shortcuts-manager/backend/Bazzite-Complete/Bazzite-Toolkit/bin/display_audio.py',
+    ])
+
+
+def _display_discovery():
+    here = Path(__file__).resolve().parent
+    return _load_sibling_module('bsm_display_discovery', [
+        here / 'display_discovery.py',
+        Path.home() / '.local/share/bazzite-shortcuts-manager/backend/display_discovery.py',
+        here.parents[2] / 'display_discovery.py',
+    ])
+
+
 def canonical_mode(mode):
     """Keep portable resolution@Hz values; never save temporary KScreen IDs."""
     value=str(mode)
@@ -37,10 +68,16 @@ def canonical_mode(mode):
 
 def canonical_document(doc):
     clean=copy.deepcopy(doc)
+    audio_mod=_display_audio()
     for profile in clean.get('profiles',{}).values():
         for settings in profile.get('outputs',{}).values():
             if settings.get('enabled') and settings.get('mode'):
                 settings['mode']=canonical_mode(settings['mode'])
+        if 'audio' in profile:
+            if profile['audio'] is None:
+                profile.pop('audio', None)
+            elif audio_mod is not None:
+                profile['audio']=audio_mod.validate_audio_config(profile['audio'])
     validate(clean)
     return clean
 
@@ -49,6 +86,7 @@ def validate(doc):
     if not isinstance(doc, dict) or not isinstance(doc.get('profiles'), dict):
         raise ValueError('The file must contain profiles')
     if len(doc['profiles']) > 10: raise ValueError('Maximum 10 display profiles')
+    audio_mod=_display_audio()
     for name, profile in doc['profiles'].items():
         if not PROFILE.fullmatch(name): raise ValueError(f'Invalid profile name: {name!r}')
         outs = profile.get('outputs') if isinstance(profile, dict) else None
@@ -70,6 +108,8 @@ def validate(doc):
             if 'scale' in opt and (not .5 <= float(opt['scale']) <= 4): raise ValueError('Scale must be between 0.5 and 4')
             if 'hdr' in opt and not isinstance(opt['hdr'], bool): raise ValueError('HDR must be true/false')
         if primaries > 1: raise ValueError(f'{name}: more than one primary display')
+        if 'audio' in profile and profile['audio'] is not None and audio_mod is not None:
+            audio_mod.validate_audio_config(profile['audio'])
     return doc
 
 
@@ -77,6 +117,12 @@ def load():
     if not CONF.exists():
         raise RuntimeError('Profiles are not installed. Install the core Toolkit.')
     return validate(json.loads(CONF.read_text(encoding='utf-8')))
+
+
+def load_or_init():
+    if not CONF.exists():
+        return {'version': 1, 'profiles': {}}
+    return load()
 
 
 def save(doc):
@@ -215,6 +261,156 @@ def edit_output(orig, name):
     return r
 
 
+def _edit_audio_interactive(profile):
+    audio_mod = _display_audio()
+    if audio_mod is None:
+        return profile.get('audio')
+    current_cfg = profile.get('audio') or {'mode': 'auto', 'move_streams': True}
+    modes = [
+        ('auto', 'Automatic (captured output, fallback to display HDMI/DP audio)'),
+        ('display', 'Follow enabled display audio (HDMI/DP)'),
+        ('device', 'Selected audio device only'),
+        ('keep', 'Keep current audio (do not switch)'),
+    ]
+    cur_idx = next((i for i, (m, _) in enumerate(modes) if m == current_cfg.get('mode', 'auto')), 0)
+    print('\nAudio rule for this display profile:')
+    idx = choice('Choose audio behavior:', [label for _, label in modes], default=cur_idx + 1)
+    mode = modes[idx][0]
+    if mode == 'keep':
+        return {'mode': 'keep', 'move_streams': True}
+    move_streams = yesno('Move currently playing audio streams to the new output?', current_cfg.get('move_streams', True))
+    if mode == 'display':
+        return {'mode': 'display', 'move_streams': move_streams}
+    inv = audio_mod.inventory()
+    live_outputs = inv.get('outputs', []) if inv.get('available') else []
+    saved_target = current_cfg.get('target')
+    choices = []
+    choice_targets = []
+    if inv.get('current'):
+        choices.append(f'Capture current active output ({inv["current"]["label"]})')
+        choice_targets.append(inv['current']['target'])
+    if saved_target:
+        choices.append(f'Keep saved output ({saved_target.get("label") or saved_target.get("sink_name", "saved")})')
+        choice_targets.append(saved_target)
+    for item in live_outputs:
+        tag = '' if item['available'] else ' (currently offline)'
+        choices.append(f'Select: {item["label"]}{tag}')
+        choice_targets.append(item['target'])
+    if mode == 'auto':
+        choices.append('No fixed device (auto-detect enabled display HDMI/DP audio)')
+        choice_targets.append(None)
+    if not choices:
+        return {'mode': mode, 'move_streams': move_streams}
+    picked = choice('Select target audio output:', choices, default=1)
+    target = choice_targets[picked]
+    out_cfg = {'mode': mode, 'move_streams': move_streams}
+    if target:
+        out_cfg['target'] = target
+    return out_cfg
+
+
+def _discover_live_displays():
+    discovery = _display_discovery()
+    if discovery is not None:
+        res = discovery.discover()
+        if res.get('available') and res.get('displays'):
+            return res['displays']
+        if KSCREEN.is_file():
+            for flag, parser in (('-j', discovery.parse_kscreen_json), ('-o', discovery.parse_kscreen_output)):
+                proc = subprocess.run([str(KSCREEN), flag], capture_output=True, text=True, timeout=12)
+                if proc.returncode == 0:
+                    try:
+                        parsed = [d for d in parser(proc.stdout) if d.get('connected')]
+                        if parsed:
+                            return parsed
+                    except ValueError:
+                        pass
+    raise RuntimeError('Could not detect KDE Plasma displays. Start Desktop Mode or check display-profiles status.')
+
+
+def _sanitize_profile_name(raw: str) -> str:
+    cleaned = re.sub(r'[^a-z0-9_-]+', '-', (raw or '').strip().lower()).strip('-')[:40]
+    if not PROFILE.fullmatch(cleaned):
+        raise ValueError(f'Invalid profile name "{raw}". Start with a letter and use lowercase letters, digits, - or _.')
+    return cleaned
+
+
+def _live_outputs_to_profile(displays):
+    outs = {}
+    for d in displays:
+        if d.get('enabled'):
+            entry = {
+                'enabled': True,
+                'scale': float(d.get('scale', 1)),
+                'orientation': d.get('orientation', 'normal'),
+                'position': d.get('position', '0,0'),
+                'hdr': bool(d.get('hdr', False)),
+                'primary': bool(d.get('primary', False)),
+            }
+            if d.get('currentMode'):
+                entry['mode'] = d['currentMode']
+            outs[d['name']] = entry
+        else:
+            outs[d['name']] = {'enabled': False}
+    return outs
+
+
+def capture_profile(name, description='Captured from KDE Plasma', audio_mode='auto', move_streams=True, force=False):
+    clean_name = _sanitize_profile_name(name)
+    doc = load_or_init()
+    if clean_name not in doc['profiles'] and len(doc['profiles']) >= 10:
+        raise ValueError('Maximum 10 display profiles reached. Delete an unused profile first.')
+    if clean_name in doc['profiles'] and not force:
+        if sys.stdin.isatty():
+            if not yesno(f'Profile "{clean_name}" already exists. Overwrite it?', default=False):
+                print('Capture cancelled.')
+                return 1
+        else:
+            raise ValueError(f'Profile "{clean_name}" already exists. Pass --force to update it.')
+    displays = _discover_live_displays()
+    outputs = _live_outputs_to_profile(displays)
+    profile = {
+        'description': description,
+        'outputs': outputs,
+    }
+    audio_mod = _display_audio()
+    if audio_mod is not None:
+        if audio_mode == 'keep':
+            profile['audio'] = {'mode': 'keep', 'move_streams': bool(move_streams)}
+        elif audio_mode == 'display':
+            profile['audio'] = {'mode': 'display', 'move_streams': bool(move_streams)}
+        else:
+            profile['audio'] = audio_mod.capture_current_audio(mode=audio_mode, move_streams=move_streams)
+    tmp = copy.deepcopy(doc)
+    tmp['profiles'][clean_name] = profile
+    save(tmp)
+    enabled_names = [k for k, v in outputs.items() if v.get('enabled')]
+    print(f'Captured profile "{clean_name}" (enabled displays: {", ".join(enabled_names) or "none"}).')
+    if audio_mod is not None:
+        print(audio_mod.preview_profile_audio(profile))
+    alias = ''.join(part[:1].upper() + part[1:] for part in re.split('[-_]+', clean_name) if part)
+    print(f'SSH command alias: {alias}')
+    return 0
+
+
+def capture_profile_audio(name, audio_mode='auto', move_streams=True):
+    doc = load()
+    if name not in doc['profiles']:
+        raise ValueError(f'Profile not found: {name}. Use display-profiles list')
+    audio_mod = _display_audio()
+    if audio_mod is None:
+        raise RuntimeError('Audio helper module (display_audio.py) is not installed.')
+    tmp = copy.deepcopy(doc)
+    if audio_mode in ('keep', 'display'):
+        tmp['profiles'][name]['audio'] = {'mode': audio_mode, 'move_streams': bool(move_streams)}
+    else:
+        tmp['profiles'][name]['audio'] = audio_mod.capture_current_audio(mode=audio_mode, move_streams=move_streams)
+    save(tmp)
+    print(f'Updated audio for profile "{name}".')
+    print(audio_mod.preview_profile_audio(tmp['profiles'][name]))
+    return 0
+
+
 def editor(doc):
     print('\n=== KDE DISPLAY PROFILE EDITOR ===')
     r=status()
@@ -225,26 +421,39 @@ def editor(doc):
         print('KDE Plasma is not active. Profiles can be edited offline; for available display modes, enter Plasma.')
     print('To check supported resolutions and refresh rates: ~/.local/share/bazzite-shortcuts-manager/bin/display-profiles status')
     while True:
-        opts=['List profiles','Create profile (blank or clone)','Edit profile','Delete profile','Show command examples','Exit']
+        opts=['List profiles','Capture current layout + audio','Create profile (blank or clone)','Edit profile','Delete profile','Show command examples','Exit']
         n=choice('\nAction:', opts)
-        if n==5:return
+        if n==6:return
         if n==0:
-            if not doc['profiles']: print('No profiles yet. Choose Create profile to get started.')
-            for name,p in doc['profiles'].items(): print(f'  {name}: {p.get("description","")}')
-        elif n==4:
+            if not doc['profiles']: print('No profiles yet. Choose Capture or Create profile to get started.')
+            for name,p in doc['profiles'].items():
+                audio_mod=_display_audio()
+                anote=(' · '+audio_mod.preview_profile_audio(p)) if audio_mod else ''
+                print(f'  {name}: {p.get("description","")}{anote}')
+        elif n==1:
+            name=prompt('Profile name to capture (e.g. tele, pc, living-room)',required=True)
+            desc=prompt('Description','Captured from KDE Plasma')
+            try:
+                capture_profile(name,description=desc,audio_mode='auto',move_streams=True)
+                doc=load_or_init()
+            except (ValueError,RuntimeError) as exc:
+                print('Capture failed:',exc)
+        elif n==5:
             print('Example: ~/.local/share/bazzite-shortcuts-manager/bin/display-profiles living-room')
+            print('Capture layout + audio: ~/.local/share/bazzite-shortcuts-manager/bin/display-profiles capture tele')
+            print('Capture audio only: ~/.local/share/bazzite-shortcuts-manager/bin/display-profiles capture-audio tele')
             print('Preview without applying: ~/.local/share/bazzite-shortcuts-manager/bin/display-profiles preview living-room')
             print('Configure without applying: ~/.local/share/bazzite-shortcuts-manager/bin/display-profiles configure')
-        elif n==3:
+        elif n==4:
             if not doc['profiles']:print('No profiles to delete');continue
             name=list(doc['profiles'])[choice('Profile to delete',list(doc['profiles']))]
             if yesno(f'Delete {name}?'):
                 tmp=copy.deepcopy(doc);del tmp['profiles'][name];save(tmp);doc=tmp
         else:
             existing=list(doc['profiles'])
-            if n==2 and not existing:
+            if n==3 and not existing:
                 print('No profiles yet. Create one first.');continue
-            if n==2:
+            if n==3:
                 name=existing[choice('Edit which profile?',existing)]
                 profile=copy.deepcopy(doc['profiles'][name])
             else:
@@ -252,7 +461,7 @@ def editor(doc):
                 if name in existing or not PROFILE.fullmatch(name):print('Invalid or duplicate name');continue
                 templates=['Start with a blank profile']+[f'Clone {x}' for x in existing]
                 idx=choice('Choose a starting point:',templates)
-                profile=copy.deepcopy(doc['profiles'][existing[idx-1]]) if idx else {'description':'','outputs':{}}
+                profile=copy.deepcopy(doc['profiles'][existing[idx-1]]) if idx else {'description':'','outputs':{},'audio':{'mode':'auto','move_streams':True}}
             profile['description']=prompt('Description',profile.get('description',''))
             candidates=list(dict.fromkeys(list(profile['outputs'])+detected))
             if not candidates:
@@ -269,10 +478,15 @@ def editor(doc):
                 else:output=candidates[i]
                 try: profile['outputs'][output]=edit_output(profile['outputs'].get(output),output)
                 except ValueError as exc:print('Invalid value:',exc)
+            audio_cfg=_edit_audio_interactive(profile)
+            if audio_cfg is not None:
+                profile['audio']=audio_cfg
             tmp=copy.deepcopy(doc);tmp['profiles'][name]=profile
             try:validate(tmp)
             except ValueError as e:print('Configuration not saved:',e);continue
             print('Command preview:',shlex.join(command(profile)))
+            audio_mod=_display_audio()
+            if audio_mod:print(audio_mod.preview_profile_audio(profile))
             if yesno('Save this profile?'):
                 save(tmp);doc=tmp
 
@@ -319,29 +533,68 @@ def main(args):
              'stato':'status','mostra':'show','prova':'preview'}
     if args and args[0] in aliases:args=[aliases[args[0]],*args[1:]]
     if len(args)==1 and args[0] in ('help','--help','-h'):
-        print('''USAGE: ~/.local/share/bazzite-shortcuts-manager/bin/display-profiles status | list | configure | show NAME | preview NAME | NAME
-  status               current display settings (requires Plasma)
-  list                 list saved profiles
-  configure            interactive editor; does not apply settings
-  show NAME            profile details
-  preview NAME         preview command without changing display settings
-  NAME                 apply profile in KDE Plasma
+        print('''USAGE: ~/.local/share/bazzite-shortcuts-manager/bin/display-profiles <command>
+  status                          current display settings (requires Plasma)
+  list                            list saved profiles
+  audio-list                      list available PipeWire/PulseAudio outputs
+  capture NAME [--force] [--desc TEXT] [--audio auto|device|display|keep] [--no-move-streams]
+                                  capture live KDE display layout and current audio output
+  capture-audio NAME [--mode auto|device|display|keep] [--no-move-streams]
+                                  attach/update current audio output on an existing profile
+  configure                       interactive editor; does not apply settings
+  show NAME                       profile details (including audio rule)
+  preview NAME                    preview display and audio plan without applying changes
+  NAME                            apply display profile and its configured audio output
   hdr OUTPUT enable|disable       set HDR on a connected output
 
-Configuration file can also be edited manually: ~/.config/bazzite-shortcuts-manager/displays.json
-A new installation starts with no profiles. Create one in configure or the GUI.
+Configuration file: ~/.config/bazzite-shortcuts-manager/displays.json
 ''');return 0
     if args and args[0]=='hdr':
         if len(args)!=3: raise ValueError('Usage: display-profiles hdr OUTPUT enable|disable')
         return hdr_action(args[1],args[2])
-    doc=load()
+    if args and args[0] in ('audio-list', 'audio'):
+        if len(args)!=1: raise ValueError('Usage: display-profiles audio-list')
+        audio_mod=_display_audio()
+        if audio_mod is None:raise RuntimeError('Audio helper module (display_audio.py) is not installed.')
+        inv=audio_mod.inventory()
+        if not inv.get('available'):
+            print(inv.get('message','Audio daemon unavailable.'));return 1
+        for item in inv.get('outputs',[]):
+            flags=[]
+            if item.get('active'):flags.append('Active')
+            if not item.get('available'):flags.append('unplugged')
+            if item['target'].get('display_output'):flags.append('Display: '+item['target']['display_output'])
+            suffix=' ['+', '.join(flags)+']' if flags else ''
+            print(f'- {item["label"]}{suffix}')
+        return 0
+    if args and args[0]=='capture':
+        ap=argparse.ArgumentParser(prog='display-profiles capture')
+        ap.add_argument('name')
+        ap.add_argument('--desc','--description',dest='desc',default='Captured from KDE Plasma')
+        ap.add_argument('--audio',choices=('auto','device','display','keep'),default='auto')
+        ap.add_argument('--no-move-streams',action='store_true')
+        ap.add_argument('--force','-f',action='store_true')
+        parsed=ap.parse_args(args[1:])
+        return capture_profile(parsed.name,description=parsed.desc,audio_mode=parsed.audio,
+                               move_streams=not parsed.no_move_streams,force=parsed.force)
+    if args and args[0]=='capture-audio':
+        ap=argparse.ArgumentParser(prog='display-profiles capture-audio')
+        ap.add_argument('name')
+        ap.add_argument('--mode',choices=('auto','device','display','keep'),default='auto')
+        ap.add_argument('--no-move-streams',action='store_true')
+        parsed=ap.parse_args(args[1:])
+        return capture_profile_audio(parsed.name,audio_mode=parsed.mode,move_streams=not parsed.no_move_streams)
     if not args or args[0]=='configure':
         if not sys.stdin.isatty():raise RuntimeError('Interactive editor requires Konsole or an SSH TTY')
-        editor(doc);return 0
+        editor(load_or_init());return 0
+    doc=load()
     op=args[0]
     if op=='list':
         if not doc['profiles']: print('No display profiles defined. Run display-profiles configure.')
-        for name,p in doc['profiles'].items(): print(f'{name:18} {p.get("description","")}')
+        for name,p in doc['profiles'].items():
+            audio_cfg=p.get('audio')
+            audio_tag=f" [audio: {audio_cfg.get('mode','auto')}]" if isinstance(audio_cfg,dict) else ''
+            print(f'{name:18} {p.get("description","")}{audio_tag}')
         return 0
     if op=='status':
         result=status();sys.stdout.write(result.stdout);sys.stderr.write(result.stderr);return result.returncode
@@ -359,7 +612,12 @@ A new installation starts with no profiles. Create one in configure or the GUI.
                 canonical_mode(settings['mode'])
     argv=command(p)
     if op=='show':print(json.dumps(p,ensure_ascii=False,indent=2));return 0
-    if op=='preview':print('DRY RUN, NO COMMAND WAS EXECUTED:\n'+shlex.join(argv));return 0
+    if op=='preview':
+        print('DRY RUN, NO COMMAND WAS EXECUTED:\n'+shlex.join(argv))
+        audio_mod=_display_audio()
+        if audio_mod is not None:
+            print(audio_mod.preview_profile_audio(p))
+        return 0
     current=status()
     if current.returncode!=0:raise RuntimeError('Cannot query KDE Plasma: '+current.stderr[-500:])
     # Only accept actually connected outputs. Detect names dynamically per host;
@@ -382,7 +640,13 @@ A new installation starts with no profiles. Create one in configure or the GUI.
     # Validate every output before applying anything; then use live mode IDs.
     argv=command(p,resolved_modes)
     print('Applying:',name,flush=True)
-    return subprocess.call(argv)
+    rc=subprocess.call(argv)
+    if rc==0:
+        audio_mod=_display_audio()
+        if audio_mod is not None:
+            audio_res=audio_mod.apply_profile_audio(p)
+            print(audio_res['message'],flush=True)
+    return rc
 
 
 if __name__=='__main__':

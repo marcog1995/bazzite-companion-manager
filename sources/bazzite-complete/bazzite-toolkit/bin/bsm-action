@@ -24,7 +24,7 @@ def _catalog_json():
     try:
         version = (conf / 'version').read_text(encoding='utf-8').strip()
     except OSError:
-        version = '4.0.4'
+        version = '4.0.6'
     try:
         prefs = json.loads((conf / 'preferences.json').read_text(encoding='utf-8'))
         preferred = prefs.get('preferred_controller', 'steam')
