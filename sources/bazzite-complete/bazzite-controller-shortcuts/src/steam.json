@@ -1,0 +1,194 @@
+{
+  "version": 4,
+  "actions": {
+    "target:builtin:AudioCycle": [
+      "/usr/bin/python3",
+      "{HOME}/.local/share/bazzite-shortcuts-manager/bin/bsm-action",
+      "--target",
+      "builtin:AudioCycle"
+    ],
+    "target:builtin:ClipboardCopy": [
+      "/usr/bin/python3",
+      "{HOME}/.local/share/bazzite-shortcuts-manager/bin/bsm-action",
+      "--target",
+      "builtin:ClipboardCopy"
+    ],
+    "target:builtin:ClipboardPaste": [
+      "/usr/bin/python3",
+      "{HOME}/.local/share/bazzite-shortcuts-manager/bin/bsm-action",
+      "--target",
+      "builtin:ClipboardPaste"
+    ],
+    "target:builtin:GamescopeRestart": [
+      "/usr/bin/python3",
+      "{HOME}/.local/share/bazzite-shortcuts-manager/bin/bsm-action",
+      "--target",
+      "builtin:GamescopeRestart"
+    ],
+    "target:builtin:PlasmaDesktop": [
+      "/usr/bin/python3",
+      "{HOME}/.local/share/bazzite-shortcuts-manager/bin/bsm-action",
+      "--target",
+      "builtin:PlasmaDesktop"
+    ],
+    "target:builtin:PowerOff": [
+      "/usr/bin/python3",
+      "{HOME}/.local/share/bazzite-shortcuts-manager/bin/bsm-action",
+      "--target",
+      "builtin:PowerOff"
+    ],
+    "target:builtin:PowerReboot": [
+      "/usr/bin/python3",
+      "{HOME}/.local/share/bazzite-shortcuts-manager/bin/bsm-action",
+      "--target",
+      "builtin:PowerReboot"
+    ],
+    "target:builtin:PowerSuspend": [
+      "/usr/bin/python3",
+      "{HOME}/.local/share/bazzite-shortcuts-manager/bin/bsm-action",
+      "--target",
+      "builtin:PowerSuspend"
+    ],
+    "target:builtin:SteamQuitGame": [
+      "/usr/bin/python3",
+      "{HOME}/.local/share/bazzite-shortcuts-manager/bin/bsm-action",
+      "--target",
+      "builtin:SteamQuitGame"
+    ],
+    "target:builtin:SteamRefresh": [
+      "/usr/bin/python3",
+      "{HOME}/.local/share/bazzite-shortcuts-manager/bin/bsm-action",
+      "--target",
+      "builtin:SteamRefresh"
+    ],
+    "target:builtin:SteamRestart": [
+      "/usr/bin/python3",
+      "{HOME}/.local/share/bazzite-shortcuts-manager/bin/bsm-action",
+      "--target",
+      "builtin:SteamRestart"
+    ]
+  },
+  "bindings": [
+    {
+      "name": "Cycle audio output",
+      "buttons": [
+        "VIEW",
+        "LB"
+      ],
+      "action": "target:builtin:AudioCycle",
+      "hold_ms": 180,
+      "cooldown_ms": 1800,
+      "enabled": true
+    },
+    {
+      "name": "Copy",
+      "buttons": [
+        "VIEW",
+        "RB"
+      ],
+      "action": "target:builtin:ClipboardCopy",
+      "hold_ms": 350,
+      "cooldown_ms": 1800,
+      "enabled": true
+    },
+    {
+      "name": "Paste",
+      "buttons": [
+        "VIEW",
+        "LT"
+      ],
+      "action": "target:builtin:ClipboardPaste",
+      "hold_ms": 350,
+      "cooldown_ms": 1800,
+      "enabled": true
+    },
+    {
+      "name": "Force-close game",
+      "buttons": [
+        "VIEW",
+        "RT"
+      ],
+      "action": "target:builtin:SteamQuitGame",
+      "hold_ms": 2000,
+      "cooldown_ms": 8000,
+      "enabled": true
+    },
+    {
+      "name": "Recover Steam UI",
+      "buttons": [
+        "VIEW",
+        "L3"
+      ],
+      "action": "target:builtin:SteamRefresh",
+      "hold_ms": 2500,
+      "cooldown_ms": 8000,
+      "enabled": true
+    },
+    {
+      "name": "Restart Steam",
+      "buttons": [
+        "VIEW",
+        "R3"
+      ],
+      "action": "target:builtin:SteamRestart",
+      "hold_ms": 3500,
+      "cooldown_ms": 10000,
+      "enabled": true
+    },
+    {
+      "name": "Restart Gamescope",
+      "buttons": [
+        "VIEW",
+        "MENU"
+      ],
+      "action": "target:builtin:GamescopeRestart",
+      "hold_ms": 4500,
+      "cooldown_ms": 12000,
+      "enabled": true
+    },
+    {
+      "name": "Switch to Plasma",
+      "buttons": [
+        "VIEW",
+        "A"
+      ],
+      "action": "target:builtin:PlasmaDesktop",
+      "hold_ms": 3900,
+      "cooldown_ms": 10000,
+      "enabled": true
+    },
+    {
+      "name": "Suspend PC",
+      "buttons": [
+        "VIEW",
+        "B"
+      ],
+      "action": "target:builtin:PowerSuspend",
+      "hold_ms": 4200,
+      "cooldown_ms": 10000,
+      "enabled": true
+    },
+    {
+      "name": "Reboot PC",
+      "buttons": [
+        "VIEW",
+        "X"
+      ],
+      "action": "target:builtin:PowerReboot",
+      "hold_ms": 5500,
+      "cooldown_ms": 15000,
+      "enabled": true
+    },
+    {
+      "name": "Shut down PC",
+      "buttons": [
+        "VIEW",
+        "Y"
+      ],
+      "action": "target:builtin:PowerOff",
+      "hold_ms": 7200,
+      "cooldown_ms": 18000,
+      "enabled": true
+    }
+  ]
+}

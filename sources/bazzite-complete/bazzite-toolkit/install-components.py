@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""Selective installer for Bazzite Shortcuts. No optional feature is default-selected.
+
+Never executed by the portable GUI itself. The GUI opens Konsole to run this
+installer interactively as the desktop user, with sudo only for system changes.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import grp
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+
+SRC = Path(__file__).resolve().parent
+HOME = Path.home()
+BIN = HOME/'.local/share/bazzite-shortcuts-manager/bin'
+CONF = HOME/'.config/bazzite-shortcuts-manager'
+APP = HOME/'.local/share/bazzite-shortcuts-manager'
+ALL = {'ssh', 'clipboard', 'audio', 'displays', 'session', 'steam', 'power', 'system', 'lan-web', 'keyboard', 'controller-runtime','display-manager','decky'}
+SCRIPTS = {
+  'clipboard': ['clipboard-ssh','clipboard_bridge.py'],
+  'audio': ['audio-control'],
+  'displays': ['display-ssh','display-profiles','display_profiles.py'],
+  'session': ['session-switch'],
+  'steam': ['steam-ssh','steam-actions.py'],
+  'power': ['power-ssh'],
+  'controller-runtime': ['controller-shortcuts-config','controller_configurator.py'],
+  'system': ['system-control'],
+}
+DEPENDENCIES = {
+  'decky': {'controller-runtime'},
+}
+
+SYSTEM_COMMANDS = {
+  'ssh': {'sshd':'openssh-server'},
+  'clipboard': {'ydotool':'ydotool','ydotoold':'ydotool','wl-copy':'wl-clipboard','wl-paste':'wl-clipboard','xclip':'xclip'},
+  'audio': {'pactl':'pulseaudio-utils', 'playerctl':'playerctl'},
+  'displays': {'kscreen-doctor':'libkscreen'},
+  'steam': {'xprop':'xprop'},
+  'system': {'bluetoothctl':'bluez','nmcli':'NetworkManager'},
+}
+
+def expand(selected):
+    chosen=set(selected)
+    if not chosen or not chosen <= ALL:
+        raise ValueError('Select one or more valid components')
+    while True:
+        nxt=chosen|set().union(*(DEPENDENCIES.get(n,set()) for n in chosen))
+        if nxt==chosen:return sorted(chosen)
+        chosen=nxt
+
+def command_available(name):
+    return bool(shutil.which(name) or (name=='sshd' and Path('/usr/sbin/sshd').exists()))
+
+def run(*argv, check=True):
+    print('RUN:', ' '.join(str(x) for x in argv),flush=True)
+    return subprocess.run(list(map(str,argv)),check=check)
+
+def sudo(*argv,check=True):
+    return run('sudo',*argv,check=check)
+
+def script_validation(files):
+    import ast
+    for name in files:
+        path=SRC/'bin'/name
+        if not path.is_file():raise ValueError('Missing package script '+str(path))
+        if name.endswith('.py') or path.read_bytes().startswith(b'#!/usr/bin/env python3'):
+            ast.parse(path.read_text(),filename=str(path))
+        else:
+            p=subprocess.run(['bash','-n',str(path)],capture_output=True,text=True)
+            if p.returncode:raise ValueError('Invalid shell script '+name+': '+p.stderr)
+
+def plan(selected):
+    expanded=expand(selected)
+    scripts=sorted({name for component in expanded for name in SCRIPTS.get(component,[])} | {'bsm-action','bsm_action_registry.py'})
+    pkgs={pkg for component in expanded for cmd,pkg in SYSTEM_COMMANDS.get(component,{}).items() if not command_available(cmd)}
+    return expanded,scripts,sorted(pkgs)
+
+def file_sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def store_scripts(scripts):
+    if BIN.is_symlink():raise ValueError('Managed bin cannot be a symlink')
+    BIN.mkdir(parents=True,exist_ok=True)
+    APP.mkdir(parents=True,exist_ok=True)
+    manifest=CONF/'components.json'
+    try:owned=json.loads(manifest.read_text(encoding='utf-8')).get('files',{})
+    except (OSError,ValueError,TypeError):owned={}
+    installed={}
+    for name in scripts:
+        src=SRC/'bin'/name
+        dest=BIN/name
+        if dest.is_symlink():raise ValueError('Managed executable is a symbolic link: '+str(dest))
+        if dest.exists() and not dest.is_file():raise ValueError('Executable path is not a file: '+str(dest))
+        if dest.is_file() and file_sha(dest)!=file_sha(src):
+            if str(dest) not in owned or owned[str(dest)]!=file_sha(dest):
+                raise ValueError('Refusing to overwrite an unmanaged/modified executable: '+str(dest))
+        if not dest.is_file() or file_sha(dest)!=file_sha(src):
+            shutil.copy2(src,dest)
+            print('INSTALLED:',dest)
+        dest.chmod(0o755)
+        installed[str(dest)]=file_sha(dest)
+    return installed
+
+def write_config(component):
+    CONF.mkdir(parents=True,exist_ok=True)
+    config_map={'displays':('displays.json','displays.json'),
+                'keyboard':('hotkeys.json','hotkeys.json')}
+    if component not in config_map:return
+    fname,source=config_map[component]
+    out=CONF/fname
+    if not out.exists():
+        shutil.copy2(SRC/'config'/source,out)
+        out.chmod(0o600)
+        print('DEFAULT CONFIG:',out)
+    else:
+        print('PRESERVED CONFIG:',out)
+
+def setup_shared_backend():
+    """Stage one shared, user-owned mapping API for LAN and optional plugins."""
+    source=SRC.parent.parent
+    dest=APP/'backend'
+    if dest.is_symlink():raise ValueError('Backend destination is a symlink')
+    dest.mkdir(parents=True,exist_ok=True)
+    for filename in ('manager.py','display_discovery.py','lan_server.py','lan_auth.py','mobile.html','release_manager.py','update_install.py','button_glyphs.json'):
+        origin=source/filename
+        if not origin.is_file():raise ValueError('Missing backend resource '+filename)
+        target=dest/filename
+        if target.is_symlink():raise ValueError('Unsafe backend resource: '+str(target))
+        shutil.copy2(origin,target)
+        target.chmod(0o644)
+    # The LAN interface serves this logo from its own backend directory.
+    # Installing the desktop payload alone does not make that asset available
+    # to the independent systemd user service.
+    icons=dest/'assets'
+    if icons.is_symlink():raise ValueError('Backend assets directory cannot be a symlink')
+    icons.mkdir(parents=True,exist_ok=True)
+    icon_source=source/'assets/bsm-icon.png'
+    icon_target=icons/'bsm-icon.png'
+    if not icon_source.is_file() or icon_target.is_symlink():
+        raise ValueError('Missing or unsafe LAN icon resource')
+    shutil.copy2(icon_source,icon_target)
+    icon_target.chmod(0o644)
+    for sub,names in (
+        ('Bazzite-Toolkit/config',('displays.json','hotkeys.json')),
+        ('Bazzite-Controller-Shortcuts/src',('steam.json','generic.json',
+                                           'steam_hid.py','bazzite-controller-gamepads.py')),
+        ('Bazzite-Toolkit/bin',('bsm_action_registry.py','controller_configurator.py',
+                                'display_profiles.py')),
+    ):
+        source_dir=source/'Bazzite-Complete'/sub
+        target_dir=dest/'Bazzite-Complete'/sub
+        if target_dir.is_symlink():raise ValueError('Unsafe backend asset directory')
+        target_dir.mkdir(parents=True,exist_ok=True)
+        for name in names:
+            target=target_dir/name
+            if target.is_symlink():raise ValueError('Unsafe backend asset')
+            shutil.copy2(source_dir/name,target)
+            target.chmod(0o644)
+    return dest
+
+
+def setup_lan_service(upgrade=False):
+    """Install an independently toggled, authenticated LAN user service."""
+    import importlib.util
+    dest=APP/'backend'
+    if not (dest/'lan_server.py').is_file():
+        raise ValueError('Install the shared backend first')
+    spec=importlib.util.spec_from_file_location('bsm_lan_auth',dest/'lan_auth.py')
+    auth=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(auth)
+    credentials_ready=auth.configured()
+    if not credentials_ready and not upgrade:
+        raise ValueError('Set LAN Web username and password in the desktop Manager before installing LAN Web')
+    service_dir=HOME/'.config/systemd/user'
+    preexisting=(service_dir/'bazzite-shortcuts-lan.service').is_file()
+    enabled_before=(subprocess.run(['systemctl','--user','is-enabled','--quiet','bazzite-shortcuts-lan.service'],capture_output=True).returncode==0) if preexisting else False
+    active_before=(subprocess.run(['systemctl','--user','is-active','--quiet','bazzite-shortcuts-lan.service'],capture_output=True).returncode==0) if preexisting else False
+    service_dir.mkdir(parents=True,exist_ok=True)
+    unit=service_dir/'bazzite-shortcuts-lan.service'
+    if unit.is_symlink():raise ValueError('LAN unit cannot be a symlink')
+    content=('[Unit]\nDescription=Bazzite Shortcuts Manager - LAN editor\n'
+             'After=network.target\n\n[Service]\nType=simple\n'
+             'ExecStart=/usr/bin/python3 '+str(dest/'lan_server.py')+' --bind 0.0.0.0 --port 8765\n'
+             'WorkingDirectory='+str(dest)+'\n'
+             'Restart=on-failure\nRestartSec=3\n'
+             'NoNewPrivileges=true\nPrivateTmp=true\n'
+             'MemoryAccounting=true\nMemoryMax=256M\nTasksMax=48\n'
+             'UMask=0077\n\n[Install]\nWantedBy=default.target\n')
+    unit.write_text(content)
+    unit.chmod(0o644)
+    run('systemctl','--user','daemon-reload')
+    if upgrade and preexisting:
+        # An update must not silently enable LAN access that was disabled.
+        if enabled_before and credentials_ready:
+            run('systemctl','--user','enable','bazzite-shortcuts-lan.service')
+            if active_before:
+                run('systemctl','--user','restart','bazzite-shortcuts-lan.service')
+        else:
+            run('systemctl','--user','disable','--now','bazzite-shortcuts-lan.service')
+        print('LAN Web files refreshed; previous enabled/running state preserved.')
+    elif credentials_ready:
+        run('systemctl','--user','enable','--now','bazzite-shortcuts-lan.service')
+        run('systemctl','--user','restart','bazzite-shortcuts-lan.service')
+        if subprocess.run(['systemctl','--user','is-active','--quiet','bazzite-shortcuts-lan.service']).returncode:
+            raise ValueError('LAN Web failed to start: inspect user service status')
+        print('LAN Web installed on port 8765. Use only on a trusted private network.')
+    else:
+        print('LAN Web files refreshed; missing credentials, so service remains disabled.')
+
+
+def setup_ydotool():
+    # Prefer the existing daemon and socket; never start a second one.
+    if Path('/run/ydotool/socket').is_socket():
+        print('ydotoold socket already exists, using existing daemon')
+        return
+    # A stock ydotool daemon may already be enabled but not running.
+    enabled=subprocess.run(['systemctl','is-enabled','--quiet','ydotool.service'],capture_output=True)
+    if enabled.returncode==0:
+        sudo('systemctl','start','ydotool.service',check=False)
+        if Path('/run/ydotool/socket').is_socket():return
+        print('NOTE: ydotool.service enabled, socket not ready. Inspect service status.')
+        return
+    unit='/etc/systemd/system/bazzite-shortcuts-ydotoold.service'
+    if not Path(unit).exists():
+        content=(SRC/'services/bazzite-shortcuts-ydotoold.service.in').read_text().replace('@GROUP@',grp.getgrgid(os.getgid()).gr_name)
+        with tempfile.NamedTemporaryFile('w',delete=False) as f:
+            f.write(content);tmp=f.name
+        try:sudo('install','-m','0644',tmp,unit)
+        finally:os.unlink(tmp)
+    sudo('systemctl','daemon-reload')
+    sudo('systemctl','enable','--now','bazzite-shortcuts-ydotoold.service',check=False)
+
+def setup_ssh(upgrade=False):
+    if command_available('sshd') and not upgrade:
+        sudo('systemctl','enable','--now','sshd.service')
+    elif command_available('sshd'):
+        print('SSH server package verified; existing SSH service state preserved on update.')
+    else:print('NOTE: SSH server package staged; enable sshd after reboot.')
+    if shutil.which('firewall-cmd'):
+        active=subprocess.run(['systemctl','is-active','--quiet','firewalld.service']).returncode==0
+        if active:
+            query=subprocess.run(['sudo','firewall-cmd','--query-service=ssh'],capture_output=True).returncode
+            if query!=0:
+                sudo('firewall-cmd','--permanent','--add-service=ssh')
+                sudo('firewall-cmd','--reload')
+
+def setup_keyboard(upgrade=False):
+    units=('bazzite-audio-hotkey.service','bazzite-session-hotkey.service')
+    prior={}
+    for unit in units:
+        existed=(Path('/etc/systemd/system')/unit).is_file()
+        enabled=(subprocess.run(['systemctl','is-enabled','--quiet',unit],capture_output=True).returncode==0) if existed else False
+        active=(subprocess.run(['systemctl','is-active','--quiet',unit],capture_output=True).returncode==0) if existed else False
+        prior[unit]=(existed,enabled,active)
+    username=pwd.getpwuid(os.getuid()).pw_name
+    if not re.fullmatch(r'[A-Za-z_][\w.-]*',username):raise ValueError('Unsupported user name')
+    lib='/usr/local/libexec/bazzite-shortcuts-manager'
+    sudo('install','-d','-m','0755',lib)
+    sudo('install','-m','0755',SRC/'root/keyboard_hotkeys.py',lib+'/keyboard_hotkeys.py')
+    for unit,action in [('bazzite-audio-hotkey','audio'),('bazzite-session-hotkey','plasma')]:
+        service='/etc/systemd/system/'+unit+'.service'
+        rendered=(SRC/'services'/(unit+'.service.in')).read_text().replace('@USERNAME@',username)
+        with tempfile.NamedTemporaryFile('w',delete=False) as f:
+            f.write(rendered);tmp=f.name
+        try:sudo('install','-m','0644',tmp,service)
+        finally:os.unlink(tmp)
+        drop='/etc/systemd/system/'+unit+'.service.d'
+        sudo('install','-d','-m','0755',drop)
+        override=f'[Service]\nExecStart=\nExecStart=/usr/bin/python3 {lib}/keyboard_hotkeys.py {action} {username}\n'
+        with tempfile.NamedTemporaryFile('w',delete=False) as f:
+            f.write(override);tmp=f.name
+        try:sudo('install','-m','0644',tmp,drop+'/zzzz-bazzite-shortcuts.conf')
+        finally:os.unlink(tmp)
+    sudo('systemctl','daemon-reload')
+    if upgrade:
+        for unit in units:
+            existed,enabled,active=prior[unit]
+            if existed:
+                sudo('systemctl','enable' if enabled else 'disable',unit)
+                if active:
+                    sudo('systemctl','restart',unit)
+            else:
+                print('New keyboard unit staged, not activated automatically during update:',unit)
+        print('Keyboard services updated; previous enabled/running state preserved.')
+    else:
+        sudo('systemctl','enable','--now',*units)
+
+def setup_power():
+    username=pwd.getpwuid(os.getuid()).pw_name
+    target='/etc/sudoers.d/bazzite-shortcuts-power-'+username
+    content=f'{username} ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot, /usr/bin/systemctl suspend\n'
+    with tempfile.NamedTemporaryFile('w',delete=False) as f:
+        f.write(content);tmp=f.name
+    try:
+        sudo('visudo','-cf',tmp)
+        sudo('install','-m','0440',tmp,target)
+    finally:os.unlink(tmp)
+
+def setup_display_manager():
+    """Grant exactly one noninteractive command. Only selected explicitly by user."""
+    username=pwd.getpwuid(os.getuid()).pw_name
+    if not re.fullmatch(r'[A-Za-z_][\w.-]*',username):raise ValueError('Unsupported user name')
+    target='/etc/sudoers.d/bazzite-shortcuts-display-manager-'+username
+    content=f'{username} ALL=(root) NOPASSWD: /usr/bin/systemctl restart display-manager.service\n'
+    with tempfile.NamedTemporaryFile('w',delete=False) as f:
+        f.write(content);tmp=f.name
+    try:
+        sudo('visudo','-cf',tmp)
+        sudo('install','-m','0440',tmp,target)
+        # Write a local completion marker only after installing the sudoers rule.
+        CONF.mkdir(parents=True,exist_ok=True)
+        (CONF/'display-manager-installed.json').write_text(json.dumps({'installed':True, 'component':'display-manager-restart'})+'\n')
+        (CONF/'display-manager-installed.json').chmod(0o600)
+    finally:os.unlink(tmp)
+
+
+def validate_short_ssh_alias_install():
+    """Reject PATH/name conflicts and protect unrelated files."""
+    import importlib.util
+    spec=importlib.util.spec_from_file_location('bazzite_alias_preflight',str(SRC/'bin/bsm_action_registry.py'))
+    aliases=importlib.util.module_from_spec(spec);spec.loader.exec_module(aliases)
+    commands=aliases.validate_aliases()
+    manifest=CONF/'components.json'
+    try:installed=json.loads(manifest.read_text()).get('files',{}) if manifest.is_file() else {}
+    except (OSError,ValueError):installed={}
+    for name in ('bsm-action','bsm_action_registry.py'):
+        target=BIN/name
+        if target.exists() or target.is_symlink():
+            if target.is_symlink() or not target.is_file():
+                raise ValueError(f'File {target} conflicts with the SSH dispatcher; refusing to overwrite')
+            if str(target) not in installed and file_sha(target)!=file_sha(SRC/'bin'/name):
+                raise ValueError(f'Unmanaged file already exists: {target}. Rename it before installation.')
+    return commands
+
+
+def ensure_alias_path_for_bash():
+    """Put ~/.local/share/bazzite-shortcuts-manager/bin on SSH Bash command PATH; preserve user shell customizations."""
+    shell=pwd.getpwuid(os.getuid()).pw_shell
+    if Path(shell).name!='bash':
+        print('NOTE: for non-Bash shells, add ~/.local/share/bazzite-shortcuts-manager/bin to the remote shell PATH to use names without ~/.local/share/bazzite-shortcuts-manager/bin/.')
+        return
+    rc=HOME/'.bashrc'
+    if rc.is_symlink() or (rc.exists() and not rc.is_file()):
+        print('WARNING: ~/.bashrc is not a regular file. Configure SSH PATH manually.')
+        return
+    marker='# >>> BAZZITE SHORT SSH COMMANDS >>>'
+    source=rc.read_text(encoding='utf-8') if rc.exists() else ''
+    if marker in source:return
+    line=(marker+'\n'
+          'case ":$PATH:" in *":$HOME/.local/share/bazzite-shortcuts-manager/bin:"*) ;; *) export PATH="$HOME/.local/share/bazzite-shortcuts-manager/bin:$PATH" ;; esac\n'
+          '# <<< BAZZITE SHORT SSH COMMANDS <<<\n')
+    rc.parent.mkdir(parents=True,exist_ok=True)
+    tmp=rc.with_name('.bashrc.bazzite-shortcuts-'+str(os.getpid())+'.tmp')
+    try:
+        tmp.write_text(line+source,encoding='utf-8')
+        tmp.chmod(rc.stat().st_mode&0o777 if rc.exists() else 0o644)
+        os.replace(tmp,rc)
+    finally:tmp.unlink(missing_ok=True)
+    print('SSH Bash PATH: ~/.local/share/bazzite-shortcuts-manager/bin added with a removable managed block in ~/.bashrc.')
+
+
+def main():
+    ap=argparse.ArgumentParser(description='Install only selected Bazzite Shortcuts components')
+    ap.add_argument('--components',required=True,help='Comma-separated component IDs')
+    ap.add_argument('--dry-run',action='store_true')
+    ap.add_argument('--check',action='store_true')
+    ap.add_argument('--upgrade',action='store_true',help='Refresh installed components while preserving optional service state')
+    a=ap.parse_args()
+    expanded,scripts,pkgs=plan(set(a.components.split(',')))
+    script_validation(scripts)
+    short_commands=validate_short_ssh_alias_install()
+    print('Short SSH command names validated:',len(short_commands))
+    print('Selected and required components:', ', '.join(expanded))
+    print('Shared scripts:', ', '.join(scripts) if scripts else '(none)')
+    print('Missing system packages:', ', '.join(pkgs) if pkgs else '(none)')
+    essentials=['python3','systemctl','systemd-run','loginctl','sudo','visudo','konsole']
+    unavailable=[cmd for cmd in essentials if not command_available(cmd)]
+    print('Host prerequisites:', 'OK' if not unavailable else 'MISSING: '+', '.join(unavailable))
+    if unavailable:
+        print('NOTE: host prerequisites are required to use this application; use a Bazzite KDE host with sudo and Konsole.')
+    if 'session' in expanded:
+        print('Game Mode switching tools:', 'available' if command_available('steamos-session-select') or command_available('steamosctl') else 'MISSING: Bazzite session switching commands (requires supported Game Mode image)')
+    if 'steam' in expanded:
+        print('Steam executable:', 'available' if command_available('steam') else 'MISSING: Steam must be provided by the Bazzite host')
+    print('Input device access (controller/keyboard) must be verified on this computer after installation.')
+    print('System services:', ', '.join(x for c,x in [('ssh','sshd'),('clipboard','ydotoold'),('keyboard','bazzite-audio-hotkey, bazzite-session-hotkey')] if c in expanded) or '(none)')
+    if a.dry_run or a.check:
+        print('PREVIEW ONLY: No files, packages or services changed.')
+        return 0
+    if os.geteuid()==0:raise ValueError('Launch as a normal user, not root')
+    essentials=['python3','systemctl','systemd-run','loginctl','sudo','visudo','konsole']
+    if any(not command_available(c) for c in essentials):
+        raise ValueError('Missing host prerequisite: '+', '.join(c for c in essentials if not command_available(c)))
+    # Stage missing host dependencies first. If rpm-ostree needs a reboot,
+    # keep user settings and existing services untouched until installation succeeds.
+    if pkgs:
+        if not shutil.which('rpm-ostree'):
+            raise ValueError('rpm-ostree required for missing system packages')
+        sudo('rpm-ostree','install',*pkgs)
+        print('System packages staged. Reboot may be required to activate missing commands.')
+        if a.upgrade and any(not command_available(cmd) for comp in expanded for cmd in SYSTEM_COMMANDS.get(comp,{})):
+            raise ValueError('Missing dependencies staged with rpm-ostree. Reboot and repeat this update to finish without a partial deployment.')
+    installed=store_scripts(scripts)
+    setup_shared_backend()
+    for c in expanded:write_config(c)
+    # These links do not duplicate scripts. One bsm-action dispatcher routes
+    # through the saved, validated action/profile registries.
+    import importlib.util
+    spec=importlib.util.spec_from_file_location('bazzite_aliases',str(BIN/'bsm_action_registry.py'))
+    aliases=importlib.util.module_from_spec(spec);spec.loader.exec_module(aliases)
+    print('SSH ACTION ALIASES:', aliases.sync_aliases()['message'])
+    ensure_alias_path_for_bash()
+    CONF.mkdir(parents=True,exist_ok=True)
+    with (CONF/'version').open('w') as f:f.write(json.loads((SRC.parent.parent/'release.json').read_text())['version']+'\n')
+    if pkgs:
+        pending=[cmd for component in expanded for cmd in SYSTEM_COMMANDS.get(component,{}) if not command_available(cmd)]
+        if pending:
+            print('REBOOT REQUIRED: verify activated packages and services after restarting Bazzite.')
+            print('Pending commands:',', '.join(sorted(set(pending))))
+    if 'session' in expanded and not (command_available('steamos-session-select') or command_available('steamosctl')):
+        print('WARNING: Bazzite Game Mode session switch command not found; desktop switching unavailable until host provides it.')
+    if 'steam' in expanded and not command_available('steam'):
+        print('WARNING: Steam executable unavailable; Steam actions cannot run until provided by the host.')
+    if 'clipboard' in expanded:
+        if command_available('ydotoold'):setup_ydotool()
+        else:print('NOTE: ydotool not yet available, activate service after reboot.')
+    if 'ssh' in expanded:setup_ssh(upgrade=a.upgrade)
+    if 'lan-web' in expanded:setup_lan_service(upgrade=a.upgrade)
+    if 'power' in expanded:setup_power()
+    if 'display-manager' in expanded:setup_display_manager()
+    if 'keyboard' in expanded:setup_keyboard(upgrade=a.upgrade)
+    # Record only files this particular installer placed. Preserve installed components.
+    manifest=CONF/'components.json'
+    try:data=json.loads(manifest.read_text()) if manifest.exists() else {}
+    except (OSError,ValueError):data={}
+    data['components']=sorted(set(data.get('components',[]))|(set(expanded)-{'decky'}))
+    data['files']={**data.get('files',{}),**installed}
+    manifest.write_text(json.dumps(data,indent=2)+'\n')
+    manifest.chmod(0o600)
+    pending={c:sorted(cmd for cmd in SYSTEM_COMMANDS.get(c,{}) if not command_available(cmd)) for c in expanded}
+    pending={c:xs for c,xs in pending.items() if xs}
+    if pending:
+        print('INSTALLATION INCOMPLETE until restart/recheck:',json.dumps(pending,sort_keys=True))
+    for unit,component in [('sshd.service','ssh'),('bazzite-shortcuts-ydotoold.service','clipboard'),('bazzite-audio-hotkey.service','keyboard'),('bazzite-session-hotkey.service','keyboard')]:
+        if component not in expanded: continue
+        if unit=='bazzite-shortcuts-ydotoold.service' and Path('/run/ydotool/socket').is_socket(): continue
+        if unit=='bazzite-shortcuts-ydotoold.service' and not command_available('ydotoold'):continue
+        active=subprocess.run(['systemctl','is-active','--quiet',unit],capture_output=True).returncode==0
+        if not active:print('SERVICE CHECK: '+unit+' not active (verify after reboot if dependencies were layered)')
+    print('DONE. Components staged:',', '.join(expanded))
+    return 0
+
+if __name__=='__main__':
+    try:sys.exit(main())
+    except (OSError,ValueError,subprocess.CalledProcessError) as e:
+        print('ERROR:',e,file=sys.stderr);sys.exit(1)

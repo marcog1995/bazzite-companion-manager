@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Optional playback and microphone actions for Bazzite Shortcuts.
+set -euo pipefail
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
+export PULSE_SERVER="unix:${XDG_RUNTIME_DIR}/pulse/native"
+action="${1:-}"
+case "$action" in
+  cycle-output|volume-up|volume-down|volume-mute|microphone-cycle|microphone-mute|media-play-pause|media-next|media-previous) ;;
+  *) echo 'Usage: audio-control {cycle-output|volume-up|volume-down|volume-mute|microphone-cycle|microphone-mute|media-play-pause|media-next|media-previous}' >&2;exit 2 ;;
+esac
+# Mute actions must run in the caller's audio session and report failures to
+# the controller reader. Launching a new scope can return before mute happens.
+# Keep the established scope behavior for other, working audio actions.
+if [[ "$action" != volume-mute && "$action" != microphone-mute && ${BAZZITE_AUDIO_CONTROL_IN_SCOPE:-0} != 1 ]]; then
+    exec systemd-run --user --scope --quiet /usr/bin/env \
+      BAZZITE_AUDIO_CONTROL_IN_SCOPE=1 \
+      XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
+      PULSE_SERVER="$PULSE_SERVER" "$HOME/.local/share/bazzite-shortcuts-manager/bin/audio-control" "$action"
+fi
+case "$action" in
+  cycle-output)
+    mapfile -t sinks < <(pactl list short sinks | cut -f2)
+    if ((${#sinks[@]} == 0)); then echo 'No audio output available' >&2; exit 1; fi
+    current="$(pactl get-default-sink 2>/dev/null || true)"
+    index=-1
+    for i in "${!sinks[@]}"; do
+      if [[ "${sinks[$i]}" == "$current" ]]; then index="$i"; break; fi
+    done
+    next="$(( (index + 1) % ${#sinks[@]} ))"
+    target="${sinks[$next]}"
+    pactl set-default-sink "$target"
+    while read -r stream _; do
+      [[ "$stream" =~ ^[0-9]+$ ]] || continue
+      pactl move-sink-input "$stream" "$target" || echo "Cannot move audio stream $stream" >&2
+    done < <(pactl list short sink-inputs)
+    printf 'Selected audio output: %s\n' "$target" ;;
+  volume-up) pactl set-sink-volume @DEFAULT_SINK@ +5% ;;
+  volume-down) pactl set-sink-volume @DEFAULT_SINK@ -5% ;;
+  volume-mute)
+    # WirePlumber follows the actual selected default across Plasma/Game Mode.
+    # Fall back to pactl for systems without wpctl or with older PipeWire.
+    if command -v wpctl >/dev/null && wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle; then
+      :
+    else
+      target="$(pactl get-default-sink)"
+      [[ -n "$target" ]] || { echo 'No default audio output' >&2; exit 1; }
+      pactl set-sink-mute "$target" toggle
+    fi ;;
+  microphone-mute)
+    if command -v wpctl >/dev/null && wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle; then
+      :
+    else
+      target="$(pactl get-default-source)"
+      [[ -n "$target" && "$target" != *.monitor ]] || { echo 'No default microphone input' >&2; exit 1; }
+      pactl set-source-mute "$target" toggle
+    fi ;;
+  microphone-cycle)
+    # pactl exposes inactive/unplugged ALSA inputs as sources. Do not cycle
+    # through inputs whose every reported port is explicitly unavailable.
+    # Ports with unknown availability and port-less USB/Bluetooth sources remain
+    # eligible; a SUSPENDED state by itself is not evidence of disconnection.
+    mapfile -t sources < <(pactl --format=json list sources | python3 -c '
+import json, sys
+try:
+    rows = json.load(sys.stdin)
+except (ValueError, TypeError) as exc:
+    sys.exit("Cannot parse audio source inventory: " + str(exc))
+for source in rows:
+    name = source.get("name", "")
+    if not isinstance(name, str) or not name or name.endswith(".monitor"):
+        continue
+    ports = source.get("ports") or []
+    if isinstance(ports, dict):
+        ports = list(ports.values())
+    if ports and all(isinstance(port, dict) and
+                     str(port.get("availability", "unknown")).strip().lower() in
+                     ("not available", "no", "unavailable")
+                     for port in ports):
+        continue
+    print(name)
+')
+    if ((${#sources[@]} == 0)); then
+      echo 'No available microphones detected (unplugged inputs excluded)' >&2
+      exit 1
+    fi
+    if ((${#sources[@]} == 1)); then
+      echo "No other available microphone (only: ${sources[0]})" >&2
+      exit 1
+    fi
+    current="$(pactl get-default-source 2>/dev/null || true)"
+    index=-1
+    for i in "${!sources[@]}"; do
+      if [[ "${sources[$i]}" == "$current" ]]; then index="$i"; break; fi
+    done
+    next="$(( (index + 1) % ${#sources[@]} ))"
+    target="${sources[$next]}"
+    pactl set-default-source "$target"
+    # An exit status of zero is not sufficient: WirePlumber can reject a
+    # preferred source at policy level and keep a different effective default.
+    actual=''
+    for attempt in 1 2 3 4; do
+      actual="$(pactl get-default-source 2>/dev/null || true)"
+      [[ "$actual" != "$target" ]] || break
+      sleep 0.2
+    done
+    if [[ "$actual" != "$target" ]]; then
+      printf 'Microphone switch failed: requested %s, effective %s\n' "$target" "${actual:-none}" >&2
+      exit 1
+    fi
+    while read -r stream _; do
+      [[ "$stream" =~ ^[0-9]+$ ]] || continue
+      pactl move-source-output "$stream" "$target" || echo "Could not move recording stream $stream" >&2
+    done < <(pactl list short source-outputs)
+    printf 'Selected microphone: %s\n' "$target" ;;
+  media-play-pause) command -v playerctl >/dev/null || { echo 'Install playerctl to use media actions' >&2;exit 1; }; playerctl play-pause ;;
+  media-next) command -v playerctl >/dev/null || { echo 'Install playerctl to use media actions' >&2;exit 1; }; playerctl next ;;
+  media-previous) command -v playerctl >/dev/null || { echo 'Install playerctl to use media actions' >&2;exit 1; }; playerctl previous ;;
+esac

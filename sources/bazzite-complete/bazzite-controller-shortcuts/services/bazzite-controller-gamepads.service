@@ -1,0 +1,16 @@
+[Unit]
+Description=Bazzite Controller Shortcuts - bazzite-controller-gamepads
+After=default.target
+StartLimitIntervalSec=90
+StartLimitBurst=12
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/share/bazzite-shortcuts-manager/bin/bazzite-controller-gamepads.py --run --config %h/.config/bazzite-shortcuts-manager/controllers/generic.json
+Restart=on-failure
+RestartSec=15
+MemoryAccounting=true
+MemoryHigh=96M
+MemoryMax=192M
+TasksMax=32
+NoNewPrivileges=yes
+[Install]
+WantedBy=default.target

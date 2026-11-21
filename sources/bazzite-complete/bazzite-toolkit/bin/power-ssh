@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Execute only the three installed, passwordless, administrator-approved
+# power operations. Use a temporary user systemd service when invoked from a
+# sandboxed controller/LAN service with NoNewPrivileges=yes; sudo cannot elevate
+# inside that sandbox, even though the same command works over SSH.
+set -euo pipefail
+case "${1:-}" in
+  off|poweroff) verb=poweroff ;;
+  reboot) verb=reboot ;;
+  suspend) verb=suspend ;;
+  *) echo 'Usage: power-ssh {off|reboot|suspend}' >&2; exit 2 ;;
+esac
+
+if grep -Eq '^NoNewPrivs:[[:space:]]*1([[:space:]]|$)' /proc/self/status; then
+  if [[ "${BSM_POWER_RELAYED:-0}" == 1 ]]; then
+    echo 'Power action cannot leave a NoNewPrivileges sandbox' >&2
+    exit 1
+  fi
+  command -v systemd-run >/dev/null || {
+    echo 'systemd-run is required for power actions from sandboxed services' >&2
+    exit 1
+  }
+  # systemd's user manager creates the transient service outside the calling
+  # service's NoNewPrivileges sandbox. No new persistent unit or broad sudo rule.
+  exec systemd-run --user --collect --quiet --service-type=exec \
+    --unit="bsm-power-$(id -u)-$$" \
+    /usr/bin/env BSM_POWER_RELAYED=1 \
+    "$HOME/.local/share/bazzite-shortcuts-manager/bin/power-ssh" "$verb"
+fi
+exec sudo -n /usr/bin/systemctl "$verb"
