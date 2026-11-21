@@ -48,7 +48,7 @@ def canonical_pyz_name(rel_posix: str, canonical_map: dict[str, str]) -> str:
 
 def bump_version(new_version: str) -> None:
     if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", new_version):
-        raise SystemExit(f"Versione non valida '{new_version}' (usa formato X.Y.Z, es. 4.0.5)")
+        raise SystemExit(f"Invalid version '{new_version}' (expected X.Y.Z, e.g. 4.0.5)")
 
     # 1. src/release.json
     rel_json = SRC_DIR / "release.json"
@@ -113,10 +113,8 @@ def build_pyz(version: str) -> Path:
 
 
 def build_release_zip(version: str, pyz_path: Path) -> Path:
-    import shutil
-    repo_zip = HERE / f"bsm-{version}.zip"
     parent_zip = HERE.parent / f"bsm-{version}.zip"
-    with zipfile.ZipFile(repo_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(parent_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.write(pyz_path, f"Bazzite-Shortcuts-Manager-{version}.pyz")
         readme = HERE / "readme.md"
         if readme.is_file():
@@ -131,12 +129,13 @@ def build_release_zip(version: str, pyz_path: Path) -> Path:
                     if item.is_file():
                         rel = item.relative_to(HERE).as_posix()
                         zf.write(item, rel)
-    shutil.copy2(repo_zip, parent_zip)
-    for folder, keep in ((HERE, repo_zip), (HERE.parent, parent_zip)):
-        for old_zip in folder.glob("bsm-*.zip"):
-            if old_zip != keep and old_zip.is_file() and not old_zip.is_symlink():
-                old_zip.unlink(missing_ok=True)
-    return repo_zip
+    for old_zip in HERE.glob("bsm-*.zip"):
+        if old_zip.is_file() and not old_zip.is_symlink():
+            old_zip.unlink(missing_ok=True)
+    for old_zip in HERE.parent.glob("bsm-*.zip"):
+        if old_zip != parent_zip and old_zip.is_file() and not old_zip.is_symlink():
+            old_zip.unlink(missing_ok=True)
+    return parent_zip
 
 
 def verify_build(pyz_path: Path, zip_path: Path) -> dict:
@@ -149,13 +148,13 @@ def verify_build(pyz_path: Path, zip_path: Path) -> dict:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build BSM .pyz and release .zip from unpacked src/")
-    ap.add_argument("--version", help="Aggiorna la versione (es. 4.0.5) prima di compilare")
-    ap.add_argument("--install", action="store_true", help="Aggiorna anche l'installazione locale di BSM sul PC")
+    ap = argparse.ArgumentParser(description="Build BSM .pyz and release .zip from unpacked sources/")
+    ap.add_argument("--version", help="Update version (e.g. 4.0.5) before building")
+    ap.add_argument("--install", action="store_true", help="Also update the local BSM installation on this PC")
     args = ap.parse_args()
 
     if not SRC_DIR.is_dir():
-        raise SystemExit(f"Cartella sorgenti non trovata: {SRC_DIR}")
+        raise SystemExit(f"Sources directory not found: {SRC_DIR}")
 
     if args.version:
         bump_version(args.version)
@@ -165,12 +164,12 @@ def main() -> int:
     zip_path = build_release_zip(version, pyz_path)
     verified = verify_build(pyz_path, zip_path)
 
-    print(f"OK! BSM v{version} compilato e verificato con successo:")
-    print(f"  - Eseguibile PYZ: {pyz_path} (SHA-256: {verified['pyz']['sha256'][:12]}...)")
+    print(f"OK! BSM v{version} built and verified successfully:")
+    print(f"  - Executable PYZ: {pyz_path} (SHA-256: {verified['pyz']['sha256'][:12]}...)")
     print(f"  - Release ZIP:    {zip_path} ({verified['zip']['size']} bytes)")
     if args.install:
         import update_install  # type: ignore
-        print(f"\n=== Aggiornamento installazione locale a BSM v{version} ===")
+        print(f"\n=== Updating local installation to BSM v{version} ===")
         update_install.apply(pyz_path, "manager")
     return 0
 

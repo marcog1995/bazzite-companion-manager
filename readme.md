@@ -11,15 +11,15 @@ Manage shortcuts for controllers, keyboard and SSH from a dedicated KDE Plasma d
 
 ### Easy Update for Existing Users (`v4.0.3` / `v4.0.4` → `v4.0.5`)
 
-* **Metodo 1 (1-Click diretto dal nuovo `.pyz`):** Apri `Bazzite-Shortcuts-Manager-4.0.5.pyz` e clicca il pulsante **`Update Installed Manager Now (1-Click)`** che compare subito in alto in **Overview** (oppure in **Install & updates**).
-* **Metodo 2 (Da BSM già installato):** Apri il tuo BSM attuale, vai in **Install & updates → Update the complete Manager** e seleziona **`bsm-4.0.5.zip`** (già pronto nella cartella del progetto e su GitHub) oppure `Bazzite-Shortcuts-Manager-4.0.5.pyz`.
-* **Metodo 3 (Da Terminale / Git):**
+* **Option 1 (1-Click directly from the new `.pyz`):** Open `Bazzite-Shortcuts-Manager-4.0.5.pyz` and click **`Update Installed Manager Now (1-Click)`** in the top banner on **Overview** (or under **Install & updates**).
+* **Option 2 (From your currently installed BSM):** Open your existing BSM, go to **Install & updates → Update the complete Manager**, and select either the release `.zip` (including a GitHub **Code → Download ZIP** archive) or `Bazzite-Shortcuts-Manager-4.0.5.pyz`.
+* **Option 3 (From Terminal / Git):**
   ```bash
   python3 build_release.py --install
-  # oppure direttamente:
+  # or directly:
   ./bazzite-shortcuts-manager-4.0.5.pyz --update
   ```
-Tutti i componenti installati (inclusi Decky e LAN Web) vengono aggiornati insieme preservando tutte le impostazioni e scorciatoie salvate.
+Installed components, including optional Decky and LAN Web interfaces, are updated together while preserving all saved settings and mappings.
 
 The **Preferred Controller** is set only under **Controller shortcuts** (Steam Controller by default). Its mappings appear first in KDE, LAN Web and Decky. The Decky **View Mappings** page can scroll through every saved entry, with on-screen scroll controls and L1/R1 controller switching.
 
@@ -27,33 +27,36 @@ See [documentation/readme.md](documentation/readme.md) for short guides on daily
 
 ---
 
-## 🛠️ Sviluppo Collaborativo & Compilazione (Git / GitHub)
+## 🛠️ Collaborative Development & Building (Git / GitHub)
 
-Tutti i file sorgente che compongono l'applicazione sono estratti in chiaro nella cartella **[`sources/`](sources/)** per lavorare insieme tramite Git:
+All source files that make up the application are unpacked in **[`sources/`](sources/)** for collaborative development via Git:
 
-* **Modificare il codice:** edita direttamente i file dentro `sources/` (es. `sources/manager.py`, `sources/ui.html`, `sources/mobile.html`, `sources/lan_server.py`).
-* **Testare al volo senza ricompilare:**
+* **Edit source code:** modify files directly inside `sources/` (for example `sources/manager.py`, `sources/ui.html`, `sources/mobile.html`, `sources/lan_server.py`).
+* **Test directly without rebuilding:**
   ```bash
   python3 sources/__main__.py
   ```
-* **Ricostruire e verificare il pacchetto `.pyz` e lo `.zip` di release:**
+* **Rebuild and verify the `.pyz` package and release `.zip`:**
   ```bash
   python3 build_release.py
   ```
-* **Cambiare versione in automatico (es. `4.0.5`):**
+* **Rebuild and install/update locally on your PC:**
   ```bash
-  python3 build_release.py --version 4.0.5
+  python3 build_release.py --install
   ```
-* **Guida completa per sviluppatori e IA:** vedi **[`guida_progetto_e_git.md`](guida_progetto_e_git.md)** e **[`agents.md`](agents.md)**.
+* **Bump version automatically (e.g. `4.0.6`):**
+  ```bash
+  python3 build_release.py --version 4.0.6
+  ```
 
 ---
 
-## 📋 Registro degli Aggiornamenti (Changelog)
+## 📋 Changelog
 
-> *Questa sezione viene aggiornata automaticamente ad ogni modifica. Per lo storico completo e dettagliato consulta **[`changelog.md`](changelog.md)**.*
+> *This section is updated automatically with every release. For the complete release history see **[`changelog.md`](changelog.md)**.*
 
-| Data | Versione | Descrizione delle Modifiche |
+| Date | Version | Summary of Changes |
 | :--- | :--- | :--- |
-| **2026-11-21** | **`v4.0.5`** | **Finestra Desktop Dedicata & Aggiornamento Rapido 1-Click:** BSM su PC ora si apre in una finestra desktop dedicata nativa Qt6 (`PySide6.QtWebEngineWidgets` con fallback app-mode) invece che nel browser generico; aggiunto aggiornamento 1-Click diretto dal pacchetto in esecuzione (`/api/update/self` e CLI `--update` / `build_release.py --install`), supporto `.zip` e `.pyz` nell'Update Manager, eliminazione delle richieste `sudo` ridondanti durante gli aggiornamenti e pacchetto `bsm-4.0.5.zip` incluso direttamente nel repository GitHub. |
-| **2026-11-21** | **`v4.0.4` (Git Setup)** | Estratti in chiaro tutti i 61 file sorgente in `sources/`, aggiunto `build_release.py` con validazione automatica `.pyz`/`.zip`, configurate le regole interne sempre attive per l'IA (`.agents/rules/bsm-workflow.md` e `agents.md`) e creato il registro aggiornamenti [`changelog.md`](changelog.md). |
-| **2026-11-21** | **`v4.0.4`** | Aggiunto catalogo JSON su SSH (`bsm-action --catalog-json`), supporto Bearer token su LAN Web (`:8765`), cooldown rapido `0.35s` per azioni audio/clipboard e allineamento del controller preferito su Desktop, LAN Web e Decky. |
+| **2026-11-21** | **`v4.0.5`** | **Dedicated Desktop Window & 1-Click Update:** BSM on PC now opens in a dedicated native Qt6 desktop window (`PySide6.QtWebEngineWidgets` with chromeless `--app` fallback) instead of a generic browser tab; added 1-Click self-update from the running package (`/api/update/self`, `--update`, and `build_release.py --install`), support for `.zip` (including GitHub Download ZIP archives) and `.pyz` in Update Manager, and elimination of redundant `sudo` prompts during upgrades. |
+| **2026-11-21** | **`v4.0.4` (Git Setup)** | Unpacked all 61 source files into `sources/`, added `build_release.py` with automated `.pyz`/`.zip` verification, configured project rules (`.agents/rules/bsm-workflow.md` and `agents.md`), and created [`changelog.md`](changelog.md). |
+| **2026-11-21** | **`v4.0.4`** | Added JSON catalog over SSH (`bsm-action --catalog-json`), Bearer token support on LAN Web (`:8765`), fast `0.35s` cooldown for audio/clipboard actions, and preferred controller alignment across Desktop, LAN Web, and Decky. |

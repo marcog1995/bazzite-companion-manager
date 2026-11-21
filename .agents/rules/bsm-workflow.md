@@ -1,67 +1,59 @@
 ---
 trigger: always_on
-description: Guida interna obbligatoria per l'IA sul progetto Bazzite Shortcuts Manager (BSM), architettura, compilazione e aggiornamento automatico del Changelog su GitHub.
+description: Mandatory AI guide for Bazzite Shortcuts Manager (BSM): English-only repo policy, architecture, build script, and automated GitHub changelog updates.
 ---
 
-# Regole Interne per l'IA — Progetto Bazzite Shortcuts Manager (BSM)
+# AI Workspace Rules — Bazzite Shortcuts Manager (BSM)
 
-Queste istruzioni sono **sempre attive** per qualsiasi conversazione avviata in questo workspace. Seguile rigorosamente in ogni intervento.
-
----
-
-## 1. Contesto e Obiettivo del Progetto
-
-* **Progetto:** **Bazzite Shortcuts Manager (BSM)** (`org.bazzite.ShortcutsManager`), sviluppato su Bazzite Linux in collaborazione su GitHub (`git@github.com:AlbiB97/bazzite-shortcuts-manager.git`).
-* **Cosa fa BSM:** Gestisce da un'unica applicazione desktop KDE Plasma (e opzionalmente via **Decky Loader** in Steam Game Mode e **LAN Web** sulla porta `:8765`) le scorciatoie per:
-  * **Controller** (`Steam Controller`, `DualSense`, `DualShock 4`, `Xbox`)
-  * **Tastiera** (`hotkeys.json`)
-  * **Alias SSH & Azioni Rapide** (`~/.local/share/bazzite-shortcuts-manager/bin/bsm-action`)
-  * **Moduli di sistema Bazzite:** Audio/Media, Profili Display & HDR, Session Switch (`KDE Plasma <-> Steam Game Mode`), Clipboard Bridge, Power, Bluetooth/Wi-Fi e Custom Actions.
-* **Scelte Architetturali Importanti:**
-  * **Niente App Mobile Nativa Separata:** L'idea di un'app Android separata è stata **definitivamente scartata** perché superflua rispetto alla **LAN Web (`mobile.html` su `:8765`)**, al plugin **Decky** e alle combo del controller già presenti in BSM. Non proporre né ricreare app mobile separate; qualsiasi miglioramento mobile va fatto dentro `sources/mobile.html` o `sources/lan_server.py`.
+These instructions are **always active** for any conversation in this workspace. Follow them strictly.
 
 ---
 
-## 2. Dove si Trova il Codice e Come Modificarlo
+## 1. Project Context, Language Policy & Architecture
+
+* **Project:** **Bazzite Shortcuts Manager (BSM)** (`org.bazzite.ShortcutsManager`), developed on Bazzite Linux (`git@github.com:AlbiB97/bazzite-shortcuts-manager.git`).
+* **English-Only Repository Policy:**
+  * **All repository files** (`sources/`, `documentation/`, `readme.md`, `changelog.md`, `build_release.py`, `agents.md`, `.agents/rules/bsm-workflow.md`) and **all Git commit messages** MUST be written **100% in English**.
+* **No Nested ZIP in Git Repository:**
+  * Never commit a `.zip` file inside the Git repository (`*.zip` is ignored via `.gitignore`), so that downloading the repository from GitHub (**Code → Download ZIP**) never produces a ZIP inside a ZIP.
+  * `build_release.py` generates `bazzite-shortcuts-manager-<version>.pyz` at the repository root and `../bsm-<version>.zip` in the parent directory.
+* **No Separate Mobile App:**
+  * Any mobile improvement belongs in `sources/mobile.html` or `sources/lan_server.py` (`:8765`).
+
+---
+
+## 2. Source Code Layout
 
 > [!IMPORTANT]
-> **NON modificare mai direttamente il file binario `.pyz` senza passare da `sources/`!**
+> **NEVER edit the `.pyz` binary directly without modifying `sources/`!**
 
-1. **Cartella del Repository Git:**
+1. **Git Repository Directory:**
    `/run/media/Albus/4C5AEBDD5AEBC236/d-bazzite/progetti antigravity/mughen/bsm-4.0.5`
-2. **Sorgenti in chiaro (`sources/`):**
-   Tutti i file sorgente che compongono l'eseguibile `.pyz` si trovano dentro `bsm-4.0.5/sources/`:
-   * `sources/__main__.py` — Entrypoint dell'app desktop
-   * `sources/manager.py` — Logica principale, API, cataloghi azioni, gestione controller/tastiera/alias
-   * `sources/ui.html` — Interfaccia grafica desktop (KDE)
-   * `sources/mobile.html` — Interfaccia web mobile LAN (`:8765`)
-   * `sources/lan_server.py` & `sources/lan_auth.py` — Server HTTP LAN e autenticazione
-   * `sources/release_manager.py` & `sources/update_install.py` — Validazione `.pyz`/`.zip`, installazione launcher KDE e Update Manager
-   * `sources/decky/bazziteshortcutsmanager/` — Plugin Decky Loader (`main.py`, `bridge.py`, `dist/index.js`, `package.json`, `plugin.json`)
-   * `sources/bazzite-complete/` — Script di `Bazzite-Toolkit` (`bin/bsm-action`, `bin/bsm_action_registry.py`, `audio-control`, `display_profiles.py`, `session-switch`, `steam-actions.py`, `clipboard_bridge.py`) e driver `Bazzite-Controller-Shortcuts`.
-3. **Regola filesystem NTFS (`lowntfs-3g`):**
-   Il disco `/run/media/Albus/4C5AEBDD5AEBC236` usa un mount NTFS case-insensitive che normalizza i nomi su disco in **minuscolo**.
-   * Quando crei nuovi file o cartelle su disco, usa sempre nomi in **minuscolo**.
-   * Se aggiungi un nuovo file dentro `sources/` che nel `.pyz` finale deve avere lettere maiuscole, registralo in `canonical_pyz_paths.json`.
+2. **Unpacked Sources (`sources/`):**
+   * `sources/__main__.py` — Portable launcher entrypoint
+   * `sources/manager.py` — Main desktop window, localhost API, action catalogs, controller/keyboard/alias management
+   * `sources/ui.html` — Desktop UI
+   * `sources/mobile.html` — LAN Web mobile UI (`:8765`)
+   * `sources/lan_server.py` & `sources/lan_auth.py` — LAN HTTP server and authentication
+   * `sources/release_manager.py` & `sources/update_install.py` — `.pyz`/`.zip` validation, KDE launcher installer, and Update Manager
+   * `sources/decky/bazziteshortcutsmanager/` — Decky Loader plugin (`main.py`, `bridge.py`, `dist/index.js`, `package.json`, `plugin.json`)
+   * `sources/bazzite-complete/` — `Bazzite-Toolkit` scripts and `Bazzite-Controller-Shortcuts` readers.
+3. **NTFS (`lowntfs-3g`) Rule:**
+   * Always create new on-disk files/folders in **lowercase**.
+   * Register any new file that requires uppercase letters inside the `.pyz` in `canonical_pyz_paths.json`.
 
 ---
 
-## 3. Flusso di Lavoro Obbligatorio ad Ogni Modifica (Build + Changelog + GitHub)
+## 3. Mandatory Workflow on Every Change (Build + English Changelog + GitHub)
 
-Ogni volta che completi una modifica al codice o alla documentazione di BSM, **DEVI eseguire tutti i seguenti passaggi in ordine**:
-
-1. **Sincronizzazione iniziale (se si inizia una nuova sessione di lavoro):**
-   * Esegui `git pull --rebase` dentro `bsm-4.0.5` per scaricare eventuali modifiche fatte dal collaboratore su GitHub.
-2. **Compilazione e Verifica del Pacchetto (`.pyz` e `.zip`):**
-   * Dalla cartella `bsm-4.0.5`, esegui:
-     ```bash
-     /usr/bin/python3 build_release.py
-     ```
-     *(oppure `/usr/bin/python3 build_release.py --version X.Y.Z` se è stato richiesto un cambio di versione)*.
-   * Assicurati che `build_release.py` stampi `OK! BSM v... compilato e verificato con successo` (che valida il pacchetto tramite `release_manager.inspect_archive`).
-3. **Aggiornamento Obbligatorio del Changelog (su GitHub):**
-   * Aggiorna **SEMPRE** entrambi i seguenti punti con la data odierna, la versione e una spiegazione chiara in italiano di cosa è stato modificato:
-     1. La sezione **`## 📋 Registro degli Aggiornamenti (Changelog)`** in fondo a [`readme.md`](../../readme.md) (così è subito visibile nella home page del repository GitHub).
-     2. Il file storico completo [`changelog.md`](../../changelog.md) aggiungendo in cima la nuova voce dettagliata (file toccati, nuove funzioni, bug risolti).
-4. **Commit e Push su GitHub:**
-   * Quando la modifica è pronta e testata, esegui `git add -A`, crea un commit descrittivo in italiano (`git commit -m "..."`) ed esegui `git push origin main` per tenere GitHub e il collaboratore sempre allineati.
+1. **Initial Sync:** Run `git pull --rebase` inside `bsm-4.0.5`.
+2. **Build & Verify (`.pyz` and `../bsm-<version>.zip`):**
+   ```bash
+   /usr/bin/python3 build_release.py
+   ```
+   *(use `--version X.Y.Z` when bumping the version, and `--install` to update the local PC installation)*.
+3. **Update Changelog (100% in English):**
+   * Update the **`## 📋 Changelog`** table at the bottom of [`readme.md`](../../readme.md) in English.
+   * Add the detailed release entry in English at the top of [`changelog.md`](../../changelog.md).
+4. **Commit & Push to GitHub:**
+   * Run `git add -A`, `git commit -m "..."` (in English), and `git push origin main`.

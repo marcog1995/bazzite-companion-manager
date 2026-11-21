@@ -137,10 +137,18 @@ def inspect_archive(path):
         with zipfile.ZipFile(path) as z:
             names=check_entries(z)
             found=[s for s in names if s.lower().endswith('.pyz')]
-            if len(found)!=1 or '/' in found[0]:
+            if len(found)!=1:
                 raise ValueError('The ZIP must contain exactly one Manager .pyz at the top level')
             member=found[0]
-            if not re.fullmatch(r'Bazzite-Shortcuts-Manager-\d+\.\d+\.\d+\.pyz',member,re.I):
+            parts=PurePosixPath(member).parts
+            if len(parts)==2:
+                root_prefix=parts[0]+'/'
+                if not all(n==parts[0] or n.startswith(root_prefix) for n in names):
+                    raise ValueError('The ZIP must contain exactly one Manager .pyz at the top level')
+            elif len(parts)!=1:
+                raise ValueError('The ZIP must contain exactly one Manager .pyz at the top level')
+            filename=parts[-1]
+            if not re.fullmatch(r'Bazzite-Shortcuts-Manager-\d+\.\d+\.\d+\.pyz',filename,re.I):
                 raise ValueError('Unexpected Manager executable name in release ZIP')
             if z.getinfo(member).file_size>MAX_ARCHIVE_BYTES:
                 raise ValueError('Embedded application exceeds the size limit')
@@ -148,7 +156,7 @@ def inspect_archive(path):
                 app=Path(temp)/'release.pyz'
                 with z.open(member) as inp, app.open('wb') as out:shutil.copyfileobj(inp,out,128*1024)
                 meta=inspect_pyz(app)
-            if member.lower()!=f'bazzite-shortcuts-manager-{meta["version"]}.pyz'.lower():
+            if filename.lower()!=f'bazzite-shortcuts-manager-{meta["version"]}.pyz'.lower():
                 raise ValueError('The package filename and embedded release version differ')
             return {**meta,'member':member,'size':path.stat().st_size}
     except (zipfile.BadZipFile,KeyError,OSError,RuntimeError) as e:
