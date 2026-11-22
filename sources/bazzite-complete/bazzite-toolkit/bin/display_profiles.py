@@ -173,11 +173,17 @@ def outputs_from_status(text):
 def command(profile, resolved_modes=None):
     """Use mode IDs resolved for the currently connected KDE outputs, if provided.
 
-    Do not overwrite persistent, human-readable profile modes with local IDs.
+    Emit enabled outputs before disabled outputs so KWin/KScreen activates target
+    displays cleanly. Do not overwrite persistent, human-readable profile modes
+    with local IDs.
     """
     resolved_modes = resolved_modes or {}
     argv=[str(KSCREEN)]
-    for output, settings in profile['outputs'].items():
+    ordered = sorted(
+        profile['outputs'].items(),
+        key=lambda item: (0 if item[1].get('enabled') else 1, 0 if item[1].get('primary') else 1),
+    )
+    for output, settings in ordered:
         if not settings['enabled']:
             argv.append(f'output.{output}.disable'); continue
         argv.append(f'output.{output}.enable')
@@ -187,6 +193,96 @@ def command(profile, resolved_modes=None):
         if settings.get('primary'): argv.append(f'output.{output}.primary')
         if 'hdr' in settings: argv.append(f'output.{output}.hdr.'+('enable' if settings['hdr'] else 'disable'))
     return argv
+
+
+def _parse_output_brightness(kscreen_text: str) -> dict[str, dict]:
+    """Parse KScreen brightness, dimming, and HDR flags per output name."""
+    clean = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', kscreen_text or '')
+    info = {}
+    for segment in re.split(r'(?=^\s*Output:\s*\d+\s+)', clean, flags=re.M):
+        mat = re.search(r'^\s*Output:\s*\d+\s+([A-Za-z0-9_-]+)\b', segment, re.M)
+        if not mat:
+            continue
+        out_name = mat.group(1)
+        b_match = re.search(
+            r'^\s*Brightness control:\s*supported,\s*set to\s+(\d+)%(?:\s+and dimming to\s+(\d+)%)?',
+            segment, re.M | re.I
+        )
+        hdr_enabled = bool(re.search(r'^\s*HDR:\s*enabled\b', segment, re.M | re.I))
+        if b_match:
+            pct = max(0, min(100, int(b_match.group(1))))
+            dim = int(b_match.group(2)) if b_match.group(2) is not None else 100
+            info[out_name] = {'supported': True, 'brightness': pct, 'dimming': dim, 'hdr_enabled': hdr_enabled}
+        else:
+            info[out_name] = {'supported': False, 'brightness': None, 'dimming': None, 'hdr_enabled': hdr_enabled}
+    return info
+
+
+def _run_kscreen_best_effort(args: list[str], timeout: float = 8.0) -> bool:
+    try:
+        proc = subprocess.run([str(KSCREEN), *args], capture_output=True, text=True, timeout=timeout)
+        return proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _refresh_display_brightness(profile: dict) -> list[str]:
+    """Clear stale KDE idle dimming and re-sync software/backlight brightness.
+
+    On KDE Plasma 6 Wayland, re-enabling a display after switching profiles can
+    leave KWin's dimming multiplier (e.g. 30% idle dim) or software brightness
+    shader out of sync while the Plasma brightness slider still reports 100%.
+    Resetting dimming to 100% and nudging brightness by 1% and back restores
+    the exact user-configured brightness cleanly.
+    """
+    enabled_outputs = [out for out, cfg in profile.get('outputs', {}).items() if cfg.get('enabled')]
+    if not enabled_outputs:
+        return []
+    time.sleep(0.25)
+    try:
+        after = status()
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if after.returncode != 0:
+        return []
+    binfo = _parse_output_brightness(after.stdout)
+    refreshed = []
+    nudge_args = []
+    restore_args = []
+    dim_only_args = []
+    for out in enabled_outputs:
+        entry = binfo.get(out)
+        if not entry or not entry.get('supported'):
+            continue
+        pct = entry.get('brightness')
+        dim = entry.get('dimming')
+        hdr_on = entry.get('hdr_enabled', False)
+        if not hdr_on and isinstance(pct, int):
+            nudge = pct - 1 if pct >= 2 else min(100, pct + 1)
+            nudge_args.extend([f'output.{out}.dimming.100', f'output.{out}.brightness.{nudge}'])
+            restore_args.extend([f'output.{out}.dimming.100', f'output.{out}.brightness.{pct}'])
+            dim_note = f', dimming {dim}% -> 100%' if isinstance(dim, int) and dim < 100 else ''
+            refreshed.append(f'{out} ({pct}%{dim_note})')
+        else:
+            dim_only_args.append(f'output.{out}.dimming.100')
+            if isinstance(dim, int) and dim < 100:
+                refreshed.append(f'{out} (dimming {dim}% -> 100%)')
+    if nudge_args and restore_args:
+        if not _run_kscreen_best_effort(nudge_args):
+            # Older libkscreen without dimming opcode: retry brightness-only nudge.
+            fallback_nudge = [a for a in nudge_args if '.dimming.' not in a]
+            fallback_restore = [a for a in restore_args if '.dimming.' not in a]
+            if fallback_nudge and _run_kscreen_best_effort(fallback_nudge):
+                time.sleep(0.08)
+                _run_kscreen_best_effort(fallback_restore)
+            else:
+                return []
+        else:
+            time.sleep(0.08)
+            _run_kscreen_best_effort(restore_args)
+    if dim_only_args:
+        _run_kscreen_best_effort(dim_only_args)
+    return refreshed
 
 
 def mode_from_live_output(content, selected, output_name):
@@ -642,6 +738,9 @@ Configuration file: ~/.config/bazzite-shortcuts-manager/displays.json
     print('Applying:',name,flush=True)
     rc=subprocess.call(argv)
     if rc==0:
+        refreshed=_refresh_display_brightness(p)
+        if refreshed:
+            print('Brightness synced: '+', '.join(refreshed)+'.',flush=True)
         audio_mod=_display_audio()
         if audio_mod is not None:
             audio_res=audio_mod.apply_profile_audio(p)

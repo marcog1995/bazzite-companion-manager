@@ -4,6 +4,35 @@
 
 ---
 
+## [v4.0.7 — Power Commands Fix, Brightness/Dimming Sync & Audio Hotplug Hardening] — 2026-11-22
+
+### Power Commands Reliability (`power-ssh`, `install-components.py`, `manager.py`)
+* **Passwordless `systemd-logind` Fallback + Accurate `NOPASSWD` Verification:**
+  * Fixed a root cause where `PowerOff`, `PowerReboot`, and `PowerSuspend` failed with `sudo: a password is required` whenever `/etc/sudoers.d/bazzite-shortcuts-power-<user>` was not installed (including when invoked from sandboxed `NoNewPrivileges=yes` services such as LAN Web and controller readers).
+  * `power-ssh` now uses passwordless sudoers when configured, falls back directly to passwordless `/usr/bin/systemctl --no-ask-password --no-block` via `systemd-logind`/Polkit (working out of the box in active Desktop and Game Mode sessions, even inside `NoNewPrivileges=yes`), and relays cleanly via `systemd-run --user --collect --wait --pipe --quiet` when needed for SSH or sandbox escape — propagating real errors instead of silently returning success.
+  * Added `power-ssh --check` and integrated **Power commands authorization** into BSM **Diagnostics** (`manager.py`).
+  * Fixed a false-positive `sudo -n -l <cmd>` check in `install-components.py` (`setup_power`, `setup_display_manager`) and `manager.py` (`display_manager_installed`): users with `(ALL) ALL` previously caused `sudo -n -l /usr/bin/systemctl poweroff` to exit `0` even without a `NOPASSWD:` rule. BSM now parses `LC_ALL=C sudo -n -l` explicitly for active `NOPASSWD:` rules and safely skips interactive `sudo` prompts during non-interactive updates.
+
+### KDE Plasma 6 Brightness/Dimming & Wayland Discovery Fixes (`display_profiles.py`, `display_discovery.py`)
+* **Cleared Stuck Idle Dimming & Software Brightness Desync on Display Switch:**
+  * On KDE Plasma 6 Wayland, switching back to a previously disabled monitor can leave KWin's dimming factor stuck at 30% (idle dimming) or software brightness out of sync even while Plasma reports 100% brightness.
+  * `display_profiles.py` now emits enabled outputs before disabled outputs, clears any stale KWin dimming (`output.<name>.dimming.100`), and performs a tiny non-destructive brightness sync (`B -> B-1 -> B`) on non-HDR outputs supporting brightness control so displays immediately wake at their exact configured brightness.
+* **Eliminated `kscreen-doctor` Qt `xcb` Coredumps (`display_discovery.py`):**
+  * Avoids passing raw X11 `DISPLAY` environments to `kscreen-doctor` when `kwin_wayland` is active (preventing `SIGABRT` crashes on missing `xcb` connection) and reads KDE Plasma 6's `"hdr"` JSON key alongside `"hdrEnabled"`.
+
+### Audio Switch Stability & Keep-Alive Stream Protection (`display_audio.py`, `audio-control`)
+* **Fixed Multi-Monitor GPU HDMI False Match During Hotplug (`_score_candidate`):**
+  * Fixed a scoring bug where a saved TV/HDMI target (e.g. `HISENSE` on `HDMI-A-1`) could falsely match a different monitor sharing the same GPU audio card (e.g. `LG FULL HD` on `DP-3`) via the generic `card_description + port_type="hdmi"` fallback instead of waiting for the real TV HDMI audio handshake to finish. Distinct HDMI/DP monitors now score `0`, ensuring BSM waits cleanly for the target display's audio sink.
+* **Post-Switch Hotplug Settle Guard:**
+  * Added a short post-switch settle guard (`settle_seconds=1.6`) in `display_audio.apply_profile_audio()` and dual `pactl` + `wpctl` default-sink synchronization. When disabling a TV/HDMI output and waking a DisplayPort/HDMI monitor triggers delayed DRM/ALSA jack hotplug events 0.5–1.5s later, BSM detects if WirePlumber overrode the default sink or dropped links and automatically re-asserts the profile's target output and active streams (eliminating the need to run `AudioCycle` manually).
+* **Protected Silent Anti-Suspend Keep-Alive Streams:**
+  * Both `display_audio.py` and `audio-control cycle-output` now inspect `pactl --format=json list sink-inputs` and never move pinned/keep-alive streams (such as `node.dont-move=true`, `stream.dont-move=true`, `keepalive` streams, or `pacat -d <sink> ... /dev/zero` helpers), keeping analog speakers continuously active and buzz-free even while watching TV on HDMI.
+
+### Portable Launcher Cache Cleanup Fix (`sources/__main__.py`)
+* Fixed an `UnboundLocalError` on `shutil` during old payload cache pruning (`~/.cache/bazzite-shortcuts-manager/payload-*`) that could crash the `.pyz` launcher after accumulating more than 4 cached versions older than 7 days.
+
+---
+
 ## [v4.0.6 — Automatic Display-Linked Audio Switching & SSH Capture] — 2026-11-21
 
 ### Resilient Audio Output Capture & Switching (`display_audio.py`, `display_profiles.py`, `manager.py`, `ui.html`)

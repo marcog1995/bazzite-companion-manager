@@ -79,7 +79,7 @@ def parse_kscreen_json(text):
           'currentMode':current or (modes[0]['value'] if modes else ''),
           'position':f'{x},{y}','scale':float(d.get('scale') or 1),
           'orientation':{1:'normal',2:'left',4:'inverted',8:'right'}.get(rotation,'normal'),
-          'hdr':bool(d.get('hdrEnabled',False))})
+          'hdr':bool(d.get('hdr',d.get('hdrEnabled',False)))})
     return found
 
 
@@ -117,9 +117,28 @@ def parse_kscreen_output(text):
           'hdr':bool(hdr)})
     return found
 
+def _kwin_state():
+    uid=str(os.getuid())
+    wayland_pids=[]
+    has_x11=False
+    try:
+        pw=subprocess.run(['pgrep','-u',uid,'-x','kwin_wayland'],capture_output=True,text=True,timeout=2)
+        if pw.returncode==0:
+            wayland_pids=[tok for tok in pw.stdout.split() if tok.isdigit()]
+    except (OSError,subprocess.TimeoutExpired):
+        wayland_pids=None
+    try:
+        px=subprocess.run(['pgrep','-u',uid,'-x','kwin_x11'],capture_output=True,text=True,timeout=2)
+        has_x11=(px.returncode==0)
+    except (OSError,subprocess.TimeoutExpired):
+        has_x11=False
+    return wayland_pids,has_x11
+
+
 def discovery_environments():
     """Try the launched graphical session and KDE's user session sockets.
-    The older helper exits on the first socket, which can be a stale Gamescope socket.
+    Avoid passing raw X11 DISPLAY to kscreen-doctor when kwin_wayland is active,
+    which causes Qt6 to abort with SIGABRT when the xcb platform cannot connect.
     """
     uid=os.getuid(); runtime=Path(f'/run/user/{uid}')
     base=os.environ.copy()
@@ -127,19 +146,34 @@ def discovery_environments():
     base['DBUS_SESSION_BUS_ADDRESS']=f'unix:path={runtime}/bus'
     base['QT_QPA_PLATFORM']='wayland'
     base.pop('DISPLAY',None)
+    wayland_pids,has_x11=_kwin_state()
     sockets=[]
+    sys_display=''
     name=os.environ.get('WAYLAND_DISPLAY','')
     if name:sockets.append(name)
     try:
         p=subprocess.run(['systemctl','--user','show-environment'],capture_output=True,text=True,timeout=3)
         for line in p.stdout.splitlines():
             if line.startswith('WAYLAND_DISPLAY='):sockets.append(line.split('=',1)[1])
+            elif line.startswith('DISPLAY=') and not sys_display:sys_display=line.split('=',1)[1]
     except (OSError,subprocess.TimeoutExpired):pass
+    for pid in (wayland_pids or []):
+        try:
+            raw=Path(f'/proc/{pid}/environ').read_bytes().decode('utf-8',errors='replace')
+            for entry in raw.split('\0'):
+                if entry.startswith('WAYLAND_DISPLAY='):
+                    sockets.append(entry.split('=',1)[1])
+        except OSError:
+            pass
     for p in sorted(runtime.glob('wayland-*')):
         if p.is_socket():sockets.append(p.name)
-    # A non-Wayland/X11 KDE session can still work with ordinary DISPLAY.
-    if os.environ.get('DISPLAY'):
-        yield dict(os.environ)
+    if has_x11:
+        disp=os.environ.get('DISPLAY') or sys_display
+        if disp:
+            xenv=os.environ.copy()
+            xenv['DISPLAY']=disp
+            xenv.pop('QT_QPA_PLATFORM',None)
+            yield xenv
     seen=set()
     for name in sockets:
         if not name or name in seen:continue
@@ -148,17 +182,17 @@ def discovery_environments():
         if not sock.is_socket():continue
         env=base.copy();env['WAYLAND_DISPLAY']=name
         yield env
-    yield dict(os.environ)
+    # Only try a raw X11 fallback when kwin_wayland is not confirmed active.
+    if not wayland_pids and os.environ.get('DISPLAY'):
+        yield dict(os.environ)
 
 def discover(runner=None):
     errors=[]
     if runner is None:
         def runner(cmd,env):
             return subprocess.run(cmd,capture_output=True,text=True,env=env,timeout=6)
-    try:
-        p=subprocess.run(['pgrep','-u',str(os.getuid()),'-x','kwin_wayland'],capture_output=True,timeout=2)
-        kwin=p.returncode==0
-    except (OSError,subprocess.TimeoutExpired):kwin=None
+    wayland_pids,has_x11=_kwin_state()
+    kwin=None if wayland_pids is None else bool(wayland_pids or has_x11)
     for i,env in enumerate(discovery_environments()):
         if i>=8:break
         for arg,parser in (('-j',parse_kscreen_json),('-o',parse_kscreen_output)):

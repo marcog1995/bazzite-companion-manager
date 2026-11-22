@@ -134,14 +134,51 @@ SELECTIVE_UNINSTALLER = Path(__file__).resolve().parent/'selective_uninstall.py'
 SERVICE_MAINTENANCE = Path(__file__).resolve().parent/'service_maintenance.py'
 DECKY_PATH = HOME/'homebrew/plugins/BazziteShortcutsManager'
 
+def has_sudo_nopasswd(command):
+    """Accurately check whether `sudo -n -l` grants NOPASSWD for an exact command."""
+    env={**os.environ,'LC_ALL':'C','LANG':'C'}
+    try:
+        proc=subprocess.run(['sudo','-n','-l'],stdin=subprocess.DEVNULL,capture_output=True,text=True,env=env,timeout=3)
+    except (OSError,subprocess.TimeoutExpired):
+        return False
+    if proc.returncode!=0:
+        return False
+    lines=proc.stdout.splitlines()
+    start=0
+    for idx,line in enumerate(lines):
+        if 'may run the following commands' in line.lower():
+            start=idx+1
+            break
+    rules=[]
+    for line in lines[start:]:
+        if not line.strip():continue
+        if re.match(r'^\s+\(',line):rules.append(line.strip())
+        elif rules and re.match(r'^\s+',line):rules[-1]+=' '+line.strip()
+    tag_re=re.compile(r'^(NOPASSWD|PASSWD|SETENV|NOSETENV|EXEC|NOEXEC|FOLLOW|NOFOLLOW|LOG_INPUT|NOLOG_INPUT|LOG_OUTPUT|NOLOG_OUTPUT|INTERCEPT|NOINTERCEPT):\s*(.*)$')
+    for rule in rules:
+        m=re.match(r'^\(([^)]*)\)\s*(.*)$',rule)
+        if not m:continue
+        if m.group(1).split(':',1)[0].strip() not in ('root','ALL'):continue
+        nopasswd=False
+        for raw_part in m.group(2).split(','):
+            part=raw_part.strip()
+            while True:
+                t=tag_re.match(part)
+                if not t:break
+                if t.group(1)=='NOPASSWD':nopasswd=True
+                elif t.group(1)=='PASSWD':nopasswd=False
+                part=t.group(2).strip()
+            if nopasswd and part in ('ALL',command):
+                return True
+    return False
+
+
 def display_manager_installed():
     # /etc/sudoers.d is often not searchable by ordinary users: a direct
     # Path.is_file() check incorrectly reports an installed rule as absent.
-    # sudo -n -l INSPECTS permission; it does not execute the restart.
-    name = '/usr/bin/systemctl'
-    result=script_check(['sudo','-n','-l',name,'restart','display-manager.service'],3)
-    if result['code']==0 and ('NOPASSWD' in result['output'] or
-                              (CONF/'display-manager-installed.json').is_file()):
+    # Inspect sudo -n -l for an explicit NOPASSWD entry rather than trusting
+    # `sudo -n -l <cmd>` exit status (which returns 0 for any `(ALL) ALL` user).
+    if has_sudo_nopasswd('/usr/bin/systemctl restart display-manager.service'):
         return True
     # Marker created after the installer has successfully checked the sudoers rule.
     return (CONF/'display-manager-installed.json').is_file()
@@ -622,7 +659,7 @@ def screen_audio_outputs():
 def screen_test_audio(name, doc=None):
     obj=(SCREENS.validate(doc) if doc is not None else get_screens()['doc'])['profiles'].get(name)
     if not obj:raise ValueError('Screen profile not found')
-    return DISPLAY_AUDIO.apply_profile_audio(obj, wait_seconds=1.5)
+    return DISPLAY_AUDIO.apply_profile_audio(obj, wait_seconds=1.5, settle_seconds=0.0)
 
 
 def apply_screen(name, confirmed):
@@ -1755,6 +1792,7 @@ def diagnose():
         ('Audio keyboard shortcut', ['systemctl','is-active','bazzite-audio-hotkey.service']),
         ('Desktop keyboard shortcut', ['systemctl','is-active','bazzite-session-hotkey.service']),
     ]
+    if (BIN/'power-ssh').is_file():commands.append(('Power commands authorization',[str(BIN/'power-ssh'),'--check']))
     if (BIN/'controller-shortcuts-config').is_file():commands.append(('Controller configuration validation',[str(BIN/'controller-shortcuts-config'),'--check']))
     # Read-only host dependency scan; never layer packages from Diagnostics.
     install_spec=BASE/'Bazzite-Toolkit/install-components.py'

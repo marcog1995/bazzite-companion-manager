@@ -614,6 +614,13 @@ def _score_candidate(target: dict, cand: dict) -> int:
     if is_hdmi and c_is_hdmi:
         t_names = {n.casefold() for n in (target.get('product_name', ''), target.get('node_nick', '')) if n}
         c_names = {n.casefold() for n in (ct.get('product_name', ''), ct.get('node_nick', '')) if n}
+        # Never confuse two distinct monitors/TVs sharing the same GPU HDMI audio card
+        # (for example, matching a DP monitor while waiting for a TV HDMI handshake).
+        if t_names and c_names and not (t_names & c_names):
+            return 0
+        if target.get('display_output') and ct.get('display_output') and ct.get('display_output') != target['display_output']:
+            if not (t_names and c_names and (t_names & c_names)):
+                return 0
         if t_names and c_names and (t_names & c_names):
             score = max(score, 400)
         if target.get('display_output') and ct.get('display_output') == target['display_output']:
@@ -627,7 +634,11 @@ def _score_candidate(target: dict, cand: dict) -> int:
         ):
             score = max(score, 300)
 
-    if (target.get('card_description') and ct.get('card_description') == target['card_description'] and
+    # Generic card_description + port_type fallback is only safe for non-HDMI cards;
+    # multi-output GPU HDMI cards expose completely different monitors with the same
+    # card_description and port_type="hdmi".
+    if (not is_hdmi and not c_is_hdmi and
+            target.get('card_description') and ct.get('card_description') == target['card_description'] and
             target.get('port_type') and ct.get('port_type') == target['port_type']):
         score = max(score, 260)
 
@@ -704,6 +715,111 @@ def _find_display_audio(enabled_displays: list[str], inv: dict):
     return None, ''
 
 
+def _is_pinned_keepalive_stream(stream_obj: dict) -> bool:
+    """Return True for silent keep-alive or explicitly pinned streams that must not be moved.
+
+    Prevents display/audio switches from detaching user anti-suspend keep-alive
+    streams (such as `pacat -d <analog-sink> ... /dev/zero`) from analog speakers.
+    """
+    if not isinstance(stream_obj, dict):
+        return False
+    props = stream_obj.get('properties') or {}
+    for flag_key in ('node.dont-move', 'stream.dont-move', 'bsm.dont-move'):
+        if str(props.get(flag_key, '')).strip().lower() in ('true', '1', 'yes'):
+            return True
+    media = str(props.get('media.name', '')).strip().lower()
+    app = str(props.get('application.name', '')).strip().lower()
+    node = str(props.get('node.name', '')).strip().lower()
+    binary = str(props.get('application.process.binary', '')).strip().lower()
+    if media in ('/dev/zero', '/dev/null'):
+        return True
+    if any('keepalive' in s or 'keep-alive' in s for s in (media, app, node)):
+        return True
+    if binary in ('pacat', 'paplay', 'pw-play', 'pw-cat', 'aplay'):
+        pid = str(props.get('application.process.id', '')).strip()
+        if pid.isdigit():
+            try:
+                raw_cmd = Path(f'/proc/{pid}/cmdline').read_bytes().decode('utf-8', errors='replace')
+                tokens = [tok.strip().lower() for tok in raw_cmd.split('\x00') if tok.strip()]
+                if any(tok in ('/dev/zero', '/dev/null', '-d') or tok.startswith(('--device', '--target', '-d')) or 'keepalive' in tok or 'keep-alive' in tok for tok in tokens):
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def _move_playback_streams(sink_name: str, target_index: str = '') -> tuple[int, int]:
+    """Move active playback streams to sink_name while preserving keep-alive/pinned streams."""
+    moved = 0
+    skipped_pinned = 0
+    try:
+        streams = _pactl_json(['list', 'sink-inputs'], timeout=4)
+    except RuntimeError:
+        streams = None
+
+    if isinstance(streams, list):
+        for item in streams:
+            if not isinstance(item, dict):
+                continue
+            idx = item.get('index')
+            if idx is None:
+                continue
+            stream_id = str(idx).strip()
+            if not stream_id.isdigit():
+                continue
+            if _is_pinned_keepalive_stream(item):
+                skipped_pinned += 1
+                continue
+            cur_sink = str(item.get('sink', '')).strip()
+            if target_index and cur_sink == target_index:
+                continue
+            rc_mv, _, _ = _run_pactl(['move-sink-input', stream_id, sink_name], timeout=4)
+            if rc_mv == 0:
+                moved += 1
+        return moved, skipped_pinned
+
+    # Fallback when pactl JSON is unavailable on older PulseAudio builds.
+    rc_in, in_out, _ = _run_pactl(['list', 'short', 'sink-inputs'], timeout=4)
+    if rc_in == 0:
+        for line in in_out.splitlines():
+            cols = line.split('\t')
+            if len(cols) >= 2 and cols[0].strip().isdigit():
+                stream_id = cols[0].strip()
+                if target_index and cols[1].strip() == target_index:
+                    continue
+                rc_mv, _, _ = _run_pactl(['move-sink-input', stream_id, sink_name], timeout=4)
+                if rc_mv == 0:
+                    moved += 1
+    return moved, skipped_pinned
+
+
+def _set_default_sink(sink_name: str, live_sink: dict) -> str:
+    """Set default sink in both PulseAudio compat layer and WirePlumber."""
+    rc, _, err = _run_pactl(['set-default-sink', sink_name])
+    if rc != 0:
+        raise RuntimeError(f'Failed to set default audio output {sink_name}: {err.strip()}')
+    node_id = _clean_str((live_sink.get('properties') or {}).get('object.id', ''))
+    if node_id and shutil.which('wpctl'):
+        try:
+            subprocess.run(
+                ['wpctl', 'set-default', node_id],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=audio_env(),
+                timeout=4,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    effective = ''
+    for _ in range(5):
+        rc_g, out_g, _ = _run_pactl(['get-default-sink'], timeout=3)
+        effective = _clean_str(out_g) if rc_g == 0 else ''
+        if effective == sink_name:
+            break
+        time.sleep(0.12)
+    return effective
+
+
 def _activate_candidate(cand: dict, move_streams: bool = True) -> dict:
     target = cand['target']
     card_name = target.get('card_name', '')
@@ -756,40 +872,15 @@ def _activate_candidate(cand: dict, move_streams: bool = True) -> dict:
             if rc != 0:
                 raise RuntimeError(f'Failed to select audio port {port_name}: {err.strip()}')
 
-    # 3. Set default sink and verify WirePlumber/PulseAudio honors it.
-    rc, _, err = _run_pactl(['set-default-sink', sink_name])
-    if rc != 0:
-        raise RuntimeError(f'Failed to set default audio output {sink_name}: {err.strip()}')
-    effective = ''
-    for _ in range(5):
-        rc_g, out_g, _ = _run_pactl(['get-default-sink'], timeout=3)
-        effective = _clean_str(out_g) if rc_g == 0 else ''
-        if effective == sink_name:
-            break
-        time.sleep(0.12)
-    if effective != sink_name:
-        node_id = _clean_str((live_sink.get('properties') or {}).get('object.id', ''))
-        if node_id and shutil.which('wpctl'):
-            subprocess.run(['wpctl', 'set-default', node_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=audio_env(), timeout=4)
-            time.sleep(0.15)
-            rc_g, out_g, _ = _run_pactl(['get-default-sink'], timeout=3)
-            effective = _clean_str(out_g) if rc_g == 0 else ''
+    # 3. Set default sink and align WirePlumber configured default.
+    _set_default_sink(sink_name, live_sink)
 
-    # 4. Move already-playing audio streams to the newly selected output.
+    # 4. Move already-playing audio streams (excluding pinned keep-alive streams).
     moved = 0
+    skipped_pinned = 0
     if move_streams:
         target_index = str(live_sink.get('index', ''))
-        rc_in, in_out, _ = _run_pactl(['list', 'short', 'sink-inputs'], timeout=4)
-        if rc_in == 0:
-            for line in in_out.splitlines():
-                cols = line.split('\t')
-                if len(cols) >= 2 and cols[0].strip().isdigit():
-                    stream_id = cols[0].strip()
-                    if target_index and cols[1].strip() == target_index:
-                        continue
-                    rc_mv, _, _ = _run_pactl(['move-sink-input', stream_id, sink_name], timeout=4)
-                    if rc_mv == 0:
-                        moved += 1
+        moved, skipped_pinned = _move_playback_streams(sink_name, target_index)
 
     label = cand.get('label') or target.get('label') or sink_name
     extra = f' (moved {moved} active stream(s))' if moved else ''
@@ -800,8 +891,99 @@ def _activate_candidate(cand: dict, move_streams: bool = True) -> dict:
         'port': port_name,
         'label': label,
         'moved_streams': moved,
+        'skipped_pinned_streams': skipped_pinned,
         'message': f'Audio: switched to {label}{extra}.',
     }
+
+
+def _settle_audio_after_switch(mode: str, target: dict | None, enabled_displays: list[str],
+                               res: dict, move_streams: bool, settle_seconds: float) -> dict:
+    """Guard against WirePlumber hotplug races right after kscreen-doctor switches displays.
+
+    When switching displays (e.g. disabling TV HDMI and enabling a DisplayPort
+    monitor that also exposes HDMI/DP audio), DRM/ALSA jack events often fire
+    0.5-1.5 seconds AFTER kscreen-doctor exits. WirePlumber may react by
+    switching the default sink to the newly connected monitor or dropping links
+    from the vanishing HDMI sink. Re-verifying briefly keeps audio locked to
+    the requested profile target without needing a manual AudioCycle.
+    """
+    if settle_seconds <= 0:
+        return res
+    sink_name = res.get('sink', '')
+    port_name = res.get('port', '')
+    if not sink_name:
+        return res
+
+    reasserted = False
+    extra_moved = 0
+    end_time = time.monotonic() + float(settle_seconds)
+    while True:
+        remaining = end_time - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.55, remaining))
+        try:
+            sinks = _pactl_json(['list', 'sinks'], timeout=4)
+        except RuntimeError:
+            continue
+        live_sink = next((s for s in sinks if s.get('name') == sink_name), None)
+        if not live_sink:
+            # Target sink disappeared transiently during GPU HDMI/DP profile churn:
+            # try re-resolving and re-activating once.
+            inv = inventory()
+            if inv.get('available'):
+                chosen = None
+                if mode == 'display' or (mode == 'auto' and not target):
+                    chosen, _ = _find_display_audio(enabled_displays, inv)
+                elif target:
+                    chosen, _ = _find_best_target_match(target, inv)
+                if chosen is not None:
+                    try:
+                        retry = _activate_candidate(chosen, move_streams=move_streams)
+                        sink_name = retry.get('sink', sink_name)
+                        port_name = retry.get('port', port_name)
+                        res['sink'] = sink_name
+                        res['port'] = port_name
+                        extra_moved += retry.get('moved_streams', 0)
+                        reasserted = True
+                    except RuntimeError:
+                        pass
+            continue
+
+        if port_name and live_sink.get('active_port') != port_name:
+            sink_ports = live_sink.get('ports') or []
+            if any(isinstance(p, dict) and p.get('name') == port_name for p in sink_ports):
+                rc_p, _, _ = _run_pactl(['set-sink-port', sink_name, port_name], timeout=4)
+                if rc_p == 0:
+                    reasserted = True
+
+        rc_g, out_g, _ = _run_pactl(['get-default-sink'], timeout=3)
+        current_default = _clean_str(out_g) if rc_g == 0 else ''
+        if current_default != sink_name:
+            try:
+                _set_default_sink(sink_name, live_sink)
+                reasserted = True
+            except RuntimeError:
+                pass
+
+        if move_streams:
+            target_index = str(live_sink.get('index', ''))
+            mv, _ = _move_playback_streams(sink_name, target_index)
+            extra_moved += mv
+
+    total_moved = int(res.get('moved_streams', 0)) + extra_moved
+    res['moved_streams'] = total_moved
+    res['reasserted'] = reasserted
+    if extra_moved or reasserted:
+        label = res.get('label') or sink_name
+        notes = []
+        if total_moved:
+            notes.append(f'moved {total_moved} active stream(s)')
+        if reasserted:
+            notes.append('re-asserted after display hotplug')
+        suffix = f' ({", ".join(notes)})' if notes else ''
+        res['message'] = f'Audio: switched to {label}{suffix}.'
+    return res
 
 
 def _ordered_enabled_displays(profile: dict) -> list[str]:
@@ -811,7 +993,7 @@ def _ordered_enabled_displays(profile: dict) -> list[str]:
     return [name for name, _ in enabled]
 
 
-def apply_profile_audio(profile: dict, wait_seconds: float = 4.5) -> dict:
+def apply_profile_audio(profile: dict, wait_seconds: float = 4.5, settle_seconds: float = 1.6) -> dict:
     """Apply the display profile's audio policy safely."""
     cfg = profile.get('audio')
     if cfg is None:
@@ -863,6 +1045,9 @@ def apply_profile_audio(profile: dict, wait_seconds: float = 4.5) -> dict:
         if chosen is not None:
             try:
                 res = _activate_candidate(chosen, move_streams=move_streams)
+                res = _settle_audio_after_switch(
+                    mode, target, enabled_displays, res, move_streams=move_streams, settle_seconds=settle_seconds
+                )
                 if note:
                     res['message'] = res['message'].rstrip('.') + note + '.'
                 return res

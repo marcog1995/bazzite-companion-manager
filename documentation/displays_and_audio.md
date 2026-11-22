@@ -26,6 +26,11 @@ Each display profile in Bazzite Shortcuts Manager can automatically switch your 
 
 ## Why Linux audio outputs stay matched across changes
 
-PipeWire numeric node IDs, ALSA card profile names (`hdmi-stereo-extra2` vs `extra3`), and port numbers often shift after reboots, GPU port changes, monitor sleep, or PipeWire updates. Instead of relying solely on volatile IDs, BSM stores a hardware/EDID fingerprint (`sink_name`, `port_name`, `card_name`, `device_serial`, USB vendor/product IDs, Bluetooth MAC, EDID `product_name`, and matched `display_output`), waits briefly for HDMI/DP hotplug negotiation after `kscreen-doctor` runs, switches the ALSA card profile and sink port if needed, and moves active audio streams to the selected output.
+PipeWire numeric node IDs, ALSA card profile names (`hdmi-stereo-extra2` vs `extra3`), and port numbers often shift after reboots, GPU port changes, monitor sleep, or PipeWire updates. Instead of relying solely on volatile IDs, BSM stores a hardware/EDID fingerprint (`sink_name`, `port_name`, `card_name`, `device_serial`, USB vendor/product IDs, Bluetooth MAC, EDID `product_name`, and matched `display_output`), waits briefly for HDMI/DP hotplug negotiation after `kscreen-doctor` runs, switches the ALSA card profile and sink port if needed, aligns both PulseAudio and WirePlumber defaults, moves active playback streams, and runs a brief post-switch settle guard so late monitor hotplug events cannot override your chosen audio device.
+
+### Protected keep-alive streams & brightness sync
+
+* **Anti-suspend keep-alive streams stay pinned:** Both display profile audio switching and `AudioCycle` automatically skip pinned or silent keep-alive streams (such as `node.dont-move=true`, `stream.dont-move=true`, `keepalive` streams, or `pacat -d <sink> ... /dev/zero`) so your analog speakers remain protected from hardware power-save noise even while using HDMI/TV audio.
+* **KDE Plasma 6 brightness & dimming sync:** After activating a display profile, BSM clears stale KWin idle dimming (`dimming.100`) and refreshes non-HDR software/backlight brightness so monitors do not wake dim while reporting 100%.
 
 Use `display-profiles audio-list` to inspect live outputs and `display-profiles preview NAME` to verify the planned display and audio actions before applying.

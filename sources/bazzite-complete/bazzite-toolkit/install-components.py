@@ -308,14 +308,79 @@ def setup_keyboard(upgrade=False):
     else:
         sudo('systemctl','enable','--now',*units)
 
+def has_sudo_nopasswd(command):
+    """Accurately check whether sudo -n -l grants NOPASSWD for an exact command.
+
+    Do NOT rely on `sudo -n -l <cmd>` exit status alone: for users with
+    `(ALL) ALL`, sudo exits 0 even when NO `NOPASSWD:` rule exists.
+    """
+    env = {**os.environ, 'LC_ALL': 'C', 'LANG': 'C'}
+    try:
+        proc = subprocess.run(
+            ['sudo', '-n', '-l'],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if proc.returncode != 0:
+        return False
+    lines = proc.stdout.splitlines()
+    start = 0
+    for idx, line in enumerate(lines):
+        if 'may run the following commands' in line.lower():
+            start = idx + 1
+            break
+    rules = []
+    for line in lines[start:]:
+        if not line.strip():
+            continue
+        if re.match(r'^\s+\(', line):
+            rules.append(line.strip())
+        elif rules and re.match(r'^\s+', line):
+            rules[-1] += ' ' + line.strip()
+    tag_re = re.compile(
+        r'^(NOPASSWD|PASSWD|SETENV|NOSETENV|EXEC|NOEXEC|FOLLOW|NOFOLLOW|'
+        r'LOG_INPUT|NOLOG_INPUT|LOG_OUTPUT|NOLOG_OUTPUT|INTERCEPT|NOINTERCEPT):\s*(.*)$'
+    )
+    for rule in rules:
+        m = re.match(r'^\(([^)]*)\)\s*(.*)$', rule)
+        if not m:
+            continue
+        runas_user = m.group(1).split(':', 1)[0].strip()
+        if runas_user not in ('root', 'ALL'):
+            continue
+        nopasswd = False
+        for raw_part in m.group(2).split(','):
+            part = raw_part.strip()
+            while True:
+                t = tag_re.match(part)
+                if not t:
+                    break
+                if t.group(1) == 'NOPASSWD':
+                    nopasswd = True
+                elif t.group(1) == 'PASSWD':
+                    nopasswd = False
+                part = t.group(2).strip()
+            if nopasswd and part in ('ALL', command):
+                return True
+    return False
+
+
 def setup_power(upgrade=False):
     username=pwd.getpwuid(os.getuid()).pw_name
     target='/etc/sudoers.d/bazzite-shortcuts-power-'+username
     if upgrade:
-        checks=[subprocess.run(['sudo','-n','-l','/usr/bin/systemctl',op],capture_output=True,text=True)
-                for op in ('poweroff','reboot','suspend')]
-        if all(c.returncode==0 for c in checks):
+        if all(has_sudo_nopasswd('/usr/bin/systemctl '+op) for op in ('poweroff','reboot','suspend')):
             print('Power sudoers rule already active; preserved on update.')
+            return
+        if not sys.stdin.isatty():
+            print('NOTE: Power sudoers rule is not installed (skipped interactive sudo during non-interactive update). '
+                  'Power commands still work in active Desktop/Game Mode sessions via systemd-logind; '
+                  'run Install -> Power Commands in Konsole if you also want headless SSH sudoers.')
             return
     content=f'{username} ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot, /usr/bin/systemctl suspend\n'
     with tempfile.NamedTemporaryFile('w',delete=False) as f:
@@ -329,10 +394,12 @@ def setup_display_manager(upgrade=False):
     """Grant exactly one noninteractive command. Only selected explicitly by user."""
     username=pwd.getpwuid(os.getuid()).pw_name
     if not re.fullmatch(r'[A-Za-z_][\w.-]*',username):raise ValueError('Unsupported user name')
-    if upgrade and (CONF/'display-manager-installed.json').is_file():
-        chk=subprocess.run(['sudo','-n','-l','/usr/bin/systemctl','restart','display-manager.service'],capture_output=True,text=True)
-        if chk.returncode==0:
+    if upgrade:
+        if has_sudo_nopasswd('/usr/bin/systemctl restart display-manager.service'):
             print('Display Manager sudoers rule already active; preserved on update.')
+            return
+        if not sys.stdin.isatty():
+            print('NOTE: Display Manager sudoers rule is missing; skipped interactive sudo during non-interactive update.')
             return
     target='/etc/sudoers.d/bazzite-shortcuts-display-manager-'+username
     content=f'{username} ALL=(root) NOPASSWD: /usr/bin/systemctl restart display-manager.service\n'

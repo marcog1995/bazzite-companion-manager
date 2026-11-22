@@ -34,7 +34,7 @@ case "$mode" in
         /usr/bin/env BSM_SESSION_RELAYED=1 \
         "$HOME/.local/share/bazzite-shortcuts-manager/bin/session-switch" plasma
     fi
-    # Comando provato dal setup: shut down Steam safely, then select desktop.
+    # Verified setup flow: shut down Steam safely, then select desktop.
     systemd-run --user --scope steam -shutdown
     sleep 6
     exec steamos-session-select plasma

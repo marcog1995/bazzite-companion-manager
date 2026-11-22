@@ -30,10 +30,64 @@ case "$action" in
     next="$(( (index + 1) % ${#sinks[@]} ))"
     target="${sinks[$next]}"
     pactl set-default-sink "$target"
-    while read -r stream _; do
+    if command -v wpctl >/dev/null 2>&1; then
+      node_id="$(LC_ALL=C.UTF-8 pactl --format=json list sinks 2>/dev/null | python3 - "$target" <<'PY' || true
+import json, sys
+want = sys.argv[1]
+try:
+    rows = json.load(sys.stdin)
+except Exception:
+    rows = []
+for row in rows:
+    if isinstance(row, dict) and row.get('name') == want:
+        oid = (row.get('properties') or {}).get('object.id')
+        if oid:
+            print(str(oid).strip())
+            break
+PY
+)"
+      [[ -n "$node_id" ]] && wpctl set-default "$node_id" >/dev/null 2>&1 || true
+    fi
+    # Move active playback streams while preserving pinned/keep-alive silent streams
+    # (such as pacat /dev/zero anti-suspend helpers).
+    mapfile -t movable_streams < <(LC_ALL=C.UTF-8 pactl --format=json list sink-inputs 2>/dev/null | python3 - <<'PY' || true
+import json, pathlib, sys
+try:
+    rows = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+for item in rows:
+    if not isinstance(item, dict):
+        continue
+    idx = item.get('index')
+    if idx is None:
+        continue
+    props = item.get('properties') or {}
+    if any(str(props.get(k, '')).strip().lower() in ('true', '1', 'yes')
+           for k in ('node.dont-move', 'stream.dont-move', 'bsm.dont-move')):
+        continue
+    media = str(props.get('media.name', '')).strip().lower()
+    app = str(props.get('application.name', '')).strip().lower()
+    node = str(props.get('node.name', '')).strip().lower()
+    binary = str(props.get('application.process.binary', '')).strip().lower()
+    if media in ('/dev/zero', '/dev/null') or any('keepalive' in s or 'keep-alive' in s for s in (media, app, node)):
+        continue
+    if binary in ('pacat', 'paplay', 'pw-play', 'pw-cat', 'aplay'):
+        pid = str(props.get('application.process.id', '')).strip()
+        if pid.isdigit():
+            try:
+                cmd = pathlib.Path(f'/proc/{pid}/cmdline').read_bytes().decode('utf-8', 'replace').replace('\x00', ' ').lower()
+                if any(tok in cmd for tok in ('/dev/zero', '/dev/null', 'keepalive', 'keep-alive', ' -d ', '--device', '--target')):
+                    continue
+            except OSError:
+                pass
+    print(idx)
+PY
+)
+    for stream in "${movable_streams[@]}"; do
       [[ "$stream" =~ ^[0-9]+$ ]] || continue
       pactl move-sink-input "$stream" "$target" || echo "Cannot move audio stream $stream" >&2
-    done < <(pactl list short sink-inputs)
+    done
     printf 'Selected audio output: %s\n' "$target" ;;
   volume-up) pactl set-sink-volume @DEFAULT_SINK@ +5% ;;
   volume-down) pactl set-sink-volume @DEFAULT_SINK@ -5% ;;

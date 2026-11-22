@@ -41,11 +41,9 @@ def main():
             (work/'.ready').write_text(fingerprint+'\n')
             if not dest.exists():work.rename(dest)
             else:
-                import shutil
                 shutil.rmtree(work)
         finally:
             if work.exists():
-                import shutil
                 shutil.rmtree(work)
     # Retain recent payloads for parallel sessions and rollback. Clean only
     # old private unpack directories (not settings, downloaded ZIPs or staging).
