@@ -117,7 +117,7 @@ def ready_backend():
     return True, 'Shared Manager and controller readers match the bundled release'
 
 
-def restart_loader():
+def restart_loader(strict=False):
     for prefix,privileged in ((['systemctl','--user'],False),(['systemctl'],True)):
         try:
             current=subprocess.run([*prefix,'is-active','--quiet','plugin_loader.service'],
@@ -129,11 +129,13 @@ def restart_loader():
                 run((['sudo'] if privileged else []) + prefix + ['restart','plugin_loader.service'])
                 return 'Decky Loader reloaded'
             except subprocess.CalledProcessError:
+                if strict:
+                    raise
                 return 'Plugin installed; reload Decky Loader manually if necessary'
     return 'Plugin installed; start Decky Loader to load it'
 
 
-def install(upgrade=False):
+def install(upgrade=False, strict=False):
     if os.geteuid()==0:
         raise ValueError('Launch installation as your desktop user, not root')
     ok,message=ready_backend()
@@ -203,8 +205,10 @@ def install(upgrade=False):
         data['components']=sorted(set(data.get('components',[]))|{'decky'})
         manifest.write_text(json.dumps(data,indent=2)+'\n',encoding='utf-8')
     except (OSError, ValueError, TypeError) as exc:
+        if strict:
+            raise
         print('WARNING: plugin installed, but component manifest update failed:',exc)
-    print(restart_loader())
+    print(restart_loader(strict=strict))
     print('Controller mappings, settings and unrelated Decky plugins were preserved.')
 
 
@@ -241,6 +245,7 @@ def main():
     parser.add_argument('--dry-run',action='store_true')
     parser.add_argument('--uninstall',action='store_true')
     parser.add_argument('--upgrade',action='store_true')
+    parser.add_argument('--strict',action='store_true',help=argparse.SUPPRESS)
     args=parser.parse_args()
     if args.uninstall:
         if args.dry_run:raise ValueError('Choose either --dry-run or --uninstall')
@@ -258,7 +263,7 @@ def main():
         print('SHARED RUNTIME: the same installation will update the core and both controller readers first.')
         print('PREVIEW ONLY: no Decky files or services changed.')
     else:
-        install(upgrade=args.upgrade)
+        install(upgrade=args.upgrade, strict=args.strict)
     return 0
 
 if __name__=='__main__':

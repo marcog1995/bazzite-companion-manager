@@ -126,7 +126,7 @@
 </div>
 <div class="panel" data-install-group="interfaces"><div class="topline"><h3>Optional interfaces</h3><div class="controls"><button class="btn tiny" type="button" data-select-group="interfaces">Select All</button><button class="btn tiny ghost" type="button" data-clear-group="interfaces">Clear Selection</button></div></div><p class="mini-note">Decky and LAN Web share the same saved settings. Both update with the complete Manager.</p>
 <div class="component-grid optional-interface-list">
-<label class="component-choice"><input type="checkbox" data-component="lan-web"><span><strong>LAN Web Interface</strong><small>Manage mappings and run registered commands from any browser on a trusted network. Requires sign-in credentials.</small></span><em data-installed="lan-web">Not installed</em></label>
+<label class="component-choice"><input type="checkbox" data-component="lan-web"><span><strong>LAN Web Interface</strong><small>Manage mappings and run registered commands from a browser on a trusted network. Set sign-in credentials when you enable access.</small></span><em data-installed="lan-web">Not installed</em></label>
 <div class="optional-interface-row"><label class="component-choice"><input type="checkbox" data-component="decky"><span><strong>Decky Loader Plugin</strong><small>Full-screen controller mapping editor in Steam Game Mode. Requires Decky Loader. To install, select this option and use Install selected components below.</small></span><em data-installed="decky">Not installed</em></label><button class="btn warning" id="uninstallDecky" type="button">Uninstall Decky Plugin</button></div>
 </div><p class="mini-note">Removes the plugin only; Decky Loader and your mappings remain.</p></div>
 <div class="panel"><h3>LAN Web sign-in</h3><p class="mini-note">Set a username and password. Use LAN Web only on a trusted network; HTTP is not encrypted.</p><div class="grid2"><label class="field">Username<input id="lanUsername" autocomplete="off" spellcheck="false" maxlength="32" placeholder="3–32 letters, numbers, _ or -"></label><label class="field">Password<div class="password-row"><input id="lanPassword" type="password" autocomplete="new-password" minlength="4" maxlength="128" placeholder="4–128 characters"><button type="button" class="btn" id="lanShowPassword" aria-pressed="false">Show</button></div></label></div><div class="controls"><button class="btn primary" id="lanSaveCredentials">Save / change credentials</button><button class="btn warning" id="lanResetCredentials">Reset credentials</button></div></div>
@@ -313,12 +313,14 @@ function updatePreferredControllerUI(s){
  }
 }
 async function loadState(){const s=await api('/api/state');updateNavigation(s);updatePreferredControllerUI(s);if($('runningVersion'))$('runningVersion').textContent=s.version;if($('installedAppVersion'))$('installedAppVersion').textContent=s.application?.version||(s.installedCoreVersion?s.installedCoreVersion+' (core only)':'Not installed');if($('kdeLauncherState'))$('kdeLauncherState').textContent=s.application?.installed?'Installed (menu entry registered)':'Not installed';if($('uninstallDecky'))$('uninstallDecky').disabled=!s.components?.decky;if($('selfUpdateBanner')){$('selfUpdateBanner').hidden=!s.needsSelfUpdate;if(s.needsSelfUpdate)$('selfUpdateBannerText').textContent=`Installed version (${s.application?.version||s.installedCoreVersion||'older'}) can be updated to v${s.version} in 1 click, preserving all settings.`;}if($('selfUpdateNow')){$('selfUpdateNow').hidden=!s.canSelfUpdate;$('selfUpdateNow').textContent=s.needsSelfUpdate?`Update Installed Manager to v${s.version} (1-Click)`:`Refresh Installed Manager (v${s.version})`;}let names={'core':'Toolkit','controllers':'Controller Support'}; $('overview-stats').innerHTML=Object.keys(s.installed).map(k=>`<div class="stat"><b class="${s.installed[k]?'success':'dim'}">${s.installed[k]?'Installed':'Not installed'}</b><span>${names[k]}</span></div>`).join('');document.querySelectorAll('[data-installed]').forEach(el=>{const found=el.dataset.installed==='controllers'?Boolean(s.installed?.controllers):Boolean(s.components?.[el.dataset.installed]);el.textContent=found?'Installed':'Not installed';el.classList.toggle('installed',found)});$('overview-services').innerHTML=Object.entries(s.services).length?Object.entries(s.services).map(([k,v])=>`<div class="stat"><b class="${v==='active'?'success':'dim'}" style="font-size:16px">${esc(v)}</b><span>${esc(k)}</span></div>`).join(''):'<div class="empty">No installed services detected yet.</div>'; }
+let lanCredentialsConfigured=false;
 async function refreshLan(){
  const info=await api('/api/lan/info');
  const el=$('lanStatus');
  const lanUrl=info.url||(info.host&&!info.host.startsWith('(')?'http://'+info.host+':'+info.port:'http://<PC-LAN-IP>:'+info.port);
  el.textContent=`Service: ${info.installed?(info.active?'active':'stopped'):'not installed'}\nCredentials: ${info.configured?'configured':'not configured'}${info.username?' ('+info.username+')':''}\nPort: ${info.port}\nConnection: ${lanUrl}\nUse only a trusted home network; HTTP does not encrypt the password in transit.`;
- $('lanEnable').disabled=!info.installed||!info.configured;
+ lanCredentialsConfigured=info.configured;
+ $('lanEnable').disabled=!info.installed;
  $('lanResetCredentials').disabled=!info.configured;
  $('lanDisable').disabled=!info.installed;
  if(info.username&&!$('lanUsername').value)$('lanUsername').value=info.username;
@@ -331,7 +333,23 @@ $('lanSaveCredentials').onclick=()=>run(async()=>{
 $('lanShowPassword').onclick=()=>{const input=$('lanPassword'),shown=input.type==='password';input.type=shown?'text':'password';$('lanShowPassword').textContent=shown?'Hide':'Show';$('lanShowPassword').setAttribute('aria-pressed',shown?'true':'false')};
 $('lanResetCredentials').onclick=()=>run(async()=>{if(!confirm('Clear LAN Web credentials and stop the web service? All phone sessions will be signed out.'))return;const r=await api('/api/lan/credentials/reset',{});$('lanUsername').value='';$('lanPassword').value='';notify(r.message);await refreshLan()});
 $('lanRefresh').onclick=()=>run(refreshLan);
-$('lanEnable').onclick=()=>run(async()=>{if(!confirm('Enable LAN access on this computer? Use only on a trusted local network.'))return;await api('/api/lan/toggle',{enabled:true});await refreshLan();await loadState();});
+$('lanEnable').onclick=()=>run(async()=>{
+ const username=$('lanUsername').value.trim(),password=$('lanPassword').value;
+ if(!lanCredentialsConfigured&&(!username||!password)){
+  $(username?'lanPassword':'lanUsername').focus();
+  notify('Enter a username and password to enable LAN access.',true);
+  return;
+ }
+ if(!confirm('Enable LAN access on this computer? Use only on a trusted local network.'))return;
+ if(!lanCredentialsConfigured){
+  await api('/api/lan/credentials',{username,password});
+  $('lanPassword').value='';
+  await refreshLan();
+ }
+ await api('/api/lan/toggle',{enabled:true});
+ await refreshLan();
+ await loadState();
+});
 $('lanDisable').onclick=()=>run(async()=>{await api('/api/lan/toggle',{enabled:false});await refreshLan();await loadState();});
 $('refreshState').onclick=()=>run(async()=>{await loadState();const state=await api('/api/state');if(!state.installed.core&&!state.installed.controllers)tab('install')});
 $('restartManagedServices').onclick=()=>run(async()=>{if(!confirm('Restart installed Bazzite Shortcuts services?\n\nIntentionally disabled services will remain stopped. Controllers and LAN access may briefly disconnect. SSH, Steam and the display manager will not be restarted.'))return;const r=await api('/api/services/restart',{});notify(r.message+' Review the Konsole window for results.');});

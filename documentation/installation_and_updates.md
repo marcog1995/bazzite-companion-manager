@@ -9,6 +9,8 @@
 
 Use **Select All** or **Clear Selection** within any component group. **Preview** is optional. If a system package is staged with `rpm-ostree`, restart Bazzite when instructed and finish the installation afterward.
 
+The installer checks the entire selection before applying changes. If an installation step fails, it stops and restores the previous component files and service settings. Konsole reports any errors encountered during restoration.
+
 Decky Loader must be installed separately before selecting its plugin.
 
 ## Update

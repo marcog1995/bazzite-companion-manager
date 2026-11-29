@@ -121,7 +121,9 @@ def checked_selection(csv):
 
 def removal_plan(selection):
     current=installed()
-    absent=selection-current
+    # The managed sudoers file can survive an interrupted installation without
+    # a user-visible marker. Allow explicit cleanup of that exact path.
+    absent=selection-current-{'display-manager'}
     if absent:
         raise ValueError('Components not installed: '+', '.join(sorted(absent)))
     remains=current-selection
@@ -172,11 +174,12 @@ def removal_plan(selection):
                 raise ValueError('Unverified controller support directory: '+str(runtime))
             user_paths.append(runtime)
     user=pwd.getpwuid(os.getuid()).pw_name
+    sudoers_paths=[]
     for c,suffix in (('power','power'),('display-manager','display-manager')):
         if c in selection:
             p=Path('/etc/sudoers.d')/('bazzite-shortcuts-'+suffix+'-'+user)
             # These are the exact managed sudoers names for this user only.
-            admin_paths.append(p)
+            sudoers_paths.append(p)
     if 'display-manager' in selection:
         marker=CONF/'display-manager-installed.json'
         if marker.exists() or marker.is_symlink():
@@ -184,7 +187,7 @@ def removal_plan(selection):
     return {'selected':sorted(selection),'remaining':sorted(remains),
             'files':sorted(set(files)),'user_services':user_services,
             'system_services':sys_services,'user_paths':user_paths,
-            'admin_paths':admin_paths,'decky':'decky' in selection}
+            'admin_paths':admin_paths,'sudoers_paths':sudoers_paths,'decky':'decky' in selection}
 
 
 def preview(plan):
@@ -192,7 +195,7 @@ def preview(plan):
            'Selected: '+', '.join(plan['selected']),
            'Other installed components kept: '+(', '.join(plan['remaining']) or '(none)'),
            'Files to remove (only files installed by this Manager):']
-    paths=[*plan['files'],*plan['user_paths'],*plan['admin_paths']]
+    paths=[*plan['files'],*plan['user_paths'],*plan['admin_paths'],*plan['sudoers_paths']]
     if plan['decky']:paths.append(APP_PLUGIN)
     lines.extend('  '+str(p) for p in paths) if paths else lines.append('  (no individual files)')
     for unit in (*plan['user_services'],*plan['system_services']):
@@ -250,7 +253,7 @@ def remove(plan):
     # Recompute plan immediately before any change; do not trust an old preview.
     plan=removal_plan(set(plan['selected']))
     if os.geteuid()==0:raise ValueError('Run as the desktop user, not root')
-    admin=bool(plan['admin_paths'] or plan['system_services'])
+    admin=bool(plan['admin_paths'] or plan['system_services'] or plan['sudoers_paths'])
     if admin and not execute('sudo','-v'):
         raise ValueError('Administrator authorization failed; nothing removed')
     for unit in plan['user_services']:
@@ -263,6 +266,11 @@ def remove(plan):
         if path.is_file() and not path.is_symlink():
             if not execute('sudo','systemctl','disable','--now',unit):
                 raise ValueError('Unable to stop '+unit+'; not removing its files')
+    for path in plan['sudoers_paths']:
+        # rm needs elevated traversal of sudoers.d. Without recursion it can
+        # only unlink the exact managed entry, including a stale symlink.
+        if not execute('sudo','rm','-f','--',str(path)):
+            raise ValueError('Unable to remove '+str(path))
     for path in plan['files']:
         remove_owned(path)
     for path in plan['user_paths']:

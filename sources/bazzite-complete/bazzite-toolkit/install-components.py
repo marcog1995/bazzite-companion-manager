@@ -168,7 +168,7 @@ def setup_shared_backend():
     return dest
 
 
-def setup_lan_service(upgrade=False):
+def setup_lan_service():
     """Install an independently toggled, authenticated LAN user service."""
     import importlib.util
     dest=APP/'backend'
@@ -178,12 +178,10 @@ def setup_lan_service(upgrade=False):
     auth=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(auth)
     credentials_ready=auth.configured()
-    if not credentials_ready and not upgrade:
-        raise ValueError('Set LAN Web username and password in the desktop Manager before installing LAN Web')
     service_dir=HOME/'.config/systemd/user'
     preexisting=(service_dir/'bazzite-shortcuts-lan.service').is_file()
-    enabled_before=(subprocess.run(['systemctl','--user','is-enabled','--quiet','bazzite-shortcuts-lan.service'],capture_output=True).returncode==0) if preexisting else False
-    active_before=(subprocess.run(['systemctl','--user','is-active','--quiet','bazzite-shortcuts-lan.service'],capture_output=True).returncode==0) if preexisting else False
+    enabled_before=subprocess.run(['systemctl','--user','is-enabled','--quiet','bazzite-shortcuts-lan.service'],capture_output=True).returncode==0
+    active_before=subprocess.run(['systemctl','--user','is-active','--quiet','bazzite-shortcuts-lan.service'],capture_output=True).returncode==0
     service_dir.mkdir(parents=True,exist_ok=True)
     unit=service_dir/'bazzite-shortcuts-lan.service'
     if unit.is_symlink():raise ValueError('LAN unit cannot be a symlink')
@@ -198,23 +196,14 @@ def setup_lan_service(upgrade=False):
     unit.write_text(content)
     unit.chmod(0o644)
     run('systemctl','--user','daemon-reload')
-    if upgrade and preexisting:
-        # An update must not silently enable LAN access that was disabled.
-        if enabled_before and credentials_ready:
-            run('systemctl','--user','enable','bazzite-shortcuts-lan.service')
-            if active_before:
-                run('systemctl','--user','restart','bazzite-shortcuts-lan.service')
-        else:
-            run('systemctl','--user','disable','--now','bazzite-shortcuts-lan.service')
+    if preexisting and credentials_ready:
+        if active_before:
+            run('systemctl','--user','restart','bazzite-shortcuts-lan.service')
         print('LAN Web files refreshed; previous enabled/running state preserved.')
-    elif credentials_ready:
-        run('systemctl','--user','enable','--now','bazzite-shortcuts-lan.service')
-        run('systemctl','--user','restart','bazzite-shortcuts-lan.service')
-        if subprocess.run(['systemctl','--user','is-active','--quiet','bazzite-shortcuts-lan.service']).returncode:
-            raise ValueError('LAN Web failed to start: inspect user service status')
-        print('LAN Web installed on port 8765. Use only on a trusted private network.')
     else:
-        print('LAN Web files refreshed; missing credentials, so service remains disabled.')
+        if enabled_before or active_before:
+            run('systemctl','--user','disable','--now','bazzite-shortcuts-lan.service')
+        print('LAN Web installed disabled. Set sign-in credentials and enable it in the Manager.')
 
 
 def setup_ydotool():
@@ -225,7 +214,7 @@ def setup_ydotool():
     # A stock ydotool daemon may already be enabled but not running.
     enabled=subprocess.run(['systemctl','is-enabled','--quiet','ydotool.service'],capture_output=True)
     if enabled.returncode==0:
-        sudo('systemctl','start','ydotool.service',check=False)
+        sudo('systemctl','start','ydotool.service')
         if Path('/run/ydotool/socket').is_socket():return
         print('NOTE: ydotool.service enabled, socket not ready. Inspect service status.')
         return
@@ -237,7 +226,7 @@ def setup_ydotool():
         try:sudo('install','-m','0644',tmp,unit)
         finally:os.unlink(tmp)
     sudo('systemctl','daemon-reload')
-    sudo('systemctl','enable','--now','bazzite-shortcuts-ydotoold.service',check=False)
+    sudo('systemctl','enable','--now','bazzite-shortcuts-ydotoold.service')
 
 def setup_ssh(upgrade=False):
     if command_available('sshd') and not upgrade:
@@ -249,10 +238,12 @@ def setup_ssh(upgrade=False):
     if not upgrade and shutil.which('firewall-cmd'):
         active=subprocess.run(['systemctl','is-active','--quiet','firewalld.service']).returncode==0
         if active:
-            query=subprocess.run(['sudo','firewall-cmd','--query-service=ssh'],capture_output=True).returncode
-            if query!=0:
-                sudo('firewall-cmd','--permanent','--add-service=ssh')
-                sudo('firewall-cmd','--reload')
+            for options in (('--permanent',), ()):
+                query=subprocess.run(['sudo','firewall-cmd',*options,'--query-service=ssh'],capture_output=True)
+                if query.returncode == 1 and query.stdout.strip() == b'no':
+                    sudo('firewall-cmd',*options,'--add-service=ssh')
+                else:
+                    query.check_returncode()
 
 def setup_keyboard(upgrade=False):
     units=('bazzite-audio-hotkey.service','bazzite-session-hotkey.service')
@@ -465,7 +456,9 @@ def main():
     ap.add_argument('--components',required=True,help='Comma-separated component IDs')
     ap.add_argument('--dry-run',action='store_true')
     ap.add_argument('--check',action='store_true')
-    ap.add_argument('--upgrade',action='store_true',help='Refresh installed components while preserving optional service state')
+    install_mode=ap.add_mutually_exclusive_group()
+    install_mode.add_argument('--upgrade',action='store_true',help='Refresh installed components while preserving optional service state')
+    install_mode.add_argument('--defer-packages',action='store_true',help=argparse.SUPPRESS)
     a=ap.parse_args()
     expanded,scripts,pkgs=plan(set(a.components.split(',')))
     script_validation(scripts)
@@ -494,7 +487,7 @@ def main():
         raise ValueError('Missing host prerequisite: '+', '.join(c for c in essentials if not command_available(c)))
     # Stage missing host dependencies only on explicit component install,
     # never block or force rpm-ostree layering during a Manager update (--upgrade).
-    if pkgs and not a.upgrade:
+    if pkgs and not (a.upgrade or a.defer_packages):
         if not shutil.which('rpm-ostree'):
             raise ValueError('rpm-ostree required for missing system packages')
         sudo('rpm-ostree','install',*pkgs)
@@ -526,7 +519,7 @@ def main():
         if command_available('ydotoold'):setup_ydotool()
         else:print('NOTE: ydotool not yet available, activate service after reboot.')
     if 'ssh' in expanded:setup_ssh(upgrade=a.upgrade)
-    if 'lan-web' in expanded:setup_lan_service(upgrade=a.upgrade)
+    if 'lan-web' in expanded:setup_lan_service()
     if 'power' in expanded:setup_power(upgrade=a.upgrade)
     if 'display-manager' in expanded:setup_display_manager(upgrade=a.upgrade)
     if 'keyboard' in expanded:setup_keyboard(upgrade=a.upgrade)

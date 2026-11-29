@@ -134,54 +134,10 @@ SELECTIVE_UNINSTALLER = Path(__file__).resolve().parent/'selective_uninstall.py'
 SERVICE_MAINTENANCE = Path(__file__).resolve().parent/'service_maintenance.py'
 DECKY_PATH = HOME/'homebrew/plugins/BazziteShortcutsManager'
 
-def has_sudo_nopasswd(command):
-    """Accurately check whether `sudo -n -l` grants NOPASSWD for an exact command."""
-    env={**os.environ,'LC_ALL':'C','LANG':'C'}
-    try:
-        proc=subprocess.run(['sudo','-n','-l'],stdin=subprocess.DEVNULL,capture_output=True,text=True,env=env,timeout=3)
-    except (OSError,subprocess.TimeoutExpired):
-        return False
-    if proc.returncode!=0:
-        return False
-    lines=proc.stdout.splitlines()
-    start=0
-    for idx,line in enumerate(lines):
-        if 'may run the following commands' in line.lower():
-            start=idx+1
-            break
-    rules=[]
-    for line in lines[start:]:
-        if not line.strip():continue
-        if re.match(r'^\s+\(',line):rules.append(line.strip())
-        elif rules and re.match(r'^\s+',line):rules[-1]+=' '+line.strip()
-    tag_re=re.compile(r'^(NOPASSWD|PASSWD|SETENV|NOSETENV|EXEC|NOEXEC|FOLLOW|NOFOLLOW|LOG_INPUT|NOLOG_INPUT|LOG_OUTPUT|NOLOG_OUTPUT|INTERCEPT|NOINTERCEPT):\s*(.*)$')
-    for rule in rules:
-        m=re.match(r'^\(([^)]*)\)\s*(.*)$',rule)
-        if not m:continue
-        if m.group(1).split(':',1)[0].strip() not in ('root','ALL'):continue
-        nopasswd=False
-        for raw_part in m.group(2).split(','):
-            part=raw_part.strip()
-            while True:
-                t=tag_re.match(part)
-                if not t:break
-                if t.group(1)=='NOPASSWD':nopasswd=True
-                elif t.group(1)=='PASSWD':nopasswd=False
-                part=t.group(2).strip()
-            if nopasswd and part in ('ALL',command):
-                return True
-    return False
-
-
 def display_manager_installed():
-    # /etc/sudoers.d is often not searchable by ordinary users: a direct
-    # Path.is_file() check incorrectly reports an installed rule as absent.
-    # Inspect sudo -n -l for an explicit NOPASSWD entry rather than trusting
-    # `sudo -n -l <cmd>` exit status (which returns 0 for any `(ALL) ALL` user).
-    if has_sudo_nopasswd('/usr/bin/systemctl restart display-manager.service'):
-        return True
-    # Marker created after the installer has successfully checked the sudoers rule.
-    return (CONF/'display-manager-installed.json').is_file()
+    # The sudo privileges of this account can come from outside BSM.
+    marker=CONF/'display-manager-installed.json'
+    return marker.is_file() and not marker.is_symlink()
 
 
 def _detect_lan_ip():
@@ -1570,23 +1526,11 @@ def install_start(components,choice,confirm,preferred=None):
     # does not supply one. This never modifies existing mapping assignments.
     if controller!='none' and preferred is None:
         preferred = preferred_controller()
-    tmp=Path(tempfile.mkdtemp(prefix='bazzite-install-',dir=None))
-    tmp.chmod(0o700)
-    launcher=tmp/'install-selected.sh'
-    # Remove the temporary install launcher on completion, including failures.
-    cleanup='rm -f -- "$0"; rmdir -- "$(dirname -- "$0")" 2>/dev/null || true'
-    commands=['#!/usr/bin/env bash','set -euo pipefail',
-              'trap '+shlex.quote(cleanup)+' EXIT',
-              shlex.join([sys.executable,str(CORE_INSTALLER),'--components',','.join(steps)])]
-    if controller!='none':
-        commands.append(shlex.join(['bash',str(selected_installer(controller))]))
-    if 'decky' in steps:
-        commands.append(shlex.join([sys.executable,str(DECKY_INSTALLER)]))
+    runner=Path(__file__).with_name('install_selected.py')
+    command=[sys.executable,str(runner),'--components',','.join(steps)]
     if preferred is not None and controller!='none':
-        commands.append(shlex.join([sys.executable,str(Path(__file__).resolve()),'--set-preferred-controller',preferred]))
-    launcher.write_text('\n'.join(commands)+'\n',encoding='utf8')
-    launcher.chmod(0o700)
-    return terminal([launcher], 'Install selected Bazzite components',track_completion=True)
+        command.extend(['--preferred-controller',preferred])
+    return terminal_action(command,'Install selected Bazzite components',track_completion=True)
 
 
 def install_kde_launcher():

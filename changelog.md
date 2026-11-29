@@ -4,6 +4,13 @@
 
 ---
 
+## Unreleased
+
+- Identify Display Manager Restart by its installation marker and allow cleanup of its managed sudoers file after an interrupted installation.
+- Install LAN Web with access disabled on new installations. Require sign-in credentials when access is enabled.
+- Restore the previous component installation when an installer in the desktop selection fails.
+- Track the portable Manager `.pyz` as executable so Git checkouts on filesystems that support Unix permissions can launch it directly.
+
 ## [v4.0.7 — Power Commands Fix, Brightness/Dimming Sync & Audio Hotplug Hardening] — 2026-11-22
 
 ### Power Commands Reliability (`power-ssh`, `install-components.py`, `manager.py`)
