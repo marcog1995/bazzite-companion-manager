@@ -9,9 +9,8 @@ import asyncio
 import json
 import logging
 import os
-import re
 import signal
-import subprocess
+import re
 import sys
 import time
 from pathlib import Path
@@ -314,12 +313,16 @@ class HidReader:
         for node in sorted(wanted - current):
             try:
                 fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+                try:
+                    self.loop.add_reader(fd, self._read, fd)
+                except (OSError, ValueError):
+                    os.close(fd)
+                    raise
                 self.nodes[fd] = node
                 self.held[fd] = frozenset()
                 self.fresh_at[fd] = self.loop.time()
-                self.loop.add_reader(fd, self._read, fd)
                 LOG.info("Controller HID available: %s", node)
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 LOG.warning("Unable to open %s: %s", node, exc)
         self._publish()
         return listed
@@ -387,12 +390,29 @@ class HidReader:
             self.on_change(combined)
 
 
+async def action_output(proc):
+    """Drain the pipe while retaining only the tail used in the journal."""
+    tail=b''
+    while chunk:=await proc.stdout.read(16384):
+        tail=(tail+chunk)[-4096:]
+    await proc.wait()
+    return tail
+
+
+def schedule_action(tasks, action, name, actions, lock):
+    if len(tasks)>=16:
+        LOG.warning("Controller action queue is full; ignoring %s",action)
+        return
+    task=asyncio.create_task(execute_action(action,name,actions,lock))
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
+
+
 async def execute_action(action, name, actions, lock):
     async with lock:
         command = [part.replace("{HOME}", str(Path.home())) for part in actions[action]]
-        # Solo programmi con path assoluto: niente shell o esecuzioni ambigue via PATH.
         if not os.path.isabs(command[0]):
-            LOG.error("Azione %s rifiutata: usa un percorso assoluto", action)
+            LOG.error("Action %s requires an absolute executable path", action)
             return
         env = os.environ.copy()
         uid = os.getuid()
@@ -400,25 +420,28 @@ async def execute_action(action, name, actions, lock):
         env.update(HOME=str(Path.home()), XDG_RUNTIME_DIR=runtime,
                    DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus",
                    PULSE_SERVER=f"unix:{runtime}/pulse/native")
-        LOG.info("Eseguo: %s (%s)", action, name)
+        LOG.info("Running %s (%s)", action, name)
         try:
             proc = await asyncio.create_subprocess_exec(
                 *command, env=env, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 start_new_session=True)
             try:
-                output, _ = await asyncio.wait_for(proc.communicate(), timeout=45)
+                output = await asyncio.wait_for(action_output(proc), timeout=45)
             except asyncio.TimeoutError:
-                proc.kill()
-                await proc.wait()
+                try:
+                    os.killpg(proc.pid,signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                await asyncio.wait_for(action_output(proc),timeout=3)
                 LOG.error("Action timed out: %s", action)
                 return
             if proc.returncode:
-                LOG.error("Azione %s fallita (exit %s): %s", action, proc.returncode,
+                LOG.error("Action %s failed (exit %s): %s", action, proc.returncode,
                           output.decode(errors="replace")[-1000:].strip())
             else:
                 output_text = output.decode(errors="replace")[-500:].strip()
-                LOG.info("Azione %s completata%s", action,
+                LOG.info("Action %s completed%s", action,
                          (": " + output_text) if output_text else "")
         except Exception as exc:
             LOG.error("Error running action %s: %s", action, exc)
@@ -427,7 +450,7 @@ async def execute_action(action, name, actions, lock):
 async def run(args):
     if args.run or args.preview is not None:
         actions, bindings = load_config(args.config)
-        LOG.info("Combinazioni attive: %s", len(bindings))
+        LOG.info("Active shortcuts: %s", len(bindings))
         if not bindings:
             LOG.warning("No enabled shortcuts found in configuration")
     else:
@@ -440,9 +463,7 @@ async def run(args):
         if args.preview is not None:
             print(f"DRY RUN: {name} -> {action} (NO ACTION EXECUTED)", flush=True)
             return
-        task = asyncio.create_task(execute_action(action, name, actions, lock))
-        running_tasks.add(task)
-        task.add_done_callback(running_tasks.discard)
+        schedule_action(running_tasks,action,name,actions,lock)
 
     engine = ShortcutEngine(bindings, action_callback, release_grace=0.20)
     monitor_changes = 0
@@ -484,10 +505,13 @@ async def run(args):
             preview_deadline = loop.time() + args.preview if args.preview is not None else None
             last_scan = loop.time()
             while preview_deadline is None or loop.time() < preview_deadline:
-                await asyncio.sleep(0.05)
+                delay = 0.05 if reader.nodes else last_scan + 3 - loop.time()
+                if preview_deadline is not None:
+                    delay = min(delay, preview_deadline - loop.time())
+                await asyncio.sleep(max(0, delay))
                 now = loop.time()
                 reader.expire_stale()
-                # Nessuna pressione persistente se HID smette di trasmettere.
+                # Ignore buttons held by a device that stopped reporting.
                 if reader.last_report_at and now - reader.last_report_at > 0.8:
                     engine.on_buttons(frozenset())
                 engine.tick()

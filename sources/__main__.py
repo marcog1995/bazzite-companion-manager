@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 """Portable, stdlib-only launcher. Extract embedded installers into a private user cache."""
-import argparse
-import hashlib
 import os
 from pathlib import Path
 import runpy
@@ -21,14 +19,17 @@ def main():
         raise SystemExit('Run Bazzite Shortcuts Manager as a regular desktop user, not root.')
     app=Path(sys.argv[0]).expanduser().resolve()
     if app.name == '__main__.py' and (app.parent/'manager.py').is_file():
-        candidates=sorted(app.parent.parent.glob('bazzite-shortcuts-manager-*.pyz'))
-        if candidates:
-            os.environ['BSM_SOURCE_PYZ']=str(candidates[-1])
-        runpy.run_path(str(app.parent/'manager.py'),run_name='__main__')
-        return
-    release_manager.inspect_pyz(app)
+        sys.path.insert(0,str(app.parent.parent))
+        from build_release import build_pyz,current_version
+        with tempfile.TemporaryDirectory(prefix='bsm-source-') as work:
+            return launch(build_pyz(current_version(),Path(work)))
+    return launch(app)
+
+
+def launch(app):
+    metadata=release_manager.inspect_pyz(app)
     os.environ['BSM_SOURCE_PYZ']=str(app)
-    fingerprint=hashlib.sha256(app.read_bytes()).hexdigest()[:18]
+    fingerprint=metadata['sha256'][:18]
     cache=Path.home()/'.cache'/'bazzite-shortcuts-manager'
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     cache.chmod(0o700)
@@ -39,9 +40,11 @@ def main():
         try:
             release_manager.extract_payload(app,work)
             (work/'.ready').write_text(fingerprint+'\n')
-            if not dest.exists():work.rename(dest)
-            else:
-                shutil.rmtree(work)
+            try:
+                work.rename(dest)
+            except OSError:
+                if not marker.is_file() or marker.read_text().strip()!=fingerprint:
+                    raise
         finally:
             if work.exists():
                 shutil.rmtree(work)

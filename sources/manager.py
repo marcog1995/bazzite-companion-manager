@@ -9,6 +9,8 @@ import binascii
 import copy
 from itertools import combinations
 from collections import Counter
+from contextlib import contextmanager
+import fcntl
 import importlib.util
 import hashlib
 import json
@@ -57,7 +59,7 @@ BASE = Path(__file__).resolve().parent / 'Bazzite-Complete'
 
 def script_check(args, timeout=12):
     try:
-        p = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
+        p = subprocess.run(args, text=True, errors='replace', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
                            stdin=subprocess.DEVNULL, env={**os.environ, 'LC_ALL':'C.UTF-8'})
         return {'code':p.returncode,'output':p.stdout[-24000:]}
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -69,20 +71,16 @@ _SERVICE_CACHE_LOCK = threading.Lock()
 
 def _fresh_status(unit):
     scope = [] if unit in SYSTEM_UNITS else ['--user']
-    # Distinguish a service that does not exist from an installed but inactive service.
-    loaded = script_check(['systemctl',*scope,'show','--property=LoadState','--value',unit],4)
-    if loaded['code'] != 0:return 'unknown'
-    load_state=loaded['output'].strip().splitlines()
-    if not load_state or load_state[0] in ('not-found',''):
-        return 'not-installed'
-    active = script_check(['systemctl',*scope,'is-active',unit],4)
-    if active['code']==0:return 'active'
-    state=active['output'].strip().splitlines()
-    return state[0] if state and state[0] in ('inactive','failed','activating','deactivating') else 'inactive'
+    result = script_check(['systemctl',*scope,'show','--property=LoadState,ActiveState',unit],4)
+    states = dict(line.split('=',1) for line in result['output'].splitlines() if '=' in line)
+    if states.get('LoadState')=='not-found':return 'not-installed'
+    if result['code'] or not states.get('LoadState'):return 'unknown'
+    state=states.get('ActiveState')
+    return state if state in ('active','inactive','failed','activating','deactivating') else 'inactive'
 
 
 def status(unit):
-    # Avoid repeating two systemctl subprocesses for each UI status request.
+    # Reuse recent service states across UI requests.
     if unit not in SERVICE_NAMES:
         return _fresh_status(unit)
     with _SERVICE_CACHE_LOCK:
@@ -211,29 +209,16 @@ def decky_plugin_installed():
             for name in ('main.py','bridge.py','dist/index.js'))):
         return False
     try:
-        return json.loads(path.read_text(encoding='utf-8')).get('name')=='BazziteShortcutsManager'
+        info=json.loads(path.read_text(encoding='utf-8'))
+        return isinstance(info,dict) and info.get('name')=='BazziteShortcutsManager'
     except (ValueError, OSError):
         return False
 
 
-def managed_ssh_integration():
-    """Check the installed Manager's SSH integration, not an unrelated sshd."""
-    dispatcher=BIN/'bsm-action'
-    if not dispatcher.is_file() or dispatcher.is_symlink():return False
-    rc=HOME/'.bashrc'
-    try:
-        return (rc.is_file() and not rc.is_symlink() and
-                '# >>> BAZZITE SHORT SSH COMMANDS >>>' in rc.read_text(encoding='utf-8'))
-    except OSError:return False
-
-
 def installed_components():
-    try:
-        recorded=set(json.loads((CONF/'components.json').read_text()).get('components',[]))
-    except (OSError,ValueError,TypeError):recorded=set()
     return {
       # A valid owned shell block repairs a stale manifest after earlier upgrades.
-      'ssh': managed_ssh_integration(),
+      'ssh': release_manager.managed_ssh_installed(),
       'clipboard': (BIN/'clipboard-ssh').is_file(),
       'audio': (BIN/'audio-control').is_file(),
       'displays': (BIN/'display-profiles').is_file(),
@@ -267,7 +252,7 @@ def visible_target(target,category,states=None):
 def selectable_actions():
     """Selectable aliases only. Do not delete dormant saved shortcuts."""
     available=installed_components()
-    catalog=ALIASES.alias_listing(outputs=installed_display_names())
+    catalog=ALIASES.alias_listing(outputs=installed_display_names() if available['displays'] else [])
     return sorted('target:'+t['target'] for t in catalog['targets']
                   if t.get('aliases') and visible_target(t['target'],t.get('category'),available))
 
@@ -373,11 +358,12 @@ def backup_atomic(path, obj):
     """Save validated configuration atomically."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():raise ValueError('Configuration path must not be a symlink')
-    with tempfile.NamedTemporaryFile('w',dir=path.parent,prefix='.bazzite-',suffix='.json',delete=False,encoding='utf-8') as f:
-        tmp=Path(f.name)
-        json.dump(obj,f,indent=2,ensure_ascii=False)
-        f.write('\n')
+    f=tempfile.NamedTemporaryFile('w',dir=path.parent,prefix='.bazzite-',suffix='.json',delete=False,encoding='utf-8')
+    tmp=Path(f.name)
     try:
+        with f:
+            json.dump(obj,f,indent=2,ensure_ascii=False)
+            f.write('\n')
         os.chmod(tmp,0o600)
         os.replace(tmp,path)
     finally:tmp.unlink(missing_ok=True)
@@ -453,7 +439,7 @@ def export_portable_profile(kind):
     if kind == 'displays':
         payload = get_screens()['doc']
     elif kind == 'controllers':
-        payload = {name: get_controller(name)['bindings'] for name in CONTROLLER_KINDS}
+        payload = {name: controller_bindings(name) for name in CONTROLLER_KINDS}
     else:
         payload = get_hotkeys()
     return {'format': PROFILE_FORMAT, 'schema': PROFILE_SCHEMA,
@@ -529,7 +515,7 @@ def import_portable_profile(kind, document):
                 raise ValueError('Conflicting synchronized mapping identity across controller profiles')
     # One transaction across the Steam JSON and shared generic JSON. Use
     # existing save functions to honor live reader restart and hold checks.
-    with CONFIG_LOCK:
+    with controller_config_lock():
         originals = {}
         for kind_name in CONTROLLER_KINDS:
             path=controller_path(kind_name)[0]
@@ -547,8 +533,7 @@ def import_portable_profile(kind, document):
                     path.unlink(missing_ok=True)
                 else:
                     path.parent.mkdir(parents=True,exist_ok=True)
-                    path.write_bytes(content)
-                    path.chmod(0o600)
+                    release_manager._atomic_bytes(path,content,0o600)
             # Restore live readers only once after the JSON rollback.
             refresh_changed_controller_readers(CONTROLLER_KINDS,strict=False)
             raise
@@ -587,7 +572,7 @@ def save_alias_settings(doc):
     removed=current-future
     if removed:
         for which in ('steam','dualsense','dualshock4','xbox'):
-            for binding in get_controller(which)['bindings']:
+            for binding in controller_bindings(which):
                 if binding.get('action') in removed:
                     raise ValueError('Cannot remove the last alias from an assigned controller action: '+binding['action'])
         for binding in get_hotkeys()['bindings']:
@@ -797,7 +782,7 @@ def delete_custom_action(action):
     if action not in doc['actions']:raise ValueError('Unknown custom action')
     # Do not silently break existing bindings.
     for which in ('steam','dualsense','dualshock4','xbox'):
-        if any(b['action'] in (action, 'target:custom:'+action) for b in get_controller(which)['bindings']):
+        if any(b['action'] in (action, 'target:custom:'+action) for b in controller_bindings(which)):
             raise ValueError('Remove this action from controller bindings before unregistering')
     if any(b['action'] in (action, 'target:custom:'+action) for b in get_hotkeys()['bindings']):
         raise ValueError('Remove this action from keyboard bindings before unregistering')
@@ -890,16 +875,43 @@ def action_command(name):
 
 
 
-def get_controller(which):
-    path,fallback,service,reader=controller_path(which)
+def controller_bindings(which):
+    path,fallback,_,_=controller_path(which)
     doc=json.loads((path if path.exists() else fallback).read_text(encoding='utf-8'))
     bindings=doc['bindings'] if which=='steam' else doc['profiles'][which]
     for binding in bindings:binding['action']=normalize_alias_action(binding.get('action'))
-    return {'which':which,'bindings':bindings,'buttons':(list(CONTROLLER.STEAM_BUTTONS) if which=='steam' else list(CONTROLLER.GENERIC_BUTTONS)),
+    return bindings
+
+
+def get_controller(which):
+    path,_,service,reader=controller_path(which)
+    return {'which':which,'bindings':controller_bindings(which),'buttons':(list(CONTROLLER.STEAM_BUTTONS) if which=='steam' else list(CONTROLLER.GENERIC_BUTTONS)),
             'actions':selectable_actions(),
             'installed':path.exists(),'reader':reader.is_file(),'service':service}
 
 
+@contextmanager
+def controller_config_lock():
+    """Serialize controller writes from the desktop, LAN and Decky backends."""
+    with _CONTROLLER_LOCK:
+        if getattr(_CONTROLLER_LOCK_STATE,'held',False):
+            yield
+            return
+        runtime=release_manager.runtime_dir()
+        with (runtime/'bsm-controller.lock').open('a') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            _CONTROLLER_LOCK_STATE.held=True
+            try:
+                yield
+            finally:
+                _CONTROLLER_LOCK_STATE.held=False
+
+
+_CONTROLLER_LOCK = threading.RLock()
+_CONTROLLER_LOCK_STATE = threading.local()
+
+
+@controller_config_lock()
 def save_controller(which,bindings,new_action=None,sync=False,restart_reader=True):
     path,fallback,service,reader=controller_path(which)
     doc=json.loads((path if path.exists() else fallback).read_text(encoding='utf-8'))
@@ -1007,7 +1019,6 @@ SYNC_BUTTON_CANDIDATES = {
         ('MOD','L1','R1'), ('MOD','L2','R2'),
     ],
 }
-CONFIG_LOCK = threading.RLock()
 
 
 def _chord(binding):
@@ -1119,7 +1130,7 @@ def sync_controller_plan(which, bindings):
     """
     if which not in SYNC_BUTTON_CANDIDATES or not isinstance(bindings,list):
         raise ValueError('Unknown controller or invalid bindings')
-    previous=get_controller(which)['bindings']
+    previous=controller_bindings(which)
     # Validate BEFORE planning or touching installed JSON files.
     _controller_doc_with_bindings(which,bindings)
     match,deleted=_match_source_rows(previous,bindings)
@@ -1140,7 +1151,7 @@ def sync_controller_plan(which, bindings):
     removed=Counter(previous[i]['action'] for i in deleted)
     for target in SYNC_BUTTON_CANDIDATES:
         if target==which:continue
-        old_target=get_controller(target)['bindings']
+        old_target=controller_bindings(target)
         target_rows=copy.deepcopy(old_target)
         paired={}
         consumed=set()
@@ -1222,7 +1233,7 @@ def save_controller_synchronized(which,bindings):
     Writes to both generic controller profiles share one JSON file. All
     changed files are snapshotted before any write and restored on failure.
     """
-    with CONFIG_LOCK:
+    with controller_config_lock():
         plan=sync_controller_plan(which,bindings)
         edits=[(which,plan['source']),*plan['changes'].items()]
         snapshots={}
@@ -1231,17 +1242,15 @@ def save_controller_synchronized(which,bindings):
             if path not in snapshots:
                 snapshots[path]=path.read_bytes() if path.exists() else None
         try:
-            results=[]
             for kind,rows in edits:
-                results.append(save_controller(kind,rows,sync=False,restart_reader=False))
+                save_controller(kind,rows,sync=False,restart_reader=False)
             refresh_changed_controller_readers([kind for kind,_ in edits])
         except Exception:
             for path,old in snapshots.items():
                 if old is None:path.unlink(missing_ok=True)
                 else:
                     path.parent.mkdir(parents=True,exist_ok=True)
-                    path.write_bytes(old)
-                    path.chmod(0o600)
+                    release_manager._atomic_bytes(path,old,0o600)
             refresh_changed_controller_readers([kind for kind,_ in edits],strict=False)
             raise
         count=len(plan['changes'])
@@ -1310,7 +1319,10 @@ def get_hotkeys():
             {'id':a,**obj[a], 'action':'target:builtin:AudioCycle' if a=='audio' else 'session-plasma','enabled':True}
             for a in ('audio','plasma')
         ]}
+    if not isinstance(obj,dict) or not isinstance(obj.get('bindings'),list):
+        raise ValueError('Invalid keyboard configuration')
     for binding in obj['bindings']:
+        if not isinstance(binding,dict):raise ValueError('Invalid keyboard binding')
         if binding.get('action')=='audio-cycle':binding['action']='audio:cycle-output'
         binding['action']=normalize_alias_action(binding.get('action'))
         binding.setdefault('name',binding.get('id','Shortcut'))
@@ -1324,15 +1336,18 @@ def validate_hotkeys(h):
     binds=h['bindings']
     if len(binds)>64:raise ValueError('Maximum 64 keyboard shortcuts')
     seen=set()
-    allowed={'session-plasma','session-game'} | set(OPTIONAL_ACTIONS) | set(load_custom_actions()['actions']) | {
-             
-             'steam:refresh-ui','steam:restart-steam','steam:restart-gamescope',
-             'steam:force-quit-game','steam:screen-lock'} | set('screen:'+p for p in get_screens()['doc']['profiles']) | set('target:'+t['target'] for t in ALIASES.target_catalog(outputs=installed_display_names()))
+    allowed={'session-plasma','session-game','steam:refresh-ui','steam:restart-steam',
+             'steam:restart-gamescope','steam:force-quit-game','steam:screen-lock'}
+    allowed.update(OPTIONAL_ACTIONS)
+    allowed.update(load_custom_actions()['actions'])
+    aliases=aliased_target_ids()
+    if any(isinstance(b,dict) and str(b.get('action','')).startswith('screen:') for b in binds):
+        allowed.update('screen:'+p for p in get_screens()['doc']['profiles'])
     for binding in binds:
         if not isinstance(binding,dict):raise ValueError('Invalid keyboard binding')
         if str(binding.get('action','')).startswith('target:'):
             ALIASES.target_descriptor(binding['action'][7:])
-            if binding['action'] not in aliased_target_ids():
+            if binding['action'] not in aliases:
                 raise ValueError('This action has no alias. Assign an alias before using it as a keyboard shortcut.')
             allowed.add(binding['action'])
         label=binding.get('name',binding.get('id',''))
@@ -1352,9 +1367,10 @@ def validate_hotkeys(h):
 
 
 def save_hotkeys(h):
-    if any(not isinstance(b,dict) or b.get('action') not in aliased_target_ids() for b in h.get('bindings',[])):
-        raise ValueError('Keyboard shortcuts require an action with an assigned alias')
     validate_hotkeys(h)
+    aliases=aliased_target_ids()
+    if any(b.get('action') not in aliases for b in h['bindings']):
+        raise ValueError('Keyboard shortcuts require an action with an assigned alias')
     backup=backup_atomic(CONF/'hotkeys.json',h)
     ready=(Path('/usr/local/libexec/bazzite-shortcuts-manager/keyboard_hotkeys.py').exists() and
            'CONFIGURABLE_HOTKEYS' in Path('/usr/local/libexec/bazzite-shortcuts-manager/keyboard_hotkeys.py').read_text(errors='replace'))
@@ -1540,7 +1556,8 @@ def install_kde_launcher():
     meta=release_manager.inspect_pyz(source)
     if meta['version']!=APP_VERSION:
         raise ValueError('The running package version does not match the Manager interface')
-    return release_manager.install_launcher(source)
+    with release_manager.installation_lock():
+        return release_manager.install_launcher(source)
 
 
 def start_self_update(http,confirmed):
@@ -1557,7 +1574,7 @@ def start_self_update(http,confirmed):
         jobdir.chmod(0o700)
         try:
             shutil.copyfile(package,jobdir/'release.pyz')
-            for script in ('update_install.py','release_manager.py'):
+            for script in ('update_install.py','release_manager.py','install_selected.py','decky_installer.py'):
                 shutil.copy2(Path(__file__).parent/script,jobdir/script)
             launcher=jobdir/'run-update.sh'
             http.update_restart_token=secrets.token_urlsafe(32)
@@ -1568,7 +1585,7 @@ def start_self_update(http,confirmed):
                                  '--restart-secret',http.secret,
                                  '--restart-token',http.update_restart_token])
             launcher.write_text('#!/usr/bin/env bash\nset -euo pipefail\n'
-                + "trap 'rm -rf -- \""+str(jobdir)+"\"' EXIT\n"
+                + "trap "+shlex.quote("rm -rf -- "+shlex.quote(str(jobdir)))+" EXIT\n"
                 + command+'\n',encoding='utf-8')
             launcher.chmod(0o700)
             result=terminal([launcher],'Bazzite Shortcuts Manager — 1-click update')
@@ -1599,7 +1616,7 @@ def start_release_update(http,token,confirmed):
         jobdir.chmod(0o700)
         try:
             shutil.copyfile(package,jobdir/'release.zip')
-            for script in ('update_install.py','release_manager.py'):
+            for script in ('update_install.py','release_manager.py','install_selected.py','decky_installer.py'):
                 shutil.copy2(Path(__file__).parent/script,jobdir/script)
             launcher=jobdir/'run-update.sh'
             http.update_restart_token=secrets.token_urlsafe(32)
@@ -1610,7 +1627,7 @@ def start_release_update(http,token,confirmed):
                                  '--restart-secret',http.secret,
                                  '--restart-token',http.update_restart_token])
             launcher.write_text('#!/usr/bin/env bash\nset -euo pipefail\n'
-                + "trap 'rm -rf -- \""+str(jobdir)+"\"' EXIT\n"
+                + "trap "+shlex.quote("rm -rf -- "+shlex.quote(str(jobdir)))+" EXIT\n"
                 + command+'\n',encoding='utf-8')
             launcher.chmod(0o700)
             result=terminal([launcher],'Bazzite Shortcuts Manager — update')
@@ -1655,7 +1672,8 @@ def selective_remove_start(components,choice,confirmed):
     shutil.copy2(SELECTIVE_UNINSTALLER,helper)
     helper.chmod(0o700)
     launcher=tmp/'run-selected-remove.sh'
-    cleanup='rm -f -- "$0" '+shlex.quote(str(helper))+'; rmdir -- "$(dirname -- "$0")" 2>/dev/null || true'
+    shutil.copy2(Path(__file__).with_name('release_manager.py'),tmp/'release_manager.py')
+    cleanup='rm -rf -- '+shlex.quote(str(tmp))
     command=shlex.join([sys.executable,str(helper),'--apply',
                          '--components',','.join(plan['components'])])
     launcher.write_text('#!/usr/bin/env bash\nset -euo pipefail\ntrap '+shlex.quote(cleanup)+' EXIT\n'+command+'\n',encoding='utf-8')
@@ -1685,7 +1703,8 @@ def reset_start(mode,confirmed):
     shutil.copy2(helper,script)
     script.chmod(0o700)
     launcher=tmp/'run-reset.sh'
-    cleanup='rm -f -- "$0" '+shlex.quote(str(script))+'; rmdir -- "$(dirname -- "$0")" 2>/dev/null || true'
+    shutil.copy2(Path(__file__).with_name('release_manager.py'),tmp/'release_manager.py')
+    cleanup='rm -rf -- '+shlex.quote(str(tmp))
     operation='--uninstall' if mode=='uninstall' else '--reset'
     launcher.write_text('#!/usr/bin/env bash\nset -u\n' +
                         'trap '+shlex.quote(cleanup)+' EXIT\n' +
@@ -1743,18 +1762,17 @@ def diagnose():
     try:
         spec=importlib.util.spec_from_file_location('bsm_deps',str(install_spec))
         mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
-        components=set(installed_components())
         installed=installed_components()
         checks=[]
         for group,requires in mod.SYSTEM_COMMANDS.items():
             if not installed.get(group):continue
             for command,package in requires.items():
                 checks.append(f'{group}: {command} -> {"AVAILABLE" if mod.command_available(command) else "MISSING ("+package+")"}')
-        checks.extend(f'{s}: {status(s)}' for s in SERVICE_NAMES if status(s)!='not-installed')
-        commands.insert(0,('System dependencies', ['python3','-c','print('+repr('\n'.join(checks) if checks else 'No installed module dependencies to check')+')']))
+        checks.extend(f'{unit}: {state}' for unit,state in visible_services().items())
+        summary='\n'.join(checks) if checks else 'No installed module dependencies to check'
     except (OSError,ValueError,TypeError) as exc:
-        commands.insert(0,('System dependencies',['python3','-c','print('+repr(str(exc))+')']))
-    text=[]
+        summary=str(exc)
+    text=['=== System dependencies ===\n'+summary+'\n']
     for name,cmd in commands:
         result=script_check(cmd,12)
         text.append('=== '+name+' ===\n'+result['output']+'\n')
@@ -1865,7 +1883,7 @@ def ssh_command_catalog():
     custom=[]
     for action,value in sorted(load_custom_actions()['actions'].items()):
         filename,argv=custom_action_entry(value)
-        cmd=str(CUSTOM_BIN/filename)+(' '+shlex.join(argv) if argv else '')
+        cmd=shlex.join([str(CUSTOM_BIN/filename),*argv])
         custom.append(item(action,cmd,'Your registered executable and fixed arguments. Run only trusted scripts.','custom'))
     add('custom','Custom actions',custom)
     known=ALIASES.alias_listing(outputs=installed_display_names())
@@ -1882,7 +1900,6 @@ def ssh_command_catalog():
     # Keep full commands and aliases in the same source for SSH and Actions Test.
     # Keep underlying commands available for local Actions Test, alongside
     # one-word SSH aliases where configured.
-    aliases=ALIASES.alias_listing(outputs=installed_display_names())
     def full_for_target(target):
         desc=ALIASES.target_descriptor(target)
         if desc[0]=='builtin':return ['~/.local/share/bazzite-shortcuts-manager/bin/'+desc[1],*desc[2:]]
@@ -1892,7 +1909,7 @@ def ssh_command_catalog():
         if desc[0]=='hdr':return ['~/.local/share/bazzite-shortcuts-manager/bin/display-profiles','hdr',desc[1],desc[2]]
         if desc[0]=='custom':return [str(CUSTOM_BIN/desc[1]),*desc[2:]]
         return []
-    by_command={shlex.join(full_for_target(x['target'])):x['name'] for x in aliases['aliases']}
+    by_command={shlex.join(full_for_target(x['target'])):x['name'] for x in known['aliases']}
     # Prefer exact argv matching over shell-string comparisons.
     for group in groups:
         for entry in group['entries']:
@@ -2158,17 +2175,17 @@ def shortcut_reference():
                              'tokens':[], 'action':binding.get('name') or binding['action'], 'hold':'—'})
     state=installed_components()
     if state['keyboard']:sections.append({'id':'keyboard','title':'Keyboard','entries':keyboard})
-    for which in controller_order():
+    for which in controller_order() if installed_universal() else ():
         title=CONTROLLER_LABELS[which]
         rows=[]
-        for binding in get_controller(which)['bindings']:
+        for binding in controller_bindings(which):
             if binding.get('enabled',True) and binding.get('action') in live_actions:
                 buttons=list(binding['buttons'])
                 rows.append({'buttons':' + '.join(buttons),'tokens':buttons,
                              'action':binding['name'] or binding['action'],
                              'hold':f"{int(binding.get('hold_ms',0)) / 1000:.2f}s"})
-        if installed_universal():sections.append({'id':which,'title':title,'entries':rows})
-    ssh=ssh_command_catalog()
+        sections.append({'id':which,'title':title,'entries':rows})
+    ssh=ssh_command_catalog() if state['ssh'] else {'groups':[]}
     ssh_entries=[]
     for group in ssh['groups']:
         for entry in group['entries']:
@@ -2184,8 +2201,9 @@ def shortcut_reference():
 
 def select_reference_sections(doc,keys):
     allowed={s['id'] for s in doc['sections']}
-    if (not isinstance(keys,list) or not keys or len(keys)!=len(set(keys))
-            or any(not isinstance(k,str) or k not in allowed for k in keys)):
+    if (not isinstance(keys,list) or not keys
+            or any(not isinstance(k,str) or k not in allowed for k in keys)
+            or len(keys)!=len(set(keys))):
         raise ValueError('Select one or more valid, unique reference sections')
     return {**doc,'sections':[s for s in doc['sections'] if s['id'] in keys]}
 
@@ -2360,7 +2378,8 @@ def reference_pdf(doc):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version='BazziteManager/1.0'
+    server_version='BazziteManager/'+APP_VERSION
+    timeout=30
     def log_message(self, format, *args):
         pass
 

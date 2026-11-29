@@ -69,10 +69,10 @@ def validate_package():
         if not path.is_file() or path.is_symlink():
             raise ValueError('Bundled Decky plugin file is missing or unsafe: ' + name)
     info=json.loads((SOURCE/'plugin.json').read_text(encoding='utf-8'))
-    if info.get('name')!='BazziteShortcutsManager':
+    if not isinstance(info,dict) or info.get('name')!='BazziteShortcutsManager':
         raise ValueError('Invalid bundled plugin identity')
     info=json.loads((SOURCE/'package.json').read_text(encoding='utf-8'))
-    if info.get('version')!=VERSION:
+    if not isinstance(info,dict) or info.get('version')!=VERSION:
         raise ValueError('Bundled Decky plugin version does not match this release')
     import ast
     for name in ('main.py','bridge.py'):
@@ -91,7 +91,7 @@ def validate_target():
             info=json.loads(info_file.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             raise ValueError('Existing Decky plugin identity is invalid')
-        if info.get('name')!='BazziteShortcutsManager':
+        if not isinstance(info,dict) or info.get('name')!='BazziteShortcutsManager':
             raise ValueError('Decky plugin destination belongs to another plugin')
 
 
@@ -135,31 +135,29 @@ def restart_loader(strict=False):
     return 'Plugin installed; start Decky Loader to load it'
 
 
+def record_installation(strict):
+    manifest=CONF/'components.json'
+    try:
+        data=json.loads(manifest.read_text(encoding='utf-8')) if manifest.is_file() else {}
+        if not isinstance(data,dict):data={}
+        data['components']=sorted(set(data.get('components',[]))|{'decky'})
+        release_manager._atomic_bytes(manifest,(json.dumps(data,indent=2)+'\n').encode('utf-8'),0o600)
+    except (OSError, ValueError, TypeError) as exc:
+        if strict:
+            raise
+        print('WARNING: plugin installed, but component manifest update failed:',exc)
+
+
 def install(upgrade=False, strict=False):
     if os.geteuid()==0:
         raise ValueError('Launch installation as your desktop user, not root')
     ok,message=ready_backend()
     if not ok:raise ValueError(message)
     validate_target()
-    runtime_files=('plugin.json', 'main.py', 'bridge.py', 'dist/index.js', 'README.md', 'LICENSE')
     if upgrade and DEST.is_dir() and all(
             (DEST/name).is_file() and not (DEST/name).is_symlink() and sha(DEST/name)==sha(SOURCE/name)
-            for name in runtime_files):
-        pkg_dest=DEST/'package.json'
-        pkg_src=SOURCE/'package.json'
-        if pkg_dest.is_file() and not pkg_dest.is_symlink() and sha(pkg_dest)!=sha(pkg_src):
-            if os.access(pkg_dest,os.W_OK):
-                pkg_dest.write_bytes(pkg_src.read_bytes())
-            elif subprocess.run(['sudo','-n','true'],capture_output=True).returncode==0:
-                subprocess.run(['sudo','install','-m','0644',str(pkg_src),str(pkg_dest)],check=False)
-        manifest=CONF/'components.json'
-        try:
-            data=json.loads(manifest.read_text(encoding='utf-8')) if manifest.is_file() else {}
-            if not isinstance(data,dict):data={}
-            data['components']=sorted(set(data.get('components',[]))|{'decky'})
-            manifest.write_text(json.dumps(data,indent=2)+'\n',encoding='utf-8')
-        except (OSError, ValueError, TypeError):
-            pass
+            for name in EXPECTED):
+        record_installation(strict)
         print('Decky plugin runtime files already up to date; shared backend updated to '+VERSION+'.')
         return
     # Decky generally owns its plugins directory as root. Request sudo only
@@ -198,16 +196,7 @@ def install(upgrade=False, strict=False):
         if staged.exists() and not staged.is_symlink():
             subprocess.run(prefix+['rm','-rf','--',str(staged)],check=False)
     print('Installed Decky plugin:',DEST)
-    manifest=CONF/'components.json'
-    try:
-        data=json.loads(manifest.read_text(encoding='utf-8')) if manifest.is_file() else {}
-        if not isinstance(data,dict):data={}
-        data['components']=sorted(set(data.get('components',[]))|{'decky'})
-        manifest.write_text(json.dumps(data,indent=2)+'\n',encoding='utf-8')
-    except (OSError, ValueError, TypeError) as exc:
-        if strict:
-            raise
-        print('WARNING: plugin installed, but component manifest update failed:',exc)
+    record_installation(strict)
     print(restart_loader(strict=strict))
     print('Controller mappings, settings and unrelated Decky plugins were preserved.')
 
@@ -249,7 +238,8 @@ def main():
     args=parser.parse_args()
     if args.uninstall:
         if args.dry_run:raise ValueError('Choose either --dry-run or --uninstall')
-        uninstall()
+        with release_manager.installation_lock():
+            uninstall()
         return 0
     validate_package()
     validate_target()

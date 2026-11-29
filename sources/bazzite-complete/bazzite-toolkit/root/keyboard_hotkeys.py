@@ -24,8 +24,6 @@ LETTERS = {'A':30,'B':48,'C':46,'D':32,'E':18,'F':33,'G':34,'H':35,'I':23,
            'S':31,'T':20,'U':22,'V':47,'W':17,'X':45,'Y':21,'Z':44}
 LETTERS.update({f'F{i}':59+i-1 for i in range(1,11)})
 LETTERS.update({'F11':87,'F12':88})
-DEFAULT = {'audio':{'key':'A','modifiers':['CTRL','ALT']},
-           'plasma':{'key':'P','modifiers':['CTRL','ALT']}}
 CTRL = {29, 97}
 ALT = {56, 100}
 SHIFT = {42, 54}
@@ -176,7 +174,7 @@ def monitor(service, username):
     poll=select.poll()
     devs={}; by_fd={}
     last_trigger={}
-    last_reload=0.0
+    next_scan=0.0
     config_path=Path(pwd.getpwnam(username).pw_dir)/'.config/bazzite-shortcuts-manager/hotkeys.json'
     def config_stamp():
         try:
@@ -189,30 +187,34 @@ def monitor(service, username):
     print('Keyboard shortcuts listener started ('+service+')',flush=True)
     while True:
         now=time.monotonic()
-        if now-last_reload>=2.0:
+        if now>=next_scan:
             current=config_stamp()
             if current!=stamp:
                 bindings=read_hotkeys(username)
                 stamp=current
-            last_reload=now
-        available=get_keyboard_paths()
-        for p in list(devs):
-            if p not in available:
-                fd,_,_=devs.pop(p); by_fd.pop(fd,None)
-                try:poll.unregister(fd)
-                except (KeyError,OSError):pass
-                try:os.close(fd)
-                except OSError:pass
-        for p in sorted(available):
-            if p in devs:continue
-            try:
-                fd=os.open(p,os.O_RDONLY|os.O_NONBLOCK|os.O_CLOEXEC)
-                poll.register(fd,select.POLLIN|select.POLLERR|select.POLLHUP)
-                devs[p]=[fd,set(),set()]
-                by_fd[fd]=p
-                print('Monitoring keyboard: '+p,flush=True)
-            except OSError:continue
-        for fd,flags in poll.poll(700):
+            next_scan=now+2.0
+            available=get_keyboard_paths()
+            for p in list(devs):
+                if p not in available:
+                    fd,_,_=devs.pop(p); by_fd.pop(fd,None)
+                    try:poll.unregister(fd)
+                    except (KeyError,OSError):pass
+                    try:os.close(fd)
+                    except OSError:pass
+            for p in sorted(available):
+                if p in devs:continue
+                try:
+                    fd=os.open(p,os.O_RDONLY|os.O_NONBLOCK|os.O_CLOEXEC)
+                    try:
+                        poll.register(fd,select.POLLIN|select.POLLERR|select.POLLHUP)
+                    except OSError:
+                        os.close(fd)
+                        raise
+                    devs[p]=[fd,set(),set()]
+                    by_fd[fd]=p
+                    print('Monitoring keyboard: '+p,flush=True)
+                except OSError:continue
+        for fd,flags in poll.poll(max(0, int((next_scan-time.monotonic())*1000)+1)):
             p=by_fd.get(fd)
             if not p:continue
             if flags & (select.POLLERR|select.POLLHUP|select.POLLNVAL):

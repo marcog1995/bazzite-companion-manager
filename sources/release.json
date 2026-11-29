@@ -1,5 +1,6 @@
 {
   "app_id": "org.bazzite.ShortcutsManager",
-  "format": 1,
-  "version": "4.0.8"
+  "format": 2,
+  "version": "1.0.0",
+  "channel": "stable"
 }

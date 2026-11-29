@@ -50,6 +50,7 @@
   "decky/bazziteshortcutsmanager/readme.md": "Decky/BazziteShortcutsManager/README.md",
   "decky_installer.py": "decky_installer.py",
   "display_discovery.py": "display_discovery.py",
+  "install_selected.py": "install_selected.py",
   "lan_auth.py": "lan_auth.py",
   "lan_server.py": "lan_server.py",
   "manager.py": "manager.py",

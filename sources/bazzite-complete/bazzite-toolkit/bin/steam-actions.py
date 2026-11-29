@@ -105,7 +105,7 @@ def owned_processes():
                 continue
             comm = (p / "comm").read_text().strip().lower()
             stat = (p / "stat").read_text()
-            # starttime kernel jiffies: impedisce di colpire un PID riutilizzato.
+            # The kernel start time distinguishes a reused PID.
             tail = stat[stat.rfind(")")+2:].split()
             starttime = tail[19]
             yield (pid, comm, starttime, p)
@@ -287,11 +287,11 @@ def execute(action):
     elif action == "restart-gamescope": restart_gamescope()
     elif action == "desktop-mode": desktop_mode()
     elif action in ("poweroff", "reboot", "suspend"): power(action)
-    else: raise RuntimeError("Azione sconosciuta")
+    else: raise RuntimeError("Unknown action")
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Azioni Steam Controller Shortcuts")
+    ap = argparse.ArgumentParser(description="Steam controller actions")
     ap.add_argument("action", choices=sorted(ALL))
     ap.add_argument("--dry-run", action="store_true", help="check without running the action")
     ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)

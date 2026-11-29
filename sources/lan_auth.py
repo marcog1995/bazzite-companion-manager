@@ -23,8 +23,10 @@ def read_credentials():
     if PATH.stat().st_mode & 0o077:
         raise ValueError('LAN credential file permissions must be 0600')
     data=json.loads(PATH.read_text(encoding='utf-8'))
-    if (not isinstance(data,dict) or not USERNAME.fullmatch(data.get('username',''))
-        or not isinstance(data.get('salt'),str) or not isinstance(data.get('hash'),str)
+    if (not isinstance(data,dict) or not isinstance(data.get('username'),str)
+        or not USERNAME.fullmatch(data['username'])
+        or not isinstance(data.get('salt'),str) or not re.fullmatch(r'[0-9a-fA-F]{32}',data['salt'])
+        or not isinstance(data.get('hash'),str) or not re.fullmatch(r'[0-9a-fA-F]{64}',data['hash'])
         or data.get('rounds')!=ROUNDS):
         raise ValueError('Invalid LAN credential configuration')
     return data
@@ -72,7 +74,7 @@ def reset_credentials():
 
 def check_credentials(username,password):
     if not isinstance(username,str) or not isinstance(password,str):return False
-    if len(username)>32 or len(password)>128:return False
+    if not USERNAME.fullmatch(username) or len(password)>128:return False
     try:data=read_credentials()
     except (ValueError,OSError,json.JSONDecodeError):return False
     if not hmac.compare_digest(username,data['username']):return False

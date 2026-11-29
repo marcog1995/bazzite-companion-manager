@@ -63,7 +63,9 @@ class Plugin:
             response = json.loads(proc.stdout)
         except (json.JSONDecodeError, ValueError):
             raise ValueError('Controller backend did not return valid data')
-        if not isinstance(response, dict) or not response.get('ok'):
+        if not isinstance(response, dict):
+            raise ValueError('Controller backend did not return a JSON object')
+        if not response.get('ok'):
             raise ValueError(str(response.get('error', 'Controller backend error'))[:500])
         return response['result']
 

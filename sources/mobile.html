@@ -58,7 +58,7 @@ function bsmSvgGlyph(which,key,size=25){
 }
 
 'use strict';let active='steam',doc=null,aliases=[],availability=null,initializedControllerPreference=false;const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function msg(t,bad=false){$('message').innerHTML=`<div class="notice" style="${bad?'background:#653b46':''}">${esc(t)}</div>`;setTimeout(()=>$('message').replaceChildren(),6500)}
+function msg(t,bad=false){$('message').innerHTML=`<div class="notice" style="${bad?'background:#653b46':''}">${esc(t)}</div>`;clearTimeout(msg.timer);msg.timer=setTimeout(()=>$('message').replaceChildren(),6500)}
 async function api(url,data){let opt={credentials:'same-origin',headers:{}};if(data!==undefined){opt.method='POST';opt.headers['Content-Type']='application/json';opt.headers['X-BSM-Request']='1';opt.body=JSON.stringify(data)}const res=await fetch('/api/'+url,opt),v=await res.json();if(!res.ok)throw Error(v.error||res.status);return v}
 function optionList(selected){return (selected&&!aliases.some(a=>'target:'+a.target===selected)?`<option value="${esc(selected)}" selected>Unavailable until feature is installed</option>`:'')+aliases.map(a=>`<option value="target:${esc(a.target)}" ${'target:'+a.target===selected?'selected':''}>${esc(a.category)} · ${esc(a.aliases[0])}</option>`).join('')}
 const SYMBOLS={

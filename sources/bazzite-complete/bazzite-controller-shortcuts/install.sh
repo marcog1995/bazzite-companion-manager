@@ -64,7 +64,11 @@ if [[ "$SRC" != "$APP" ]];then
 fi
 systemctl --user daemon-reload
 for n in "${SERVICES[@]}";do
-  if ((UPGRADE)) && [[ "${HAD_UNIT[$n]}" == 1 ]];then
+  if ((UPGRADE));then
+    if [[ "${HAD_UNIT[$n]}" == 0 ]];then
+      echo "New controller reader staged without starting: $n"
+      continue
+    fi
     if [[ "${WAS_ENABLED[$n]}" == 1 ]];then systemctl --user enable "$n.service";else systemctl --user disable "$n.service";fi
     if [[ "${WAS_ACTIVE[$n]}" == 1 ]];then systemctl --user restart "$n.service";fi
   else

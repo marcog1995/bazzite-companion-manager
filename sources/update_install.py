@@ -13,8 +13,10 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+import zipfile
 
 import release_manager as release
+from install_selected import component_transaction
 
 HOME=Path.home()
 CONF=HOME/'.config/bazzite-shortcuts-manager'
@@ -53,41 +55,18 @@ def installed_components():
     controller=(APP/'bin/steam_hid.py').is_file() and (APP/'bin/bazzite-controller-gamepads.py').is_file()
     controller|=(HOME/'.config/systemd/user/bazzite-controller-steam.service').is_file()
     if controller:selection.add('controller-runtime')
-    bashrc=HOME/'.bashrc'
-    try:
-        if ((APP/'bin/bsm-action').is_file() and bashrc.is_file() and not bashrc.is_symlink() and
-            '# >>> BAZZITE SHORT SSH COMMANDS >>>' in bashrc.read_text(encoding='utf-8')):
-            selection.add('ssh')
-    except OSError:pass
+    if release.managed_ssh_installed():selection.add('ssh')
+    else:selection.discard('ssh')
     decky=HOME/'homebrew/plugins/BazziteShortcutsManager'
     identity=decky/'plugin.json'
     try:
         if (not decky.is_symlink() and not identity.is_symlink() and
-            json.loads(identity.read_text(encoding='utf-8')).get('name')=='BazziteShortcutsManager'):
+            (metadata:=json.loads(identity.read_text(encoding='utf-8'))) and
+            isinstance(metadata,dict) and metadata.get('name')=='BazziteShortcutsManager'):
             selection.add('decky')
             selection.add('controller-runtime')
     except (OSError,ValueError,TypeError):pass
     return sorted(selection)
-
-
-def current_minimum():
-    """Installed release baseline, accounting for an older installed backend.
-
-    When bootstrapping the first ZIP updater from a newer *portable* .pyz,
-    compare the selected ZIP with the installed application/components, not
-    only the portable version currently running. A candidate may match that
-    portable version but must still upgrade the installed release.
-    """
-    candidates=[]
-    stable=release.installed_version()
-    if stable:candidates.append(stable)
-    version_file=CONF/'version'
-    try:
-        recorded=version_file.read_text().strip()
-        release.version_tuple(recorded)
-        candidates.append(recorded)
-    except (OSError,ValueError):pass
-    return min(candidates,key=release.version_tuple) if candidates else release.VERSION
 
 
 def inspect_package(path):
@@ -106,21 +85,20 @@ def inspect_package(path):
 def preview(path,mode):
     if mode!='manager':raise ValueError('Only full Manager updates are supported')
     info=inspect_package(path)
-    current=current_minimum()
-    incoming=release.version_tuple(info['version'])
-    comparison=(incoming>release.version_tuple(current)) - (incoming<release.version_tuple(current))
-    if incoming<release.version_tuple(release.VERSION):
-        raise ValueError('The selected package is older than the Manager currently running ('+release.VERSION+').')
-    if comparison<0:
-        raise ValueError('The selected release must not be older than the installed Manager/components ('+current+').')
+    current=release.check_update_version(info)
     parts=installed_components()
     return {'version':info['version'],'currentVersion':current,'scope':'manager',
-            'fullUpdate':True,'components':parts,'kind':info.get('kind','zip'),
+            'fullUpdate':True,'components':parts,'kind':info.get('kind','zip'),'sha256':info['sha256'],
             'description':'Complete Manager update: update the permanent KDE app and every installed component, including installed Decky and LAN Web.'}
 
 
 def apply(package,mode,restart_port=0,restart_secret="",restart_token=""):
     if os.geteuid()==0:raise ValueError('Launch the update as your desktop user, not root')
+    with release.installation_lock():
+        return apply_locked(package,mode,restart_port,restart_secret,restart_token)
+
+
+def apply_locked(package,mode,restart_port,restart_secret,restart_token):
     plan=preview(package,mode)
     print('Bazzite Shortcuts Manager update',flush=True)
     print('Current version:',plan['currentVersion'],'New version:',plan['version'])
@@ -133,27 +111,29 @@ def apply(package,mode,restart_port=0,restart_secret="",restart_token=""):
         if plan.get('kind')=='pyz':
             import shutil
             shutil.copyfile(package,candidate)
-            release.inspect_pyz(candidate)
+            metadata=release.inspect_pyz(candidate)
         else:
-            release.extract_app_from_archive(package,candidate)
+            metadata=release.extract_app_from_archive(package,candidate)
+        if metadata['sha256']!=plan['sha256']:
+            raise ValueError('Selected release changed during the update. Select it again.')
         source=directory/'source'
         release.extract_payload(candidate,source)
-        # Keep the currently working KDE launch target in place until all
-        # selected component upgrades succeed.  User settings are not replaced.
-        if plan['fullUpdate']:
-            parts=plan['components']
-            if parts:
+        parts=set(plan['components'])
+        with zipfile.ZipFile(candidate) as archive:
+            _,icon_path=release.icon_identity(archive.read('assets/bsm-icon.png'))
+        launcher_paths=(release.APP_FILE,release.DESKTOP_FILE,icon_path)
+        with component_transaction(parts,extra_paths=launcher_paths) as attempted:
+            if parts or (CONF/'version').is_file() or (APP/'backend/manager.py').is_file():
                 core=source/'Bazzite-Complete/Bazzite-Toolkit/install-components.py'
-                selected=sorted(set(parts)-{'controller-runtime'})
-                if not selected:selected=['controller-runtime']
                 print('\n=== Update installed action modules and dependencies ===',flush=True)
-                subprocess.run([sys.executable,str(core),'--components',','.join(selected),'--upgrade'],check=True)
-                if 'controller-runtime' in parts or 'decky' in parts:
+                subprocess.run([sys.executable,str(core),'--components',','.join(sorted(parts)),'--upgrade'],check=True)
+                if 'controller-runtime' in parts:
                     print('\n=== Update existing controller readers ===',flush=True)
                     subprocess.run(['bash',str(source/'Bazzite-Complete/Bazzite-Controller-Shortcuts/install.sh'),'--upgrade'],check=True)
                 if 'decky' in parts:
+                    attempted.add('decky')
                     print('\n=== Update installed Decky plugin ===',flush=True)
-                    subprocess.run([sys.executable,str(source/'decky_installer.py'),'--upgrade'],check=True)
+                    subprocess.run([sys.executable,str(source/'decky_installer.py'),'--upgrade','--strict'],check=True)
             print('\n=== Install/update permanent KDE application ===',flush=True)
             installed=release.install_launcher(candidate)
             print(installed['path'],flush=True)
@@ -184,7 +164,7 @@ def main():
     ap.add_argument('--restart-token',default='')
     args=ap.parse_args()
     try:return apply(args.apply,args.mode,args.restart_port,args.restart_secret,args.restart_token)
-    except (OSError,ValueError,subprocess.CalledProcessError) as exc:
+    except (OSError,ValueError,RuntimeError,subprocess.CalledProcessError) as exc:
         print('UPDATE FAILED:',exc,file=sys.stderr)
         print('Existing user configuration was not intentionally cleared. Review the error and retry after resolving it.',file=sys.stderr)
         return 1

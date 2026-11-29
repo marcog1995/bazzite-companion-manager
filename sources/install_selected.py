@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
+from contextlib import contextmanager
 import importlib.util
 import os
 from pathlib import Path
@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-import manager
+from release_manager import installation_lock
 
 HOME = Path.home()
 APP = HOME / '.local/share/bazzite-shortcuts-manager'
@@ -68,9 +68,9 @@ def firewall_state(options):
     return True
 
 
-def snapshot_paths(parts, directory):
+def snapshot_paths(parts, directory, system_backups, extra_paths=()):
     username = pwd.getpwuid(os.getuid()).pw_name
-    user = [APP/'bin', APP/'backend', HOME/'.bashrc']
+    user = [APP/'bin', APP/'backend', HOME/'.bashrc', *extra_paths]
     user.extend(CONF/name for name in ('components.json', 'version', 'ssh-aliases.json'))
     privileged = []
     if 'displays' in parts:
@@ -112,25 +112,31 @@ def snapshot_paths(parts, directory):
                     raise ValueError('Unsafe managed installation directory: '+str(parent))
                 if not present(parent, prefix):
                     missing_dirs.add((tuple(prefix), parent))
-        archive = directory/('system.tar' if prefix else 'user.tar')
         metadata = [*TAR_METADATA, '--selinux'] if prefix else TAR_METADATA
         existing = [path.relative_to('/') for path in paths if present(path, prefix)]
-        with archive.open('wb') as stream:
-            run([*prefix, 'tar', *metadata, '-c', '-f', '-', '-C', '/', '--', *existing]
-                if existing else ['tar', '-cf', '-', '--files-from=/dev/null'], stdout=stream)
+        if prefix:
+            result=run([*prefix,'mktemp','-d','/var/tmp/bsm-system-rollback.XXXXXXXXXX'],
+                       capture_output=True,text=True)
+            system_dir=Path(result.stdout.strip())
+            system_backups.append(system_dir)
+            archive=system_dir/'system.tar'
+        else:
+            archive=directory/'user.tar'
+        members=['--',*existing] if existing else ['--files-from=/dev/null']
+        run([*prefix,'tar',*metadata,'-cf',archive,'-C','/',*members])
         archives.append((prefix, paths, archive, metadata))
     return archives, sorted(missing_dirs, key=lambda item: len(item[1].parts), reverse=True)
 
 
-def snapshot_services(parts):
+def snapshot_services(parts, *, installing):
     user, system = [], []
     if 'lan-web' in parts:
         user.append(LAN_UNIT)
     if 'controller-runtime' in parts:
         user.extend(CONTROLLER_UNITS)
-    if 'ssh' in parts:
+    if installing and 'ssh' in parts:
         system.append('sshd.service')
-    if 'clipboard' in parts:
+    if installing and 'clipboard' in parts:
         system.extend(['ydotool.service', YDO_UNIT])
     if 'keyboard' in parts:
         system.extend(KEYBOARD_UNITS)
@@ -164,8 +170,7 @@ def restore(snapshot, services, firewall, reload_decky):
         for path in paths:
             # Recursive removal is confined to the fixed managed paths saved above.
             attempt(run, [*prefix, 'rm', '-rf', '--', path])
-        with archive.open('rb') as stream:
-            attempt(run, [*prefix, 'tar', *metadata, '-xpf', '-', '-C', '/'], stdin=stream)
+        attempt(run, [*prefix, 'tar', *metadata, '-xpf', archive, '-C', '/'])
     for prefix, parent in missing_dirs:
         if parent.is_dir() and not any(parent.iterdir()):
             attempt(run, [*prefix, 'rmdir', '--', parent])
@@ -191,7 +196,48 @@ def restore(snapshot, services, firewall, reload_decky):
     return errors
 
 
+@contextmanager
+def component_transaction(parts, *, changes_firewall=False, extra_paths=()):
+    """Restore component files and service state if maintenance fails."""
+    directory = Path(tempfile.mkdtemp(prefix='bsm-install-rollback-'))
+    keep_backup = False
+    system_backups = []
+    attempted = set()
+    try:
+        snapshot = snapshot_paths(parts, directory, system_backups, extra_paths)
+        services = snapshot_services(parts, installing=changes_firewall)
+        firewall = []
+        if (changes_firewall and 'ssh' in parts and shutil.which('firewall-cmd') and
+                service_state(['systemctl'], 'firewalld.service')[1]):
+            firewall = [(options, firewall_state(options)) for options in (('--permanent',), ())]
+        try:
+            yield attempted
+        except (Exception, KeyboardInterrupt):
+            keep_backup = True
+            print('Maintenance failed. Restoring the previous component installation.', file=sys.stderr, flush=True)
+            errors = restore(snapshot, services, firewall, 'decky' in attempted)
+            keep_backup = bool(errors)
+            if errors:
+                for error in errors:
+                    print('Rollback error: '+error, file=sys.stderr)
+            else:
+                print('Previous installation restored.', file=sys.stderr)
+            raise
+    finally:
+        if keep_backup:
+            print('Rollback backup retained at '+str(directory), file=sys.stderr)
+            for system_dir in system_backups:
+                print('Administrator backup retained at '+str(system_dir),file=sys.stderr)
+        else:
+            shutil.rmtree(directory)
+            for system_dir in system_backups:
+                run(['sudo','rm','-f','--',system_dir/'system.tar'])
+                run(['sudo','rmdir','--',system_dir])
+
+
 def install(steps, preferred):
+    import manager
+
     spec = importlib.util.spec_from_file_location('bsm_core_installer', manager.CORE_INSTALLER)
     core = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(core)
@@ -204,50 +250,26 @@ def install(steps, preferred):
     if packages and not shutil.which('rpm-ostree'):
         raise ValueError('rpm-ostree required for missing system packages')
 
-    directory = Path(tempfile.mkdtemp(prefix='bsm-install-rollback-'))
-    keep_backup = False
-    decky_attempted = False
-    try:
-        snapshot = snapshot_paths(parts, directory)
-        services = snapshot_services(parts)
-        firewall = []
-        if ('ssh' in parts and shutil.which('firewall-cmd') and
-                service_state(['systemctl'], 'firewalld.service')[1]):
-            firewall = [(options, firewall_state(options)) for options in (('--permanent',), ())]
-        try:
-            run([sys.executable, manager.CORE_INSTALLER, '--components',
-                 ','.join(expanded), '--defer-packages'])
-            if choice == 'universal':
-                run(['bash', manager.selected_installer(choice)])
-            if 'decky' in parts:
-                decky_attempted = True
-                run([sys.executable, manager.DECKY_INSTALLER, '--strict'])
-            if preferred is not None:
-                manager.set_preferred_controller(preferred)
-            # Package layering is the final step. No later installer can fail
-            # after rpm-ostree has staged a deployment.
-            if packages:
-                run(['sudo', 'rpm-ostree', 'install', *packages])
-                print('System packages staged. Reboot may be required.', flush=True)
-        except (Exception, KeyboardInterrupt):
-            keep_backup = True
-            print('Installation failed. Restoring the previous installation.', file=sys.stderr, flush=True)
-            errors = restore(snapshot, services, firewall, decky_attempted)
-            keep_backup = bool(errors)
-            if errors:
-                for error in errors:
-                    print('Rollback error: '+error, file=sys.stderr)
-            else:
-                print('Previous installation restored.', file=sys.stderr)
-            raise
-    finally:
-        if keep_backup:
-            print('Rollback backup retained at '+str(directory), file=sys.stderr)
-        else:
-            shutil.rmtree(directory)
+    with component_transaction(parts, changes_firewall=True) as attempted:
+        run([sys.executable, manager.CORE_INSTALLER, '--components',
+             ','.join(expanded), '--defer-packages'])
+        if choice == 'universal':
+            run(['bash', manager.selected_installer(choice)])
+        if 'decky' in parts:
+            attempted.add('decky')
+            run([sys.executable, manager.DECKY_INSTALLER, '--strict'])
+        if preferred is not None:
+            manager.set_preferred_controller(preferred)
+        # Package layering is the final step. No later installer can fail
+        # after rpm-ostree has staged a deployment.
+        if packages:
+            run(['sudo', 'rpm-ostree', 'install', *packages])
+            print('System packages staged. Reboot may be required.', flush=True)
 
 
 def main():
+    import manager
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--components', required=True)
     parser.add_argument('--preferred-controller', choices=manager.CONTROLLER_KINDS)
@@ -255,12 +277,7 @@ def main():
     if os.geteuid() == 0:
         raise ValueError('Launch installation as your desktop user, not root')
     steps = args.components.split(',')
-    runtime = Path('/run/user')/str(os.getuid())
-    with (runtime/'bsm-install.lock').open('w') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError('Another component installation is running') from exc
+    with installation_lock():
         install(steps, args.preferred_controller)
 
 

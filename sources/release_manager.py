@@ -5,6 +5,8 @@ Only the desktop application lives under ~/.local/opt.  Service units, scripts,
 configuration, and controller reader paths are deliberately unchanged.
 """
 from __future__ import annotations
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 import os
@@ -16,7 +18,8 @@ import stat
 import tempfile
 import zipfile
 
-VERSION = '4.0.8'
+VERSION = '1.0.0'
+CHANNEL = 'stable'
 APP_ID = 'org.bazzite.ShortcutsManager'
 APP_DIR = Path.home()/'.local/opt/bazzite-shortcuts-manager'
 APP_FILE = APP_DIR/'Bazzite-Shortcuts-Manager.pyz'
@@ -62,7 +65,6 @@ MINIMUM_CONTENT = {
     '__main__.py','manager.py','release_manager.py','update_install.py',
     'decky_installer.py','reset_tool.py','selective_uninstall.py','service_maintenance.py','lan_auth.py','lan_server.py','mobile.html','ui.html','button_glyphs.json',
     'assets/bsm-icon.png','Bazzite-Complete/Bazzite-Toolkit/install-components.py',
-    'Bazzite-Complete/Bazzite-Toolkit/bin/display_audio.py',
     'Bazzite-Complete/Bazzite-Controller-Shortcuts/install.sh',
     'Decky/BazziteShortcutsManager/plugin.json',
     'Decky/BazziteShortcutsManager/package.json',
@@ -70,10 +72,36 @@ MINIMUM_CONTENT = {
 }
 
 
+def runtime_dir():
+    return Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
+
+
+@contextmanager
+def installation_lock():
+    """Serialize Manager maintenance across terminals and application instances."""
+    with (runtime_dir() / 'bsm-install.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError('Another Manager installation, update or removal is running') from exc
+        yield
+
+
 def version_tuple(value):
     if not isinstance(value,str) or not re.fullmatch(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)',value):
         raise ValueError('Invalid release version: expected major.minor.patch (for example 1.2.3)')
     return tuple(map(int,value.split('.')))
+
+
+def release_channel(info):
+    if not isinstance(info,dict) or info.get('app_id') != APP_ID:
+        raise ValueError('Unrecognized application release metadata')
+    version_tuple(info.get('version'))
+    if info.get('format') == 1 and 'channel' not in info:
+        return 'experimental'
+    if info.get('format') == 2 and info.get('channel') == CHANNEL:
+        return CHANNEL
+    raise ValueError('Unsupported release format or distribution channel')
 
 
 def check_entries(z, *, max_bytes=MAX_TOTAL_UNCOMPRESSED):
@@ -83,10 +111,12 @@ def check_entries(z, *, max_bytes=MAX_TOTAL_UNCOMPRESSED):
     for m in members:
         name=m.filename
         rel=PurePosixPath(name)
-        if ('\\' in name or '\x00' in name or not name or rel.is_absolute() or
-                '..' in rel.parts or '.' in rel.parts or ':' in rel.parts[0] or name.startswith('/')):
+        if ('\\' in name or '\x00' in m.orig_filename or not rel.parts or rel.is_absolute() or
+                '..' in rel.parts or ':' in rel.parts[0] or
+                name != rel.as_posix()+('/' if m.is_dir() else '')):
             raise ValueError('Release ZIP contains an unsafe path')
-        if name in names:raise ValueError('Release ZIP has duplicate file entries')
+        if name in names or (name.rstrip('/') + '/' if not m.is_dir() else name.rstrip('/')) in names:
+            raise ValueError('Release ZIP has duplicate file entries')
         names.add(name)
         mode=(m.external_attr>>16)&0o170000
         if mode not in (0,stat.S_IFREG,stat.S_IFDIR):
@@ -111,10 +141,15 @@ def inspect_pyz(pyz):
             info=json.loads(z.read('release.json'))
             plugin=json.loads(z.read('Decky/BazziteShortcutsManager/package.json'))
             identity=json.loads(z.read('Decky/BazziteShortcutsManager/plugin.json'))
+            if not all(isinstance(data, dict) for data in (info, plugin, identity)):
+                raise ValueError('Invalid Manager or Decky release metadata')
             version=info.get('version')
-            version_tuple(version)
-            if (info.get('app_id')!=APP_ID or info.get('format')!=1 or
-                    plugin.get('version')!=version or identity.get('name')!='BazziteShortcutsManager'):
+            channel=release_channel(info)
+            if channel==CHANNEL and not {
+                'install_selected.py','Bazzite-Complete/Bazzite-Toolkit/bin/display_audio.py'
+            }.issubset(names):
+                raise ValueError('Missing stable component installer or audio helper')
+            if (plugin.get('version')!=version or identity.get('name')!='BazziteShortcutsManager'):
                 raise ValueError('Manager and Decky release identifiers do not match')
             source=z.read('release_manager.py').decode('utf-8')
             if not re.search(r"^VERSION\s*=\s*['\"]"+re.escape(version)+r"['\"]",source,re.M):
@@ -124,8 +159,10 @@ def inspect_pyz(pyz):
             linked=re.search(r'^VERSION\s*=\s*release_manager\.VERSION\s*$',installer,re.M)
             if (pinned and pinned.group(1)!=version) or (not pinned and not linked):
                 raise ValueError('Bundled Decky installer version does not match this release')
-            return {'version':version,'app_id':APP_ID,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
-    except (zipfile.BadZipFile,UnicodeError,KeyError,TypeError,json.JSONDecodeError) as e:
+            with path.open('rb') as stream:
+                digest=hashlib.file_digest(stream,'sha256').hexdigest()
+            return {'version':version,'channel':channel,'app_id':APP_ID,'sha256':digest}
+    except (zipfile.BadZipFile,UnicodeError,KeyError,TypeError,RuntimeError) as e:
         raise ValueError('Not a compatible Bazzite Shortcuts Manager payload') from e
 
 
@@ -168,7 +205,8 @@ def extract_app_from_archive(path,output):
     verified=inspect_archive(path)
     with zipfile.ZipFile(path) as z, Path(output).open('wb') as f:
         with z.open(verified['member']) as source:shutil.copyfileobj(source,f,128*1024)
-    inspect_pyz(output)
+    if inspect_pyz(output)['sha256'] != verified['sha256']:
+        raise ValueError('Release archive changed while extracting the application')
     return verified
 
 
@@ -183,6 +221,69 @@ def extract_payload(pyz,folder):
                 with z.open(member) as src, target.open('wb') as dst:shutil.copyfileobj(src,dst,128*1024)
 
 
+def check_update_version(candidate):
+    """Compare production versions only within the stable distribution channel."""
+    if candidate.get('channel') != CHANNEL:
+        raise ValueError('Choose a release from the stable branch')
+    incoming=version_tuple(candidate['version'])
+    official=[VERSION]
+    installed=[]
+    if APP_FILE.exists():
+        app=inspect_pyz(APP_FILE)
+        installed.append(app['version'])
+        if app['channel']==CHANNEL:
+            official.append(app['version'])
+    backend=Path.home()/'.local/share/bazzite-shortcuts-manager/backend/release.json'
+    if backend.is_file():
+        info=json.loads(backend.read_text(encoding='utf-8'))
+        if release_channel(info)==CHANNEL:
+            official.append(info['version'])
+        installed.append(info['version'])
+    config=Path.home()/'.config/bazzite-shortcuts-manager'
+    stamp=config/'version'
+    if stamp.is_file():
+        recorded=stamp.read_text(encoding='utf-8').strip()
+        version_tuple(recorded)
+        installed.append(recorded)
+        manifest=config/'components.json'
+        if manifest.is_file():
+            components=json.loads(manifest.read_text(encoding='utf-8'))
+            if not isinstance(components,dict):
+                raise ValueError('Invalid component manifest')
+            if components.get('channel')==CHANNEL:
+                official.append(recorded)
+    newest=max(official,key=version_tuple)
+    if incoming<version_tuple(newest):
+        raise ValueError(f'Choose stable {newest} or later to update this installation')
+    return max(installed,key=version_tuple) if installed else VERSION
+
+
+def managed_ssh_installed():
+    home=Path.home()
+    dispatcher=home/'.local/share/bazzite-shortcuts-manager/bin/bsm-action'
+    if not dispatcher.is_file() or dispatcher.is_symlink():
+        return False
+    try:
+        data=json.loads((home/'.config/bazzite-shortcuts-manager/components.json').read_text())
+        if isinstance(data,dict) and isinstance(data.get('components'),list):
+            return 'ssh' in data['components']
+    except (OSError,ValueError):
+        pass
+    rc=home/'.bashrc'
+    try:
+        return (rc.is_file() and not rc.is_symlink() and
+                '# >>> BAZZITE SHORT SSH COMMANDS >>>' in rc.read_text(encoding='utf-8'))
+    except OSError:
+        return False
+
+
+def desktop_executable():
+    value=str(APP_FILE)
+    for char in ('\\','"',chr(96),'$'):
+        value=value.replace(char,'\\'+char)
+    return value.replace('%','%%')
+
+
 def installed_version():
     if not APP_FILE.is_file() or APP_FILE.is_symlink():return None
     try:return inspect_pyz(APP_FILE)['version']
@@ -195,7 +296,7 @@ def launcher_state():
     if DESKTOP_FILE.is_file() and not DESKTOP_FILE.is_symlink():
         content=DESKTOP_FILE.read_text(encoding='utf-8',errors='replace')
         valid=('X-Bazzite-Shortcuts-Manager=true' in content and
-               'Exec=python3 "'+str(APP_FILE)+'"' in content and
+               'Exec=python3 "'+desktop_executable()+'"' in content.splitlines() and
                'Name=Bazzite Shortcuts Manager' in content)
     version=installed_version()
     icon_info=installed_icon_identity()
@@ -334,9 +435,7 @@ def _remove_obsolete_versioned_bundles():
 def install_launcher(pyz):
     pyz=Path(pyz).resolve()
     metadata=inspect_pyz(pyz)
-    existing=installed_version()
-    if existing and version_tuple(metadata['version'])<version_tuple(existing):
-        raise ValueError('An older release cannot replace the installed KDE application. Use a newer release ZIP from Install & updates.')
+    check_update_version(metadata)
     _safe_parent(APP_FILE)
     _safe_parent(DESKTOP_FILE)
     if DESKTOP_FILE.is_file() and 'X-Bazzite-Shortcuts-Manager=true' not in DESKTOP_FILE.read_text(errors='replace'):
@@ -350,7 +449,7 @@ def install_launcher(pyz):
     icon_name,icon_path=icon_identity(icon)
     _atomic_bytes(icon_path,icon)
     # Escape field-code and shell-sensitive characters in desktop-entry arguments.
-    executable=str(APP_FILE).replace('\\','\\\\').replace('"','\\"').replace('`','\\`').replace('$','\\$').replace('%','%%')
+    executable=desktop_executable()
     desktop=(
         '[Desktop Entry]\nType=Application\nName=Bazzite Shortcuts Manager\n'
         'Comment=Configure Bazzite actions and shortcuts\n'

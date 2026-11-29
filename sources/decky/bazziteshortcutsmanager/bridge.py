@@ -30,12 +30,12 @@ def manager_module():
 
 def fingerprint(manager):
     # Recheck *all* controllers because edits are synchronized across profiles.
-    profiles = {kind: manager.get_controller(kind)['bindings'] for kind in KINDS}
+    profiles = {kind: manager.controller_bindings(kind) for kind in KINDS}
     compact = json.dumps(profiles, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
     return hashlib.sha256(compact.encode('utf-8')).hexdigest()
 
 
-def controller_options(manager, which):
+def controller_options(manager, actions):
     # Do not probe KDE displays from Game Mode just to render action labels.
     targets = manager.ALIASES.alias_listing().get('targets', [])
     labels = {}
@@ -45,7 +45,7 @@ def controller_options(manager, which):
             label = str(item.get('label', item['target']))
             labels['target:' + item['target']] = label + (f' ({alias})' if alias else '')
     return [{'id': action, 'label': labels.get(action, action[7:].replace(':', ' · '))}
-            for action in manager.selectable_actions()]
+            for action in actions]
 
 
 def snapshot(manager, which):
@@ -55,7 +55,8 @@ def snapshot(manager, which):
     # Saving without installed readers would bypass the full hardware-specific
     # checks; plugin edits deliberately require an installed runtime.
     ready = bool(data['installed'] and data['reader'] and manager.installed_core())
-    active_actions = {item['id'] for item in controller_options(manager, which)}
+    actions = controller_options(manager, data["actions"])
+    active_actions = {item['id'] for item in actions}
     dormant = sorted({item['action'] for item in data['bindings']
                       if item.get('action') and item['action'] not in active_actions})
     return {
@@ -65,7 +66,7 @@ def snapshot(manager, which):
         'controllerOrder': manager.controller_order(),
         'bindings': data['bindings'],
         'buttons': data['buttons'],
-        'actions': controller_options(manager, which),
+        'actions': actions,
         'installed': ready,
         'service': data['service'],
         'revision': fingerprint(manager),
@@ -102,17 +103,19 @@ def apply(manager, request):
     if not isinstance(incoming, list) or len(incoming) > 80:
         raise ValueError('Invalid mapping list')
     allowed = {'sync_id', 'name', 'buttons', 'action', 'hold_ms', 'cooldown_ms', 'enabled'}
+    supported = set(manager.supported_actions())
+    selectable = set(current["actions"])
     bindings = []
     for item in incoming:
         if not isinstance(item, dict) or not set(item) <= allowed:
             raise ValueError('Invalid mapping fields')
         # No commands or scripts are accepted from Decky. Action IDs are
         # checked against the same central alias registry as the desktop UI.
-        if item.get('action') not in manager.supported_actions():
+        if item.get('action') not in supported:
             raise ValueError('Unknown action alias')
         # A dormant mapping may be retained or edited, but it must not be
         # possible to bind a different shortcut to an uninstalled feature.
-        if item.get('action') not in manager.selectable_actions() and not any(
+        if item.get('action') not in selectable and not any(
             previous.get('sync_id') == item.get('sync_id') and
             previous.get('action') == item.get('action')
             for previous in current['bindings']):
@@ -129,9 +132,11 @@ def run(op, request):
     if op == 'reference':
         return mapping_reference(manager)
     if op == 'get':
-        return snapshot(manager, request.get('which', 'steam'))
+        with manager.controller_config_lock():
+            return snapshot(manager, request.get('which', 'steam'))
     if op == 'save':
-        return apply(manager, request)
+        with manager.controller_config_lock():
+            return apply(manager, request)
     raise ValueError('Unsupported operation')
 
 

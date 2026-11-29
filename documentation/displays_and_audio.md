@@ -4,17 +4,17 @@ Each display profile in Bazzite Shortcuts Manager can automatically switch your 
 
 ## Capture display layout + audio automatically
 
-* **Desktop UI (**Displays** tab):** Select **Capture current layout**. BSM saves the active KDE Plasma display layout together with the current active audio output in **Automatic** (`auto`) mode. Select **Save profiles**.
+* **Display profiles.** Select **Capture current layout**. BSM saves the active KDE Plasma display layout together with the current active audio output in **Automatic** (`auto`) mode. Select **Save profiles**.
 * **SSH / Terminal (`display-profiles`):**
   ```bash
   # Capture current KDE Plasma layout and current audio output (creates SSH alias automatically)
-  display-profiles capture tele
+  display-profiles capture desk
 
   # Update an existing profile in place
-  display-profiles capture tele --force
+  display-profiles capture desk --force
 
   # Update only the audio output of an existing profile
-  display-profiles capture-audio tele
+  display-profiles capture-audio desk
   ```
 
 ## Audio modes per profile

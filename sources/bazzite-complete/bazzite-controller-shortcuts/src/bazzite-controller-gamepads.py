@@ -13,12 +13,11 @@ import json
 import logging
 import os
 from pathlib import Path
-import re
 import struct
 import sys
 import time
 
-from steam_hid import execute_action
+from steam_hid import schedule_action
 
 LOG=logging.getLogger('bcs-evdev')
 EV_KEY=1; EV_ABS=3; EV_SYN=0; SYN_DROPPED=3
@@ -300,9 +299,12 @@ class InputNode:
             self.keys=snapshot
             self.engine.update(self._held())
     def close(self):
-        try:self.loop.remove_reader(self.fd)
-        except Exception:pass
-        try:os.close(self.fd)
+        fd,self.fd=self.fd,None
+        if fd is None:return
+        self.engine.cancel()
+        try:self.loop.remove_reader(fd)
+        except (OSError,ValueError):pass
+        try:os.close(fd)
         except OSError:pass
 
 
@@ -323,8 +325,7 @@ async def run(args):
         if args.preview is not None or args.monitor is not None:
             print(f'DRY RUN {name}: {action} (held {elapsed:.2f}s; NO ACTION EXECUTED)',flush=True)
             return
-        t=asyncio.create_task(execute_action(action,name,actions,lock))
-        tasks.add(t);t.add_done_callback(tasks.discard)
+        schedule_action(tasks,action,name,actions,lock)
     def scan():
         found=devices()
         # A Steam Controller can be seen twice: its physical Valve HID
@@ -339,8 +340,8 @@ async def run(args):
         desired={x['node']:x for x in found if x['gamepad'] and x['readable']
                  and not (steam_present and is_steam_input_virtual_xbox(x))}
         for p,node in list(opened.items()):
-            if p not in desired:
-                node.engine.cancel();node.close();del opened[p];LOG.info('Disconnected %s',p)
+            if p not in desired or node.fd is None:
+                node.close();del opened[p];LOG.info('Disconnected %s',p)
         for p,info in desired.items():
             if p not in opened:
                 try:
@@ -356,16 +357,18 @@ async def run(args):
         if args.monitor is not None:print(f'MONITOR {args.monitor}s: no actions executed',flush=True)
         if args.preview is not None:print(f'SAFE TEST {args.preview}s: no actions executed',flush=True)
         deadline=loop.time()+ (args.monitor or args.preview) if (args.monitor or args.preview) else None
-        next_scan=0
+        next_scan=loop.time()+2
         next_resync=0
         while deadline is None or loop.time()<deadline:
-            await asyncio.sleep(.08)
+            delay=.08 if any(node.fd is not None for node in opened.values()) else next_scan-loop.time()
+            if deadline is not None:delay=min(delay,deadline-loop.time())
+            await asyncio.sleep(max(0,delay))
             now=loop.time()
             if now>=next_scan:
                 scan();next_scan=now+2
             if now>=next_resync:
                 for node in list(opened.values()):
-                    node.resync()
+                    if node.fd is not None:node.resync()
                 next_resync=now+0.5
             for node in list(opened.values()):
                 node.engine.tick()

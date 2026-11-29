@@ -17,9 +17,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
 
 SRC = Path(__file__).resolve().parent
+if str(SRC.parent.parent) not in sys.path:
+    sys.path.insert(0,str(SRC.parent.parent))
+import release_manager
 HOME = Path.home()
 BIN = HOME/'.local/share/bazzite-shortcuts-manager/bin'
 CONF = HOME/'.config/bazzite-shortcuts-manager'
@@ -100,14 +102,17 @@ def store_scripts(scripts):
         dest=BIN/name
         if dest.is_symlink():raise ValueError('Managed executable is a symbolic link: '+str(dest))
         if dest.exists() and not dest.is_file():raise ValueError('Executable path is not a file: '+str(dest))
-        if dest.is_file() and file_sha(dest)!=file_sha(src):
-            if str(dest) not in owned or owned[str(dest)]!=file_sha(dest):
+        content=src.read_bytes()
+        digest=hashlib.sha256(content).hexdigest()
+        previous=file_sha(dest) if dest.is_file() else None
+        if previous!=digest:
+            if previous is not None and owned.get(str(dest))!=previous:
                 raise ValueError('Refusing to overwrite an unmanaged/modified executable: '+str(dest))
-        if not dest.is_file() or file_sha(dest)!=file_sha(src):
-            shutil.copy2(src,dest)
+            release_manager._atomic_bytes(dest,content,0o755)
             print('INSTALLED:',dest)
-        dest.chmod(0o755)
-        installed[str(dest)]=file_sha(dest)
+        else:
+            dest.chmod(0o755)
+        installed[str(dest)]=digest
     return installed
 
 def write_config(component):
@@ -117,9 +122,9 @@ def write_config(component):
     if component not in config_map:return
     fname,source=config_map[component]
     out=CONF/fname
+    if out.is_symlink():raise ValueError('Unsafe configuration path: '+str(out))
     if not out.exists():
-        shutil.copy2(SRC/'config'/source,out)
-        out.chmod(0o600)
+        release_manager._atomic_bytes(out,(SRC/'config'/source).read_bytes(),0o600)
         print('DEFAULT CONFIG:',out)
     else:
         print('PRESERVED CONFIG:',out)
@@ -130,13 +135,13 @@ def setup_shared_backend():
     dest=APP/'backend'
     if dest.is_symlink():raise ValueError('Backend destination is a symlink')
     dest.mkdir(parents=True,exist_ok=True)
-    for filename in ('manager.py','display_discovery.py','lan_server.py','lan_auth.py','mobile.html','release_manager.py','update_install.py','button_glyphs.json'):
+    for filename in ('manager.py','display_discovery.py','lan_server.py','lan_auth.py','mobile.html',
+                     'release_manager.py','release.json','update_install.py','install_selected.py','button_glyphs.json'):
         origin=source/filename
         if not origin.is_file():raise ValueError('Missing backend resource '+filename)
         target=dest/filename
         if target.is_symlink():raise ValueError('Unsafe backend resource: '+str(target))
-        shutil.copy2(origin,target)
-        target.chmod(0o644)
+        release_manager._atomic_bytes(target,origin.read_bytes())
     # The LAN interface serves this logo from its own backend directory.
     # Installing the desktop payload alone does not make that asset available
     # to the independent systemd user service.
@@ -147,8 +152,7 @@ def setup_shared_backend():
     icon_target=icons/'bsm-icon.png'
     if not icon_source.is_file() or icon_target.is_symlink():
         raise ValueError('Missing or unsafe LAN icon resource')
-    shutil.copy2(icon_source,icon_target)
-    icon_target.chmod(0o644)
+    release_manager._atomic_bytes(icon_target,icon_source.read_bytes())
     for sub,names in (
         ('Bazzite-Toolkit/config',('displays.json','hotkeys.json')),
         ('Bazzite-Controller-Shortcuts/src',('steam.json','generic.json',
@@ -163,8 +167,7 @@ def setup_shared_backend():
         for name in names:
             target=target_dir/name
             if target.is_symlink():raise ValueError('Unsafe backend asset')
-            shutil.copy2(source_dir/name,target)
-            target.chmod(0o644)
+            release_manager._atomic_bytes(target,(source_dir/name).read_bytes())
     return dest
 
 
@@ -187,8 +190,8 @@ def setup_lan_service():
     if unit.is_symlink():raise ValueError('LAN unit cannot be a symlink')
     content=('[Unit]\nDescription=Bazzite Shortcuts Manager - LAN editor\n'
              'After=network.target\n\n[Service]\nType=simple\n'
-             'ExecStart=/usr/bin/python3 '+str(dest/'lan_server.py')+' --bind 0.0.0.0 --port 8765\n'
-             'WorkingDirectory='+str(dest)+'\n'
+             'ExecStart=/usr/bin/python3 "%h/.local/share/bazzite-shortcuts-manager/backend/lan_server.py" --bind 0.0.0.0 --port 8765\n'
+             'WorkingDirectory=%h/.local/share/bazzite-shortcuts-manager/backend\n'
              'Restart=on-failure\nRestartSec=3\n'
              'NoNewPrivileges=true\nPrivateTmp=true\n'
              'MemoryAccounting=true\nMemoryMax=256M\nTasksMax=48\n'
@@ -460,7 +463,10 @@ def main():
     install_mode.add_argument('--upgrade',action='store_true',help='Refresh installed components while preserving optional service state')
     install_mode.add_argument('--defer-packages',action='store_true',help=argparse.SUPPRESS)
     a=ap.parse_args()
-    expanded,scripts,pkgs=plan(set(a.components.split(',')))
+    if a.upgrade and a.components=='':
+        expanded,scripts,pkgs=[],['bsm-action','bsm_action_registry.py'],[]
+    else:
+        expanded,scripts,pkgs=plan(set(a.components.split(',')))
     script_validation(scripts)
     short_commands=validate_short_ssh_alias_install()
     print('Short SSH command names validated:',len(short_commands))
@@ -482,9 +488,10 @@ def main():
         print('PREVIEW ONLY: No files, packages or services changed.')
         return 0
     if os.geteuid()==0:raise ValueError('Launch as a normal user, not root')
-    essentials=['python3','systemctl','systemd-run','loginctl','sudo','visudo','konsole']
-    if any(not command_available(c) for c in essentials):
-        raise ValueError('Missing host prerequisite: '+', '.join(c for c in essentials if not command_available(c)))
+    if unavailable:
+        raise ValueError('Missing host prerequisite: '+', '.join(unavailable))
+    metadata=json.loads((SRC.parent.parent/'release.json').read_text(encoding='utf-8'))
+    release_manager.check_update_version(metadata)
     # Stage missing host dependencies only on explicit component install,
     # never block or force rpm-ostree layering during a Manager update (--upgrade).
     if pkgs and not (a.upgrade or a.defer_packages):
@@ -505,7 +512,7 @@ def main():
     print('SSH ACTION ALIASES:', aliases.sync_aliases()['message'])
     ensure_alias_path_for_bash()
     CONF.mkdir(parents=True,exist_ok=True)
-    with (CONF/'version').open('w') as f:f.write(json.loads((SRC.parent.parent/'release.json').read_text())['version']+'\n')
+    release_manager._atomic_bytes(CONF/'version',(metadata['version']+'\n').encode(),0o600)
     if pkgs:
         pending=[cmd for component in expanded for cmd in SYSTEM_COMMANDS.get(component,{}) if not command_available(cmd)]
         if pending:
@@ -515,7 +522,7 @@ def main():
         print('WARNING: Bazzite Game Mode session switch command not found; desktop switching unavailable until host provides it.')
     if 'steam' in expanded and not command_available('steam'):
         print('WARNING: Steam executable unavailable; Steam actions cannot run until provided by the host.')
-    if 'clipboard' in expanded:
+    if 'clipboard' in expanded and not a.upgrade:
         if command_available('ydotoold'):setup_ydotool()
         else:print('NOTE: ydotool not yet available, activate service after reboot.')
     if 'ssh' in expanded:setup_ssh(upgrade=a.upgrade)
@@ -529,8 +536,8 @@ def main():
     except (OSError,ValueError):data={}
     data['components']=sorted(set(data.get('components',[]))|(set(expanded)-{'decky'}))
     data['files']={**data.get('files',{}),**installed}
-    manifest.write_text(json.dumps(data,indent=2)+'\n')
-    manifest.chmod(0o600)
+    data['channel']=release_manager.CHANNEL
+    release_manager._atomic_bytes(manifest,(json.dumps(data,indent=2)+'\n').encode(),0o600)
     pending={c:sorted(cmd for cmd in SYSTEM_COMMANDS.get(c,{}) if not command_available(cmd)) for c in expanded}
     pending={c:xs for c,xs in pending.items() if xs}
     if pending:

@@ -66,7 +66,8 @@ class LimitedServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version='BSM-LAN/3.2'
+    server_version='BSM-LAN/'+manager.APP_VERSION
+    timeout=10
     def log_message(self,fmt,*args):
         pass  # No credentials, session IDs or submitted mapping data in logs.
     def headers_common(self):
@@ -107,8 +108,7 @@ class Handler(BaseHTTPRequestHandler):
             session=self.server.sessions.get(key)
             if not session:return False
             expiry, auth_stamp=session
-            try:current=lan_auth.PATH.stat().st_mtime_ns
-            except OSError:current=None
+            current=credential_stamp()
             if expiry<time.monotonic() or auth_stamp!=current:
                 self.server.sessions.pop(key,None)
                 return False
@@ -179,13 +179,13 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.session_lock:
                 attempts=[t for t in self.server.failures.get(ip,[]) if now-t<60]
                 if len(attempts)>=5:return self.send_json(429,{'error':'Too many login attempts. Try again later.'})
+                if ip not in self.server.failures and len(self.server.failures)>=256:
+                    self.server.failures.pop(next(iter(self.server.failures)))
+                self.server.failures[ip]=attempts+[now]
             username=data.get('username');password=data.get('password')
-            if not lan_auth.check_credentials(username,password):
-                with self.server.session_lock:
-                    # Limit retained per-IP records even under address-spray attempts.
-                    if ip not in self.server.failures and len(self.server.failures)>=256:
-                        self.server.failures.pop(next(iter(self.server.failures)))
-                    self.server.failures[ip]=attempts+[now]
+            stamp=credential_stamp()
+            if (stamp is None or not lan_auth.check_credentials(username,password)
+                    or stamp!=credential_stamp()):
                 return self.send_json(401,{'error':'Invalid username or password'})
             cookie=secrets.token_urlsafe(32)
             with self.server.session_lock:
@@ -193,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.sessions={k:v for k,v in self.server.sessions.items() if v[0]>now}
                 if len(self.server.sessions)>=128:
                     self.server.sessions.pop(next(iter(self.server.sessions)))
-                self.server.sessions[cookie]=(now+SESSION_LIFETIME,lan_auth.PATH.stat().st_mtime_ns)
+                self.server.sessions[cookie]=(now+SESSION_LIFETIME,stamp)
             return self.send_json(200,{'authenticated':True,'token':cookie,'expiresIn':SESSION_LIFETIME,'version':manager.APP_VERSION},
                 'bsm_session='+cookie+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+str(SESSION_LIFETIME))
         if not self.authorized():return self.send_json(401,{'error':'Sign in required'})
@@ -247,6 +247,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400,{'error':str(e)})
         except Exception:
             return self.send_json(500,{'error':'Internal server error'})
+
+
+def credential_stamp():
+    try:
+        st=lan_auth.PATH.stat()
+    except OSError:
+        return None
+    return st.st_dev,st.st_ino,st.st_ctime_ns
 
 
 def main():

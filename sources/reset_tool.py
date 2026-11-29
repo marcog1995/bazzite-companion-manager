@@ -52,7 +52,8 @@ def managed_app(home: Path) -> bool:
         return False
     try:
         with zipfile.ZipFile(app) as archive:
-            return json.loads(archive.read('release.json')).get('app_id') == APP_ID
+            metadata=json.loads(archive.read('release.json'))
+            return isinstance(metadata,dict) and metadata.get('app_id')==APP_ID
     except (OSError, ValueError, KeyError, zipfile.BadZipFile):
         return False
 
@@ -93,7 +94,8 @@ def owned_decky_plugin(home: Path) -> Path | None:
     if identity.is_symlink() or not identity.is_file():
         return None
     try:
-        if json.loads(identity.read_text(encoding='utf-8')).get('name') == 'BazziteShortcutsManager':
+        info=json.loads(identity.read_text(encoding='utf-8'))
+        if isinstance(info,dict) and info.get('name') == 'BazziteShortcutsManager':
             return path
     except (OSError, ValueError, TypeError):
         pass
@@ -101,12 +103,27 @@ def owned_decky_plugin(home: Path) -> Path | None:
 
 
 def files_for_admin(username: str) -> list[Path]:
-    return [Path('/usr/local/libexec/bazzite-shortcuts-manager'),
+    return [Path('/usr/local/libexec/bazzite-shortcuts-manager/keyboard_hotkeys.py'),
             *(Path('/etc/systemd/system')/unit for unit in SYSTEM_UNITS),
-            *(Path('/etc/systemd/system')/(unit+'.d') for unit in SYSTEM_UNITS),
+            *(Path('/etc/systemd/system')/(unit+'.d')/'zzzz-bazzite-shortcuts.conf' for unit in SYSTEM_UNITS),
             *(Path('/etc/systemd/system/multi-user.target.wants')/unit for unit in SYSTEM_UNITS),
             Path('/etc/sudoers.d')/('bazzite-shortcuts-power-'+username),
             Path('/etc/sudoers.d')/('bazzite-shortcuts-display-manager-'+username)]
+
+
+def admin_removals(username):
+    paths=[]
+    for path in files_for_admin(username):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        except PermissionError:
+            # The exact per-user sudoers entry can be inaccessible until sudo.
+            if path.parent!=Path('/etc/sudoers.d'):
+                raise
+        paths.append(path)
+    return paths
 
 
 def execute(*args: str) -> bool:
@@ -180,7 +197,7 @@ def remove_shell_path(home: Path) -> None:
 def preview(mode: str, home: Path, username: str) -> str:
     uninstall = mode == 'uninstall'
     files = files_for_user(home,uninstall=uninstall)
-    admin = [p for p in files_for_admin(username) if p.exists() or p.is_symlink()]
+    admin = admin_removals(username)
     decky = owned_decky_plugin(home)
     lines = [f'Bazzite Shortcuts Manager — {"FULL UNINSTALL" if uninstall else "COMPONENT RESET"} preview',
              'Managed user services: '+', '.join(USER_UNITS),
@@ -206,7 +223,7 @@ def preview(mode: str, home: Path, username: str) -> str:
 def apply(mode: str, home: Path, username: str) -> int:
     uninstall = mode == 'uninstall'
     user_paths = files_for_user(home,uninstall=uninstall)
-    admin_paths = [p for p in files_for_admin(username) if p.exists() or p.is_symlink()]
+    admin_paths = admin_removals(username)
     decky = owned_decky_plugin(home)
     failed=[]
     if admin_paths and not execute('sudo','-v'):
@@ -222,6 +239,9 @@ def apply(mode: str, home: Path, username: str) -> int:
         if (Path('/etc/systemd/system')/unit).exists():
             if not execute('sudo','systemctl','disable','--now',unit):
                 failed.append('disable system service '+unit)
+    if failed:
+        print('Removal stopped before deleting files: '+', '.join(failed),file=sys.stderr)
+        return 1
     try:
         remove_shell_path(home)
     except OSError as exc:
@@ -237,7 +257,7 @@ def apply(mode: str, home: Path, username: str) -> int:
         except OSError as exc:
             failed.append(str(path)+': '+str(exc))
     for path in admin_paths:
-        if not execute('sudo','rm','-rf','--',str(path)):
+        if not execute('sudo','rm','-f','--',str(path)):
             failed.append(str(path))
     execute('systemctl','--user','daemon-reload')
     if admin_paths:
@@ -286,7 +306,13 @@ def main() -> int:
     if input(f'Type {required} to confirm: ').strip()!=required:
         print('Cancelled; no changes made.')
         return 1
-    return apply(mode,home,username)
+    from release_manager import installation_lock
+    try:
+        with installation_lock():
+            return apply(mode,home,username)
+    except (OSError,ValueError) as exc:
+        print('ERROR:',exc,file=sys.stderr)
+        return 1
 
 
 if __name__=='__main__':

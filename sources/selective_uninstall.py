@@ -65,7 +65,8 @@ def owned_decky():
     if marker.is_symlink() or not marker.is_file():return False
     try:
         if any((APP_PLUGIN/name).is_symlink() or not (APP_PLUGIN/name).is_file() for name in ('main.py','bridge.py','dist/index.js')):return False
-        return json.loads(marker.read_text(encoding='utf-8')).get('name')=='BazziteShortcutsManager'
+        info=json.loads(marker.read_text(encoding='utf-8'))
+        return isinstance(info,dict) and info.get('name')=='BazziteShortcutsManager'
     except (OSError,ValueError):return False
 
 def managed_reader(path):
@@ -101,12 +102,8 @@ def installed():
         if any(exists(SYS_UNITS/u) for u in units):found.add(feature)
     for comp in ('display-manager',):
         if comp in manifest_parts:found.add(comp)
-    rc=HOME/'.bashrc'
-    try:
-        if (exists(BIN/'bsm-action') and rc.is_file() and not rc.is_symlink()
-                and '# >>> BAZZITE SHORT SSH COMMANDS >>>' in rc.read_text(encoding='utf-8')):
-            found.add('ssh')
-    except OSError:pass
+    from release_manager import managed_ssh_installed
+    if managed_ssh_installed():found.add('ssh')
     if (CONF/'display-manager-installed.json').is_file():found.add('display-manager')
     if owned_decky():found.add('decky')
     return found
@@ -321,10 +318,14 @@ def main():
     parser.add_argument('--components',required=True)
     args=parser.parse_args()
     selection=checked_selection(args.components)
-    plan=removal_plan(selection)
-    print(preview(plan),flush=True)
-    if args.preview:return 0
-    return remove(plan)
+    if args.preview:
+        print(preview(removal_plan(selection)),flush=True)
+        return 0
+    from release_manager import installation_lock
+    with installation_lock():
+        plan=removal_plan(selection)
+        print(preview(plan),flush=True)
+        return remove(plan)
 
 if __name__=='__main__':
     try:sys.exit(main())
