@@ -4,7 +4,7 @@
 
 ---
 
-## Unreleased
+## [v4.0.8 — LAN Activation and Installation Recovery] — 2026-11-29
 
 - Identify Display Manager Restart by its installation marker and allow cleanup of its managed sudoers file after an interrupted installation.
 - Install LAN Web with access disabled on new installations. Require sign-in credentials when access is enabled.
