@@ -25,7 +25,6 @@ let editorCache = null;
 let activePicker = null;
 let autoOpenDestination = null;
 const PAGE_SIZE = 24;
-const PICKER_COLUMNS = 1; // One physical focus column: Up/Down always moves to the adjacent choice.
 const CONTROLLERS = [
   { data: 'steam', label: 'Steam' }, { data: 'dualsense', label: 'DualSense' },
   { data: 'dualshock4', label: 'DualShock 4' }, { data: 'xbox', label: 'Xbox' },
@@ -38,6 +37,7 @@ const buttonNames = {
 };
 const buttonLabel = (button, kind) => buttonNames[kind]?.[button] || String(button).replaceAll('_', ' ');
 const copy = data => ({ ...data, bindings: (data.bindings || []).map(b => ({ ...b, buttons: [...b.buttons] })) });
+const shortcutName = action => (action.name || action.label).slice(0, 70);
 const keyOf = buttons => [...buttons].sort().join('+');
 const txt = (text, color = '#b8c8d9') => h('div', { style: { color, fontSize: 14, lineHeight: 1.45, margin: '5px 0' }, role: 'status' }, text);
 const section = (title, child, extra = {}) => h('div', { style: { marginBottom: 14, ...extra } },
@@ -48,13 +48,6 @@ const row = (...children) => h(Focusable || 'div', { 'flow-children': 'row', sty
 const button = (text, callback, disabled = false, key = null) => h(ButtonItem, {
   key: key || text, layout: 'below', disabled, onClick: callback,
 }, text);
-const choiceButton = (label, callback, selected, key) => h(ButtonItem, {
-  key, layout: 'below', onClick: callback, className: 'bsm-choice',
-  style: { width: '100%', minHeight: 34, height: 38, padding: '4px 7px',
-    fontSize: 13, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap', border: selected ? '1px solid #8bb8ff' : '1px solid rgba(255,255,255,.13)' },
-  title: label,
-}, (selected ? '✓ ' : '') + label);
 const choiceGrid = (options, picker, onSelect, current) => h(Focusable || 'div', {
   'flow-children': 'column', style: { display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 },
 }, ...options.map((opt, index) => h(ButtonItem, {
@@ -68,17 +61,6 @@ const panel = (children, css = {}) => h('div', { style: {
   borderRadius: 12, border: '1px solid rgba(255,255,255,.12)', background: 'rgba(24,33,45,.8)',
   padding: 18, marginBottom: 14, ...css,
 } }, children);
-const MIN_HOLD_MS = {
-  'target:builtin:DisplayManagerRestart': 6500,
-  'target:builtin:PowerOff': 3500, 'target:builtin:PowerReboot': 3500,
-  'target:builtin:GamescopeRestart': 3000,
-  'target:builtin:PowerSuspend': 2800, 'target:builtin:PlasmaDesktop': 2800, 'target:builtin:SteamGameMode': 2800,
-  'target:builtin:SteamRestart': 2500, 'target:builtin:SteamRefresh': 1600, 'target:builtin:SteamQuitGame': 1200,
-};
-const minHoldForAction = id => {
-  const s = String(id || '');
-  return MIN_HOLD_MS[s] || (s.startsWith('target:profile:') || s.startsWith('target:hdr:') ? 1800 : 100);
-};
 function validate(data) {
   if (!data?.installed) return 'Install the controller readers in the KDE Manager first.';
   const used = new Set();
@@ -87,10 +69,11 @@ function validate(data) {
     if (b.buttons.length < 2 || b.buttons.length > 3 || new Set(b.buttons).size !== b.buttons.length)
       return 'Choose two or three different buttons.';
     if (!b.buttons.every(key => data.buttons.includes(key))) return 'A button is not available on this controller.';
-    if (!data.actions.some(a => a.id === b.action) &&
+    const action = data.actions.find(a => a.id === b.action);
+    if (!action &&
         !(data.dormantActions || []).includes(b.action)) return 'Choose an available action.';
     if (!Number.isInteger(b.hold_ms) || b.hold_ms < 100 || b.hold_ms > 15000) return 'Hold time must be 100–15000 ms.';
-    const minReq = minHoldForAction(b.action);
+    const minReq = action?.minHoldMs ?? data.dormantHoldMs?.[b.action] ?? 100;
     if (b.hold_ms < minReq) return `${b.name}: requires at least ${minReq} ms hold time.`;
     if (!Number.isInteger(b.cooldown_ms) || b.cooldown_ms < 0 || b.cooldown_ms > 60000) return 'Cooldown must be 0–60000 ms.';
     const code = keyOf(b.buttons);
@@ -196,8 +179,10 @@ function EditorPage(props) {
       }
     if (!pair) { setError('No unused button combination is available.'); return; }
     const next = copy(data);
-    next.bindings.push({ name: 'New shortcut', buttons: pair, action: next.actions[0].id,
-      hold_ms: 1800, cooldown_ms: 1500, enabled: true });
+    const initialAction = next.actions[0];
+    next.bindings.push({ name: shortcutName(initialAction), autoName: true, buttons: pair,
+      action: initialAction.id, hold_ms: Math.max(1800, initialAction.minHoldMs ?? 100),
+      cooldown_ms: 1500, enabled: true });
     const index = next.bindings.length - 1;
     draft = { data: next, which, selected: index, dirty: true };
     editorCache = { data: copy(next), which, selected: index, dirty: true };
@@ -220,7 +205,8 @@ function EditorPage(props) {
     if (problem) { setError(problem); return; }
     setBusy(true); setError(''); setNotice('');
     try {
-      const result = await saveMappings(which, data.bindings, data.revision);
+      const bindings = data.bindings.map(({ autoName, ...binding }) => binding);
+      const result = await saveMappings(which, bindings, data.revision);
       if (!mounted.current) return;
       draft = null;
       editorCache = { data: copy(result.state), which, selected: Math.min(selected, Math.max(0, result.state.bindings.length - 1)), dirty: false };
@@ -247,7 +233,7 @@ function EditorPage(props) {
   const pickerOptions = !picker ? [] : picker.type === 'mapping'
     ? data.bindings.map((b, i) => ({ id: String(i), label: b.name || b.action,
       detail: b.buttons.map(key => buttonLabel(key, which)).join(' + '), index: i }))
-    : picker.type === 'action' ? data.actions.map(a => ({ id: a.id, label: a.label }))
+    : picker.type === 'action' ? data.actions
     : [ ...(picker.slot === 2 ? [{ id: '', label: 'None (two-button shortcut)' }] : []),
       ...data.buttons.map(b => ({ id: b, label: buttonLabel(b, which) })) ];
   const term = search.toLowerCase().trim();
@@ -257,8 +243,9 @@ function EditorPage(props) {
   const selectChoice = opt => {
     if (picker.type === 'mapping') chooseMapping(opt.index);
     else if (picker.type === 'action') {
-      const nextHold = Math.max(binding?.hold_ms || 1800, minHoldForAction(opt.id));
-      apply({ action: opt.id, hold_ms: nextHold });
+      const nextHold = Math.max(binding?.hold_ms || 1800, opt.minHoldMs ?? 100);
+      apply({ action: opt.id, hold_ms: nextHold,
+        name: binding.autoName ? shortcutName(opt) : binding.name });
       closePicker();
     }
     else chooseButton(opt.id);
@@ -311,7 +298,7 @@ function EditorPage(props) {
       confirmDiscard && txt('Select Confirm discard again to reload saved settings.', '#ffcf7d'),
       binding ? h(React.Fragment, null,
         section('Shortcut name', h(TextField, { value: binding.name || '', disabled: busy,
-          onChange: v => apply({ name: String(v?.target?.value ?? v ?? '').slice(0, 70) }) }),
+          onChange: v => apply({ name: String(v?.target?.value ?? v ?? '').slice(0, 70), autoName: false }) }),
           { maxWidth: 650 }),
         section('Action', row(button(`${action?.label || 'Select action'} ▾`, () => openPicker('action'), busy, 'action-picker'))),
         section('Button combination · select two or three', row(...slots.map((key, index) =>
@@ -331,14 +318,12 @@ function EditorPage(props) {
       txt('Changes use the existing synchronized Manager configuration; no separate plugin settings.')))),
   );
 }
-// Read-only view of the exact saved, enabled mappings used for PDF export.
-// No extra configuration file or controller-detection daemon is needed.
 function MappingGlyph({ kind, token, glyphs }) {
   const ops = glyphs?.[kind]?.[token] || [['r',5,9,22,14],['t',String(token)]];
-  return h('span', { title: String(token), style: { flex: '0 0 44px', width: 44, height: 43,
+  return h('span', { title: String(token), style: { flex: '0 0 34px', width: 34, height: 34,
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     border: '1px solid #7394ba', borderRadius: 9, background: '#dce8f8', color: '#123453' } },
-    h('svg', { width: 33, height: 33, viewBox: '0 0 32 32', fill: 'none', stroke: 'currentColor',
+    h('svg', { width: 27, height: 27, viewBox: '0 0 32 32', fill: 'none', stroke: 'currentColor',
       strokeWidth: 2.0, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-label': String(token) },
       ...ops.map((op,i) => {
         if (op[0] === 'l') return h('line',{key:i,x1:op[1],y1:op[2],x2:op[3],y2:op[4]});
@@ -354,111 +339,116 @@ function MappingGlyph({ kind, token, glyphs }) {
       })));
 }
 function MappingReferencePage() {
-  const [reference,setReference]=useState(null);
-  const [index,setIndex]=useState(0);
-  const [loading,setLoading]=useState(true);
-  const [error,setError]=useState('');
-  // Steam's gamepad focus does not scroll a plain list of non-interactive
-  // mapping cards. Give the scrollable DOM node an actual ref and let the
-  // surrounding Focusable handle directional input (also offer A-clickable
-  // scroll buttons for Steam clients which don't forward direction events).
-  const scrollRef=useRef(null);
-  const scroll=distance=>{
-    const node=scrollRef.current;
-    if(node)node.scrollBy({top:distance,behavior:'smooth'});
+  const [reference, setReference] = useState(null);
+  const [index, setIndex] = useState(0);
+  const [error, setError] = useState('');
+  const scrollRef = useRef(null);
+  // These are Steam navigation buttons, distinct from browser Gamepad API indices.
+  const pad = UI.GamepadButton || {
+    BUMPER_LEFT: 5, BUMPER_RIGHT: 6, DIR_UP: 9, DIR_DOWN: 10, DIR_LEFT: 11, DIR_RIGHT: 12,
   };
-  const refresh=async()=>{
-    setLoading(true);setError('');
-    try{
-      const result=await getReference();
-      setReference(result);
-      setIndex(0); // controllerOrder always has preferred first
-    }catch(ex){setError(String(ex?.message||ex));}
-    finally{setLoading(false);}
+  const order = reference?.controllerOrder ?? [];
+  const selected = order[index];
+  const section = reference?.sections?.[selected];
+  const entries = section?.entries ?? [];
+  const change = direction => {
+    if (order.length > 1) setIndex(current => (current + direction + order.length) % order.length);
   };
-  useEffect(()=>{void refresh();},[]);
-  // Changing profile starts at its first mapping instead of leaving the
-  // previously viewed profile scrolled halfway down.
-  useEffect(()=>{if(scrollRef.current)scrollRef.current.scrollTop=0;},[index,reference]);
-  const order=reference?.controllerOrder||CONTROLLERS.map(x=>x.data);
-  const selected=order[index]||order[0]||'steam';
-  const section=reference?.sections?.[selected];
-  const change=direction=>setIndex(value=>(value+direction+order.length)%order.length);
-  const lastShoulder=useRef({direction:0,at:0});
-  const shoulder=(event)=>{
-    const raw=event?.detail?.button ?? event?.button ?? event?.key;
-    const key=String(raw);
-    // Steam's vgp_onbuttondown uses 4/5 for shoulder buttons; keyboard
-    // alternatives are retained for controllers mapped to PageUp/PageDown.
-    const left=['4','LB','L1','LeftBumper','GamepadLeftBumper','PageUp'].includes(key);
-    const right=['5','RB','R1','RightBumper','GamepadRightBumper','PageDown'].includes(key);
-    if(!left&&!right)return;
-    const direction=left?-1:1;
-    const now=Date.now();
-    // React, keyboard and Steam native events can describe the same press.
-    if(lastShoulder.current.direction===direction&&now-lastShoulder.current.at<260)return;
-    lastShoulder.current={direction,at:now};
-    event?.preventDefault?.();
-    change(direction);
+  const scroll = distance => {
+    if (scrollRef.current) scrollRef.current.scrollTop += distance;
   };
-  useEffect(()=>{
-    // Steam delivers gamepad navigation as vgp_onbuttondown CustomEvents,
-    // rather than as DOM keydown. Listen only while this route is mounted.
-    const onButton=e=>shoulder(e);
-    const onKey=e=>shoulder(e);
-    document.addEventListener('vgp_onbuttondown',onButton,true);
-    window.addEventListener('keydown',onKey,true);
-    return()=>{
-      document.removeEventListener('vgp_onbuttondown',onButton,true);
-      window.removeEventListener('keydown',onKey,true);
-    };
-  },[]);
-  const onDirection=e=>{
-    const key=String(e?.detail?.button ?? e?.button ?? '');
-    const up=String(UI.GamepadButton?.DIR_UP??'9');
-    const down=String(UI.GamepadButton?.DIR_DOWN??'10');
-    if([down,'10','DIR_DOWN','DOWN','ArrowDown'].includes(key))scroll(95);
-    else if([up,'9','DIR_UP','UP','ArrowUp'].includes(key))scroll(-95);
+  const refresh = async () => {
+    setError('');
+    try {
+      setReference(await getReference());
+      setIndex(0);
+    } catch (ex) {
+      setError(String(ex?.message || ex));
+    }
   };
-  const cards=(section?.entries||[]).map((entry,i)=>h('div',{
-    key:'mapping-'+i,style:{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap',
-      padding:14,borderRadius:12,border:'1px solid rgba(255,255,255,.14)',
-      background:'rgba(23,34,49,.9)'}},
-    h('div',{style:{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap'}},
-      ...(entry.tokens||[]).flatMap((token,j)=>[
-        ...(j?[h('span',{key:'plus-'+j,style:{color:'#b0c7dd'}},'+')]:[]),
-        h(MappingGlyph,{key:'glyph-'+j,kind:selected,token,glyphs:reference?.glyphs})
+  useEffect(() => { void refresh(); }, []);
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [selected]);
+
+  const onButtonDown = event => {
+    const { button, is_repeat } = event.detail;
+    if (button !== pad.BUMPER_LEFT && button !== pad.BUMPER_RIGHT) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!is_repeat) change(button === pad.BUMPER_LEFT ? -1 : 1);
+  };
+  const onDirection = event => {
+    switch (event.detail.button) {
+      case pad.DIR_UP: scroll(-76); break;
+      case pad.DIR_DOWN: scroll(76); break;
+      case pad.DIR_LEFT: if (!event.detail.is_repeat) change(-1); break;
+      case pad.DIR_RIGHT: if (!event.detail.is_repeat) change(1); break;
+      default: return false;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const onKeyDown = event => {
+    switch (event.key) {
+      case 'ArrowUp': scroll(-76); break;
+      case 'ArrowDown': scroll(76); break;
+      case 'ArrowLeft': case 'PageUp': if (!event.repeat) change(-1); break;
+      case 'ArrowRight': case 'PageDown': if (!event.repeat) change(1); break;
+      default: return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const profileButton = (text, label, direction) => h(ButtonItem, {
+    layout: 'below', onClick: () => change(direction), 'aria-label': label, title: label,
+    style: { minHeight: 34, minWidth: 42, padding: '4px 10px', textAlign: 'center' },
+  }, text);
+
+  return h(Focusable || 'div', {
+    'flow-children': 'column', onButtonDown, onGamepadDirection: onDirection, onKeyDown,
+    actionDescriptionMap: { [pad.BUMPER_LEFT]: 'Previous profile', [pad.BUMPER_RIGHT]: 'Next profile' },
+    style: { width: '100%', height: 'calc(100dvh - 84px)', minHeight: 0,
+      boxSizing: 'border-box', display: 'flex', flexDirection: 'column', padding: '68px 24px 0',
+      color: '#f2f6fc' },
+  }, h('div', {
+    ref: scrollRef, role: 'region', 'aria-label': 'Controller mappings',
+    style: { flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain',
+      scrollbarGutter: 'stable', padding: '0 4px 28px' },
+  },
+  h('header', {
+    style: { position: 'sticky', top: 0, zIndex: 1, background: '#182331',
+      padding: '5px 12px 9px', borderRadius: 9, marginBottom: 8 },
+  },
+  h('h1', { style: { margin: '0 0 4px', fontSize: 16 } }, 'View Mappings'),
+  section && h(Focusable || 'div', {
+    'flow-children': 'row', style: { display: 'flex', alignItems: 'center', gap: 12 },
+  },
+  profileButton('‹', 'Previous controller profile (L1 / LB)', -1),
+  h('div', { 'aria-live': 'polite', style: { flex: 1, minWidth: 0 } },
+    h('strong', { style: { fontSize: 18 } }, section.title),
+    h('div', { style: { fontSize: 12, color: '#b8c8d9' } },
+      index + 1, ' / ', order.length, ' · ', entries.length, ' shortcuts · L1/R1 or ←/→ · ↑/↓ to scroll')),
+  profileButton('›', 'Next controller profile (R1 / RB)', 1))),
+  error ? h('div', null, txt(error, '#ffa2a2'), button('Retry', refresh))
+    : !reference ? txt('Loading saved mappings…')
+    : !entries.length ? txt('No saved mappings for this controller.')
+    : h('ul', {
+      style: { listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 7 },
+    }, entries.map((entry, i) => h('li', {
+      key: i, style: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
+        minHeight: 54, padding: '8px 12px', borderRadius: 8,
+        border: '1px solid rgba(255,255,255,.14)', background: '#172231' },
+    },
+    h('div', { style: { display: 'flex', flex: '0 0 138px', gap: 4, alignItems: 'center' } },
+      ...entry.tokens.flatMap((token, j) => [
+        ...(j ? [h('span', { key: 'plus-' + j, 'aria-hidden': true }, '+')] : []),
+        h(MappingGlyph, { key: token, kind: selected, token, glyphs: reference.glyphs }),
       ])),
-    h('div',{style:{flex:'1 1 170px',minWidth:0}},
-      h('div',{style:{fontWeight:650,fontSize:16,overflowWrap:'anywhere'}},entry.action),
-      txt(entry.hold||''))));
-  const controls=reference ? panel(h(React.Fragment,null,
-    row(button('◀ L1 / LB · Previous',()=>change(-1),false,'previous-controller'),
-        h('strong',{style:{fontSize:19,flex:'1 1 160px',textAlign:'center'}},
-          (CONTROLLERS.find(c=>c.data===selected)?.label||selected)+
-          (selected===reference.preferredController?' ★':'')),
-        button('Next · R1 / RB ▶',()=>change(1),false,'next-controller')),
-    txt('Saved and enabled shortcuts · '+cards.length+' mappings'))) : null;
-  return h(Focusable || 'div',{'flow-children':'column',onGamepadDirection:onDirection,
-    onGamepadButtonDown:shoulder,style:{
-      width:'100%',height:'calc(100vh - 84px)',maxHeight:'calc(100vh - 84px)',
-      minHeight:0,boxSizing:'border-box',overflow:'hidden',display:'flex',
-      flexDirection:'column',padding:'68px 24px 0',color:'#f2f6fc'}},
-    h('div',{style:{flex:'0 0 auto'}},
-      h('h1',{style:{margin:'0 0 8px',fontSize:25}},'View Mappings'),
-      row(button('Back',()=>UI.Navigation?.NavigateBack?.(),false,'back'),
-          button('Refresh',refresh,loading,'refresh'),
-          button('▲ Scroll up',()=>scroll(-300),false,'scroll-up'),
-          button('▼ Scroll down',()=>scroll(300),false,'scroll-down')),
-      loading&&txt('Loading saved mappings…'),error&&txt('Error: '+error,'#ffa2a2'),
-      controls),
-    h('div',{ref:scrollRef,role:'region','aria-label':'Controller mappings',
-      style:{flex:'1 1 auto',minHeight:0,overflowY:'auto',overflowX:'hidden',
-        overscrollBehavior:'contain',WebkitOverflowScrolling:'touch',
-        scrollPaddingTop:8,scrollPaddingBottom:56,
-        padding:'8px 4px 64px'}},
-      reference&&(cards.length ? h('div',{style:{display:'grid',gap:9}},...cards)
-        :panel(txt('No enabled mappings for this controller.')))));
+    h('strong', { style: { flex: '1 1 190px', overflowWrap: 'anywhere' } }, entry.action),
+    h('span', { style: { fontSize: 13, color: '#b8c8d9' } },
+      [entry.hold, entry.enabled === false && 'Disabled', entry.available === false && 'Unavailable']
+        .filter(Boolean).join(' · ')))))));
 }
 
 function PluginIcon() {

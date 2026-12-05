@@ -79,6 +79,12 @@ def find_entries(doc,which):
     return doc['profiles'][which]
 
 
+def minimum_hold_ms(action):
+    if action.startswith(('user-', 'screen:', 'target:profile:', 'target:hdr:')):
+        return 1800
+    return CRITICAL.get(action, 100)
+
+
 def validate_basic(doc,which):
     if not isinstance(doc,dict) or not isinstance(doc.get('actions'),dict):raise ValueError('Missing actions')
     entries=find_entries(doc,which)
@@ -99,9 +105,8 @@ def validate_basic(doc,which):
         if name not in doc['actions']:raise ValueError('Unknown action: '+str(name))
         hold=item.get('hold_ms',0)
         if type(hold) is not int or not 100<=hold<=15000:raise ValueError('Hold must be 100–15000 ms')
-        if hold < CRITICAL.get(name,0):raise ValueError(f'Hold too short for {name}: minimum {CRITICAL[name]}ms')
-        if isinstance(name,str) and (name.startswith(('user-','screen:','target:profile:','target:hdr:'))) and hold < 1800:
-            raise ValueError('Display and legacy custom actions require a minimum 1.8 second hold')
+        minimum=minimum_hold_ms(name)
+        if hold < minimum:raise ValueError(f'Hold too short for {name}: minimum {minimum}ms')
         # A physical chord can belong to only one action, regardless of hold.
         key=frozenset(buttons)
         if key in unique:raise ValueError('Duplicate combination: '+str(buttons))
@@ -198,14 +203,19 @@ def edit_binding(doc,which,original=None):
     while True:
         raw=ask('Buttons separated by +', ' + '.join(display_button(b,which) for b in current.get('buttons',[])) or None,required=True)
         bs=[normalize_button(b,which) for b in raw.split('+')]
-        if len(bs) in (2,3) and len(bs)==len(set(bs)) and set(bs)<=set(buttons_allowed) and True:break
+        if len(bs) in (2,3) and len(bs)==len(set(bs)) and set(bs)<=set(buttons_allowed):break
         print('Use only listed buttons, 2–3 buttons')
     action=select_action(doc) if not original or yesno('Change action?',False) else original['action']
-    default_hold=max(int(current.get('hold_ms',350)),CRITICAL.get(action,0),1800 if action.startswith('user-') else 100)
+    default_name=current.get('name',action)
+    if original is None and action.startswith('target:'):
+        from bsm_action_registry import target_catalog
+        default_name=next((target['label'] for target in target_catalog()
+                           if target['target']==action[7:]),action)[:70]
+    default_hold=max(int(current.get('hold_ms',350)),minimum_hold_ms(action))
     hold=int(ask('Hold duration (milliseconds)',default_hold))
     cooldown=int(ask('Cooldown (milliseconds)',current.get('cooldown_ms',1200)))
     new={
-      'name':ask('Shortcut name',current.get('name',action)),
+      'name':ask('Shortcut name',default_name),
       'buttons':bs,
       'action':action,
       'hold_ms':hold,
@@ -236,8 +246,7 @@ def interactive():
                 continue
             if action==5:
                 print('Safe dry-run (no actions executed):')
-                print('  bash ~/.local/share/bazzite-shortcuts-manager/controllers/controller-dry-run.sh 45' if which!='steam' else
-                      '  bash ~/.local/share/bazzite-shortcuts-manager/controllers/controller-dry-run.sh 45')
+                print('  bash ~/.local/share/bazzite-shortcuts-manager/controllers/controller-dry-run.sh 45')
                 continue
             before=copy.deepcopy(doc)
             try:

@@ -241,14 +241,9 @@ def _registry(profiles=None, actions=None, preferences=None):
         desc=target_descriptor(target,profiles,actions)
         seen[key]=alias;entries[alias]=desc;origin[alias]=target
     for target in targets:
-        if target.startswith('builtin:'):
-            builtin_name=target.split(':',1)[1]
-            auto=builtin_name if builtin_name in DEFAULT_BUILTIN_ALIASES else ''
-        elif target.startswith('profile:'):auto=short_name(target[8:])
-        else:auto=''  # Custom variants are user-controlled; none are auto-enabled
         # Action targets removed by the user may leave dormant preferences; do not
         # let them create unusable commands or prevent deleting a display profile.
-        override=settings['overrides'].get(target,auto)
+        override=settings['overrides'].get(target,default_alias(target))
         if override: insert(override,target,'default')
     for alias,target in settings['extra'].items():
         if target not in targets and not _hdr_target(target):
@@ -257,6 +252,15 @@ def _registry(profiles=None, actions=None, preferences=None):
             raise ValueError('Only one alias can be assigned to each action: '+target)
         insert(alias,target,'additional')
     return entries,origin
+
+
+def default_alias(target):
+    if target.startswith('builtin:'):
+        name=target.split(':',1)[1]
+        return name if name in DEFAULT_BUILTIN_ALIASES else ''
+    if target.startswith('profile:'):
+        return short_name(target[8:])
+    return ''
 
 
 def _owned_link(alias):

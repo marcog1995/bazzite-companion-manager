@@ -42,7 +42,7 @@
 </main><script>
 // Shared 32x32 controller glyphs: the same vectors are used in KDE, LAN Web,
 // printable PDF; avoid font-dependent View/Menu symbols.
-const BSM_GLYPHS = {"steam":{"VIEW":[["r",6,10,15,14],["r",11,7,15,14]],"MENU":[["l",7,11,25,11],["l",7,16,25,16],["l",7,21,25,21]],"QAM":[["c",8,16,2],["c",16,16,2],["c",24,16,2]],"DPAD_UP":[["l",16,24,16,8],["l",16,8,10,14],["l",16,8,22,14]],"DPAD_DOWN":[["l",16,8,16,24],["l",16,24,10,18],["l",16,24,22,18]],"DPAD_LEFT":[["l",24,16,8,16],["l",8,16,14,10],["l",8,16,14,22]],"DPAD_RIGHT":[["l",8,16,24,16],["l",24,16,18,10],["l",24,16,18,22]],"A":[["c",16,16,11],["t","A"]],"B":[["c",16,16,11],["t","B"]],"X":[["c",16,16,11],["t","X"]],"Y":[["c",16,16,11],["t","Y"]],"L3":[["r",6,7,20,18],["t","L3"]],"R3":[["r",6,7,20,18],["t","R3"]],"L4":[["r",6,7,20,18],["t","L4"]],"L5":[["r",6,7,20,18],["t","L5"]],"R4":[["r",6,7,20,18],["t","R4"]],"R5":[["r",6,7,20,18],["t","R5"]],"LB":[["r",5,9,22,14],["t","LB"]],"RB":[["r",5,9,22,14],["t","RB"]],"LT":[["r",5,9,22,14],["t","LT"]],"RT":[["r",5,9,22,14],["t","RT"]],"MOD":[["r",5,9,22,14],["p",10,16,17,11,17,21]]},"dualsense":{"MOD":[["l",7,9,25,9],["l",7,16,21,16],["l",7,23,16,23]],"MENU":[["l",7,11,25,11],["l",7,16,25,16],["l",7,21,25,21]],"DPAD_UP":[["l",16,24,16,8],["l",16,8,10,14],["l",16,8,22,14]],"DPAD_DOWN":[["l",16,8,16,24],["l",16,24,10,18],["l",16,24,22,18]],"DPAD_LEFT":[["l",24,16,8,16],["l",8,16,14,10],["l",8,16,14,22]],"DPAD_RIGHT":[["l",8,16,24,16],["l",24,16,18,10],["l",24,16,18,22]],"A":[["l",10,10,22,22],["l",22,10,10,22]],"B":[["c",16,16,9]],"X":[["r",9,9,14,14]],"Y":[["p",16,7,25,23,7,23]],"L3":[["r",6,7,20,18],["t","L3"]],"R3":[["r",6,7,20,18],["t","R3"]],"L4":[["r",6,7,20,18],["t","L4"]],"L5":[["r",6,7,20,18],["t","L5"]],"R4":[["r",6,7,20,18],["t","R4"]],"R5":[["r",6,7,20,18],["t","R5"]],"L1":[["r",5,9,22,14],["t","L1"]],"R1":[["r",5,9,22,14],["t","R1"]],"L2":[["r",5,9,22,14],["t","L2"]],"R2":[["r",5,9,22,14],["t","R2"]]},"dualshock4":{"MOD":[["c",8,16,2.6],["c",24,8,2.6],["c",24,24,2.6],["l",10,15,21,9],["l",10,17,21,23]],"MENU":[["l",7,11,25,11],["l",7,16,25,16],["l",7,21,25,21]],"DPAD_UP":[["l",16,24,16,8],["l",16,8,10,14],["l",16,8,22,14]],"DPAD_DOWN":[["l",16,8,16,24],["l",16,24,10,18],["l",16,24,22,18]],"DPAD_LEFT":[["l",24,16,8,16],["l",8,16,14,10],["l",8,16,14,22]],"DPAD_RIGHT":[["l",8,16,24,16],["l",24,16,18,10],["l",24,16,18,22]],"A":[["l",10,10,22,22],["l",22,10,10,22]],"B":[["c",16,16,9]],"X":[["r",9,9,14,14]],"Y":[["p",16,7,25,23,7,23]],"L3":[["r",6,7,20,18],["t","L3"]],"R3":[["r",6,7,20,18],["t","R3"]],"L4":[["r",6,7,20,18],["t","L4"]],"L5":[["r",6,7,20,18],["t","L5"]],"R4":[["r",6,7,20,18],["t","R4"]],"R5":[["r",6,7,20,18],["t","R5"]],"L1":[["r",5,9,22,14],["t","L1"]],"R1":[["r",5,9,22,14],["t","R1"]],"L2":[["r",5,9,22,14],["t","L2"]],"R2":[["r",5,9,22,14],["t","R2"]]},"xbox":{"MOD":[["r",6,10,15,14],["r",11,7,15,14]],"MENU":[["l",7,11,25,11],["l",7,16,25,16],["l",7,21,25,21]],"DPAD_UP":[["l",16,24,16,8],["l",16,8,10,14],["l",16,8,22,14]],"DPAD_DOWN":[["l",16,8,16,24],["l",16,24,10,18],["l",16,24,22,18]],"DPAD_LEFT":[["l",24,16,8,16],["l",8,16,14,10],["l",8,16,14,22]],"DPAD_RIGHT":[["l",8,16,24,16],["l",24,16,18,10],["l",24,16,18,22]],"A":[["c",16,16,11],["t","A"]],"B":[["c",16,16,11],["t","B"]],"X":[["c",16,16,11],["t","X"]],"Y":[["c",16,16,11],["t","Y"]],"L3":[["r",6,7,20,18],["t","L3"]],"R3":[["r",6,7,20,18],["t","R3"]],"L4":[["r",6,7,20,18],["t","L4"]],"L5":[["r",6,7,20,18],["t","L5"]],"R4":[["r",6,7,20,18],["t","R4"]],"R5":[["r",6,7,20,18],["t","R5"]],"L1":[["r",5,9,22,14],["t","LB"]],"R1":[["r",5,9,22,14],["t","RB"]],"L2":[["r",5,9,22,14],["t","LT"]],"R2":[["r",5,9,22,14],["t","RT"]]}};
+const BSM_GLYPHS = __CONTROLLER_GLYPHS__;
 function bsmGlyphOps(which,key){return (BSM_GLYPHS[which]||{})[key]||[['r',5,9,22,14],['t',String(key)]]}
 function bsmSvgGlyph(which,key,size=25){
  const escGlyph=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -61,6 +61,24 @@ function bsmSvgGlyph(which,key,size=25){
 function msg(t,bad=false){$('message').innerHTML=`<div class="notice" style="${bad?'background:#653b46':''}">${esc(t)}</div>`;clearTimeout(msg.timer);msg.timer=setTimeout(()=>$('message').replaceChildren(),6500)}
 async function api(url,data){let opt={credentials:'same-origin',headers:{}};if(data!==undefined){opt.method='POST';opt.headers['Content-Type']='application/json';opt.headers['X-BSM-Request']='1';opt.body=JSON.stringify(data)}const res=await fetch('/api/'+url,opt),v=await res.json();if(!res.ok)throw Error(v.error||res.status);return v}
 function optionList(selected){return (selected&&!aliases.some(a=>'target:'+a.target===selected)?`<option value="${esc(selected)}" selected>Unavailable until feature is installed</option>`:'')+aliases.map(a=>`<option value="target:${esc(a.target)}" ${'target:'+a.target===selected?'selected':''}>${esc(a.category)} · ${esc(a.aliases[0])}</option>`).join('')}
+const autoNamedShortcuts=new WeakSet();
+function suggestedShortcutName(action){return (action.label||action.aliases[0]).slice(0,70)}
+function wireShortcutName(row,binding){
+ const name=row.querySelector('[data-f="name"]');
+ const action=row.querySelector('[data-f="action"]');
+ const label=row.querySelector('.mapping-label');
+ const updateTitle=()=>{label.textContent=name.value||binding.id||'Shortcut'};
+ name.addEventListener('input',()=>{
+   autoNamedShortcuts.delete(binding);
+   updateTitle();
+ });
+ action.addEventListener('change',()=>{
+   const selected=aliases.find(option=>'target:'+option.target===action.value);
+   if(selected&&autoNamedShortcuts.has(binding))name.value=suggestedShortcutName(selected);
+   row.querySelector('[data-shortcut-action]').textContent=selected?.aliases[0]||action.value;
+   updateTitle();
+ });
+}
 const SYMBOLS={
  steam:{QAM:['⋯','Quick Access'],VIEW:['▱','View'],MENU:['≡','Menu'],L4:['L4','Rear'],L5:['L5','Rear'],R4:['R4','Rear'],R5:['R5','Rear'],LT:['LT','Trigger click'],RT:['RT','Trigger click'],L3:['L3','Left stick click'],R3:['R3','Right stick click']},
  dualsense:{MOD:['⫶','Create'],MENU:['≡','Options'],A:['✕','Cross'],B:['◯','Circle'],X:['□','Square'],Y:['△','Triangle'],L3:['L3','Left stick click'],R3:['R3','Right stick click']},
@@ -68,16 +86,14 @@ const SYMBOLS={
  xbox:{MOD:['▣','View'],MENU:['≡','Menu'],L1:['LB','Bumper'],R1:['RB','Bumper'],L2:['LT','Trigger'],R2:['RT','Trigger'],L3:['L3','Left stick click'],R3:['R3','Right stick click']}
 };
 function buttonSymbol(k){const d={DPAD_UP:['↑','D-pad'],DPAD_DOWN:['↓','D-pad'],DPAD_LEFT:['←','D-pad'],DPAD_RIGHT:['→','D-pad']};return (SYMBOLS[active]||{})[k]||d[k]||[k,'Button']}
-const MIN_HOLD_MS={'target:builtin:DisplayManagerRestart':6500,'target:builtin:PowerOff':3500,'target:builtin:PowerReboot':3500,'target:builtin:GamescopeRestart':3000,'target:builtin:PowerSuspend':2800,'target:builtin:PlasmaDesktop':2800,'target:builtin:SteamGameMode':2800,'target:builtin:SteamRestart':2500,'target:builtin:SteamRefresh':1600,'target:builtin:SteamQuitGame':1200};
-function minHoldForAction(id){const s=String(id||'');return MIN_HOLD_MS[s]||(s.startsWith('target:profile:')||s.startsWith('target:hdr:')?1800:100)}
+function minHoldForAction(id){return aliases.find(target=>'target:'+target.target===id)?.minHoldMs??100}
 function mobileKeyOptions(selected){const cur=String(selected||'').toUpperCase();const keys=[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''),...Array.from({length:12},(_,i)=>'F'+(i+1))];if(cur&&!keys.includes(cur))keys.unshift(cur);return keys.map(k=>`<option value="${esc(k)}" ${k===cur?'selected':''}>${esc(k)}</option>`).join('')}
 function keyboardCard(b,i){
  const alias=aliases.find(a=>'target:'+a.target===b.action)?.aliases?.[0]||b.action||'Unassigned';
  const chord=[...(b.modifiers||[]).map(m=>({CTRL:'Ctrl',ALT:'Alt',SHIFT:'Shift'}[m]||m)),b.key||'?'].join(' + ');
- return `<details class="action mapping-details" data-h="${i}"><summary><span class="mapping-title"><span class="mapping-label">${esc(b.name||b.id||'Shortcut '+(i+1))}</span><span class="mapping-subtitle">${esc(alias)} · ${esc(chord)}${b.enabled===false?' · Disabled':''}</span></span></summary><div class="mapping-editor"><label>Shortcut name<input type="text" data-f="name" maxlength="70" value="${esc(b.name||b.id||'Shortcut')}"></label><div class="row"><label><input data-f="enabled" type="checkbox" ${b.enabled!==false?'checked':''}> Enabled</label><button data-hdel="${i}" class="tiny warn">Remove</button></div><div class="row"><label>Key<select data-f="key">${mobileKeyOptions(b.key)}</select></label><label>Modifiers<select data-f="modifiers"><option value="CTRL,ALT">Ctrl + Alt</option><option value="CTRL,SHIFT">Ctrl + Shift</option><option value="ALT,SHIFT">Alt + Shift</option><option value="CTRL,ALT,SHIFT">Ctrl + Alt + Shift</option></select></label></div><label>Action<select data-f="action">${optionList(b.action)}</select></label></div></details>`;
+ return `<details class="action mapping-details" data-h="${i}"><summary><span class="mapping-title"><span class="mapping-label">${esc(b.name||b.id||'Shortcut '+(i+1))}</span><span class="mapping-subtitle"><span data-shortcut-action>${esc(alias)}</span> · ${esc(chord)}${b.enabled===false?' · Disabled':''}</span></span></summary><div class="mapping-editor"><label>Shortcut name<input type="text" data-f="name" maxlength="70" value="${esc(b.name??b.id??'Shortcut')}"></label><div class="row"><label><input data-f="enabled" type="checkbox" ${b.enabled!==false?'checked':''}> Enabled</label><button data-hdel="${i}" class="tiny warn">Remove</button></div><div class="row"><label>Key<select data-f="key">${mobileKeyOptions(b.key)}</select></label><label>Modifiers<select data-f="modifiers"><option value="CTRL,ALT">Ctrl + Alt</option><option value="CTRL,SHIFT">Ctrl + Shift</option><option value="ALT,SHIFT">Alt + Shift</option><option value="CTRL,ALT,SHIFT">Ctrl + Alt + Shift</option></select></label></div><label>Action<select data-f="action">${optionList(b.action)}</select></label></div></details>`;
 }
-function readKeyboardDraft(){return [...document.querySelectorAll('[data-h]')].map((row,i)=>({
- id:doc.bindings[i].id,
+function readKeyboardDraft(){return [...document.querySelectorAll('[data-h]')].map((row,i)=>Object.assign(doc.bindings[i],{
  name:row.querySelector('[data-f=name]').value.trim(),
  enabled:row.querySelector('[data-f=enabled]').checked,
  key:row.querySelector('[data-f=key]').value.trim().toUpperCase(),
@@ -94,13 +110,13 @@ function buttonOptions(keys,chosen,optional=false){
 function mappingCard(b,i,keys){
  const alias=aliases.find(a=>'target:'+a.target===b.action)?.aliases?.[0]||b.action||'Unassigned';
  const chord=(b.buttons||[]).map(k=>['MOD','MENU','QAM','VIEW'].includes(k)?buttonSymbol(k)[1]:buttonSymbol(k)[0]).join(' + ');
- return `<details class="action mapping-details" data-row="${i}"><summary class="mapping-summary"><span class="mapping-title"><span class="mapping-label">${esc(b.name||alias||'Shortcut '+(i+1))}</span><span class="mapping-subtitle">${esc(alias)} · ${esc(chord||'Choose buttons')}${b.enabled===false?' · Disabled':''}</span></span></summary><div class="mapping-editor"><label>Shortcut name<input type="text" data-f="name" maxlength="70" value="${esc(b.name||'')}"></label><label>Action<select data-f="action">${optionList(b.action)}</select></label><label class="small">Button combination (two or three)</label><div class="mapping-slots">${[0,1,2].map(slot=>`<label>Button ${slot+1}${slot===2?' (optional)':''}<select data-button-slot="${slot}">${buttonOptions(keys,b.buttons?.[slot]||'',slot===2)}</select></label>`).join('')}</div><div class="mapping-timing"><label>Hold (ms)<input type="number" data-f="hold_ms" min="100" max="15000" value="${Number(b.hold_ms??1800)}"></label><label>Cooldown (ms)<input type="number" data-f="cooldown_ms" min="0" max="60000" value="${Number(b.cooldown_ms??1200)}"></label></div><div class="mapping-footer"><label class="small"><input data-f="enabled" type="checkbox" ${b.enabled!==false?'checked':''}> Enabled</label><button class="tiny warn" data-delete="${i}" type="button">Remove mapping</button></div></div></details>`;
+ return `<details class="action mapping-details" data-row="${i}"><summary class="mapping-summary"><span class="mapping-title"><span class="mapping-label">${esc(b.name||alias||'Shortcut '+(i+1))}</span><span class="mapping-subtitle"><span data-shortcut-action>${esc(alias)}</span> · ${esc(chord||'Choose buttons')}${b.enabled===false?' · Disabled':''}</span></span></summary><div class="mapping-editor"><label>Shortcut name<input type="text" data-f="name" maxlength="70" value="${esc(b.name||'')}"></label><label>Action<select data-f="action">${optionList(b.action)}</select></label><label class="small">Button combination (two or three)</label><div class="mapping-slots">${[0,1,2].map(slot=>`<label>Button ${slot+1}${slot===2?' (optional)':''}<select data-button-slot="${slot}">${buttonOptions(keys,b.buttons?.[slot]||'',slot===2)}</select></label>`).join('')}</div><div class="mapping-timing"><label>Hold (ms)<input type="number" data-f="hold_ms" min="100" max="15000" value="${Number(b.hold_ms??1800)}"></label><label>Cooldown (ms)<input type="number" data-f="cooldown_ms" min="0" max="60000" value="${Number(b.cooldown_ms??1200)}"></label></div><div class="mapping-footer"><label class="small"><input data-f="enabled" type="checkbox" ${b.enabled!==false?'checked':''}> Enabled</label><button class="tiny warn" data-delete="${i}" type="button">Remove mapping</button></div></div></details>`;
 }
 function readMappings(){return [...document.querySelectorAll('[data-row]')].map(row=>{
  const f=k=>row.querySelector(`[data-f="${k}"]`);
- return {sync_id:doc.bindings[Number(row.dataset.row)]?.sync_id,name:f('name').value.trim(),action:f('action').value,
+ return Object.assign(doc.bindings[Number(row.dataset.row)],{name:f('name').value.trim(),action:f('action').value,
    buttons:[...row.querySelectorAll('[data-button-slot]')].map(e=>e.value).filter(Boolean),
-   hold_ms:Number(f('hold_ms').value),cooldown_ms:Number(f('cooldown_ms').value),enabled:f('enabled').checked};
+   hold_ms:Number(f('hold_ms').value),cooldown_ms:Number(f('cooldown_ms').value),enabled:f('enabled').checked});
 });}
 // The mobile SSH list displays *only* assigned aliases, grouped by action
 // category. The backend's complete catalog remains available to desktop
@@ -179,7 +195,17 @@ if(active==='keyboard'){
  doc=await api('hotkeys');
  $('content').innerHTML=`<div class="card"><h2>Keyboard mappings</h2><p class="small">Tap a shortcut to expand its keys and settings.</p><div class="keyboard"></div><div class="row"><button id="add">Add shortcut</button><button class="primary" id="save">Save keyboard</button></div></div>`;
  renderKeyboardLocal();
- $('add').onclick=()=>{if(!aliases.length){msg('Create an action alias in the desktop Manager first.',true);return;}doc.bindings=readKeyboardDraft();doc.bindings.push({id:'hotkey-'+Math.random().toString(36).slice(2,10),name:'New shortcut',key:'F12',modifiers:['CTRL','ALT'],action:'target:'+aliases[0].target,enabled:true});renderKeyboardLocal(doc.bindings.length-1)};
+ $('add').onclick=()=>{
+  const defaultAction=aliases[0];
+  if(!defaultAction){msg('Create an action alias in the desktop Manager first.',true);return}
+  doc.bindings=readKeyboardDraft();
+  const binding={id:'hotkey-'+Math.random().toString(36).slice(2,10),
+    name:suggestedShortcutName(defaultAction),key:'F12',modifiers:['CTRL','ALT'],
+    action:'target:'+defaultAction.target,enabled:true};
+  autoNamedShortcuts.add(binding);
+  doc.bindings.push(binding);
+  renderKeyboardLocal(doc.bindings.length-1);
+ };
  $('save').onclick=()=>saveKeyboard();return;
 }
 doc=await api('controllers/'+active);renderController();}catch(e){msg(e.message,true)}}
@@ -203,6 +229,7 @@ function renderController(openIndex=null){
   updateOverlapNote();
  });
  document.querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>{doc.bindings=readMappings().filter((_,i)=>i!==Number(b.dataset.delete));renderController()});
+ document.querySelectorAll('[data-row]').forEach((row,i)=>wireShortcutName(row,doc.bindings[i]));
  document.querySelectorAll('[data-row] [data-f="action"]').forEach(sel=>sel.onchange=()=>{
   const req=minHoldForAction(sel.value);
   if(req>100){
@@ -210,7 +237,24 @@ function renderController(openIndex=null){
    hold.value=Math.max(req,Number(hold.value)||0);
   }
  });
- $('add').onclick=()=>{if(!aliases.length){msg('Create an action alias in the desktop Manager first.',true);return;}doc.bindings=readMappings();const used=new Set(doc.bindings.map(b=>[...(b.buttons||[])].sort().join('+')));let pair=null;for(let i=0;i<keys.length&&!pair;i++)for(let j=i+1;j<keys.length;j++){const next=[keys[i],keys[j]];if(!used.has(next.slice().sort().join('+'))){pair=next;break}}if(!pair){msg('No available free combinations',true);return}const defaultAct='target:'+aliases[0].target;doc.bindings.push({name:'New mapping',buttons:pair,action:defaultAct,hold_ms:Math.max(1800,minHoldForAction(defaultAct)),cooldown_ms:1200,enabled:true});renderController(doc.bindings.length-1)};
+ $('add').onclick=()=>{
+  const defaultAction=aliases[0];
+  if(!defaultAction){msg('Create an action alias in the desktop Manager first.',true);return}
+  doc.bindings=readMappings();
+  const used=new Set(doc.bindings.map(binding=>binding.buttons.slice().sort().join('+')));
+  let pair=null;
+  for(let i=0;i<keys.length&&!pair;i++)for(let j=i+1;j<keys.length;j++){
+    const next=[keys[i],keys[j]];
+    if(!used.has(next.slice().sort().join('+'))){pair=next;break}
+  }
+  if(!pair){msg('No available free combinations',true);return}
+  const action='target:'+defaultAction.target;
+  const binding={name:suggestedShortcutName(defaultAction),buttons:pair,action,
+    hold_ms:Math.max(1800,minHoldForAction(action)),cooldown_ms:1200,enabled:true};
+  autoNamedShortcuts.add(binding);
+  doc.bindings.push(binding);
+  renderController(doc.bindings.length-1);
+ };
  $('save').onclick=async()=>{try{const r=await api('controllers/'+active,{bindings:readMappings(),sync:$('sync').checked});msg(r.message);await render()}catch(e){msg(e.message,true)}};
  document.querySelectorAll('#cards input,#cards select').forEach(el=>el.addEventListener('change',updateOverlapNote));
  updateOverlapNote();
@@ -230,6 +274,7 @@ function renderKeyboardLocal(openIndex=null){
  const host=$('content').querySelector('.keyboard');
  host.innerHTML=doc.bindings.map((b,i)=>keyboardCard(b,i)).join('');
  [...host.querySelectorAll('[data-h]')].forEach((el,i)=>{
+   wireShortcutName(el,doc.bindings[i]);
    el.querySelector('[data-f=modifiers]').value=doc.bindings[i].modifiers.join(',');
  });
  host.querySelectorAll('[data-hdel]').forEach(button=>button.onclick=()=>{
@@ -242,7 +287,8 @@ function renderKeyboardLocal(openIndex=null){
 async function saveKeyboard(){try{
  const binds=readKeyboardDraft();
  const result=await api('hotkeys',{hotkeys:{version:2,bindings:binds}});
- doc.bindings=binds;msg(result.message);
+ binds.forEach(binding=>autoNamedShortcuts.delete(binding));
+ msg(result.message);
 }catch(e){msg(e.message,true)}}
 function close(){
  $('password').value='';$('app').classList.add('hidden');$('login').classList.remove('hidden');$('lock').hidden=true;

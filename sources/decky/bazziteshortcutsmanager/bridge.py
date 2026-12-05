@@ -43,8 +43,12 @@ def controller_options(manager, actions):
         if isinstance(item, dict) and item.get('target'):
             alias = (item.get('aliases') or [None])[0]
             label = str(item.get('label', item['target']))
-            labels['target:' + item['target']] = label + (f' ({alias})' if alias else '')
-    return [{'id': action, 'label': labels.get(action, action[7:].replace(':', ' · '))}
+            labels['target:' + item['target']] = {
+                'name': label,
+                'label': label + (f' ({alias})' if alias else ''),
+            }
+    return [{'id': action, 'minHoldMs': manager.CONTROLLER.minimum_hold_ms(action),
+             **labels.get(action, {'name': action, 'label': action})}
             for action in actions]
 
 
@@ -61,6 +65,7 @@ def snapshot(manager, which):
                       if item.get('action') and item['action'] not in active_actions})
     return {
         'dormantActions': dormant,
+        'dormantHoldMs': {action: manager.CONTROLLER.minimum_hold_ms(action) for action in dormant},
         'which': which,
         'preferredController': manager.preferred_controller(),
         'controllerOrder': manager.controller_order(),
@@ -74,20 +79,16 @@ def snapshot(manager, which):
 
 
 def mapping_reference(manager):
-    """Saved enabled shortcuts and the same vector glyphs used by PDF.
-
-    This is a read-only snapshot. It does not open device nodes or modify
-    controller settings, and it has no separate persistent configuration.
-    """
-    sections=manager.shortcut_reference().get('sections',[])
-    enabled={kind:next((section for section in sections if section['id']==kind),
-                       {'id':kind,'title':manager.CONTROLLER_LABELS[kind],'entries':[]})
-             for kind in KINDS}
-    glyph_path=Path(manager.__file__).with_name('button_glyphs.json')
-    glyphs=json.loads(glyph_path.read_text(encoding='utf-8'))
+    """Read all saved controller mappings with their availability and glyphs."""
+    installed=manager.installed_universal()
+    live_actions=set(manager.selectable_actions()) if installed else set()
+    sections={kind:{'title':manager.CONTROLLER_LABELS[kind],
+                    'entries':manager.controller_reference_entries(kind,live_actions,include_inactive=True)
+                    if installed else []}
+              for kind in KINDS}
     return {'preferredController':manager.preferred_controller(),
             'controllerOrder':manager.controller_order(),
-            'sections':enabled, 'glyphs':glyphs}
+            'sections':sections, 'glyphs':manager.controller_glyphs()}
 
 
 def apply(manager, request):
@@ -130,7 +131,8 @@ def run(op, request):
         raise ValueError('Decky bridge must run as the desktop user, never as root.')
     manager = manager_module()
     if op == 'reference':
-        return mapping_reference(manager)
+        with manager.controller_config_lock():
+            return mapping_reference(manager)
     if op == 'get':
         with manager.controller_config_lock():
             return snapshot(manager, request.get('which', 'steam'))

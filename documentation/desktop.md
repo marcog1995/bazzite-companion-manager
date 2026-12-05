@@ -2,11 +2,13 @@
 
 **Overview** shows the running application, installed modules and service states. Use **Refresh** after changing the installation in Konsole. **Install & updates** controls which editors and actions are available. The optional LAN service and controller readers can run after the desktop window closes.
 
+The Manager opens maximized. You can restore and resize the window with the usual Plasma controls.
+
 ## Keyboard shortcuts
 
-Install keyboard support and the feature you want to control. In **Action aliases**, give the target an alias. In **Keyboard shortcuts**, add or expand a binding, choose the action and select a letter or F1–F12 with two or three of Ctrl, Alt and Shift. Enable the binding and save. The listeners reload saved changes automatically. Check overlap warnings against KDE global shortcuts if another application also responds.
+Install keyboard support and the feature you want to control. In **Action aliases**, give the target an alias. In **Keyboard shortcuts**, add a shortcut and choose an action. Its name follows the action until you edit it. Select a letter or F1–F12 with two or three of Ctrl, Alt and Shift. Enable the shortcut and save. The listener reloads saved changes automatically. Check overlap warnings against KDE global shortcuts if another application also responds.
 
-**Restore Default Keyboard Shortcuts** asks for confirmation. To keep a personal layout, export it first. The controller editor has its own defaults and export.
+Use **Export keyboard** to back up your shortcuts before restoring defaults.
 
 ## Audio, Steam and system actions
 

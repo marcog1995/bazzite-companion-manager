@@ -170,7 +170,7 @@ def run_as_user(action, username):
     subprocess.Popen(cmd, stdin=subprocess.DEVNULL, start_new_session=True)
 
 
-def monitor(service, username):
+def monitor(username):
     poll=select.poll()
     devs={}; by_fd={}
     last_trigger={}
@@ -184,7 +184,7 @@ def monitor(service, username):
             return None
     stamp=config_stamp()
     bindings=read_hotkeys(username)
-    print('Keyboard shortcuts listener started ('+service+')',flush=True)
+    print('Keyboard shortcuts listener started',flush=True)
     while True:
         now=time.monotonic()
         if now>=next_scan:
@@ -237,11 +237,6 @@ def monitor(service, username):
                 else:down.discard(code)
                 for b in bindings:
                     if not b['enabled']:continue
-                    # Separate listener instances process disjoint keyboard actions.
-                    in_group=(b['action'].startswith('audio:') or
-                        b['action'].startswith(('target:builtin:Audio','target:builtin:Volume',
-                                                 'target:builtin:Microphone','target:builtin:Media')))
-                    if (service=='audio') != in_group:continue
                     sig=(b['key'],frozenset(b['modifiers']))
                     active=triggered(down,b)
                     if not active: entry[2].discard(sig)
@@ -262,9 +257,9 @@ def check_config(username):
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('action', choices=('audio','plasma','--check'))
+    ap.add_argument('--check', action='store_true')
     ap.add_argument('username')
     args = ap.parse_args()
-    if args.action == '--check':
+    if args.check:
         raise SystemExit(check_config(args.username))
-    monitor(args.action, args.username)
+    monitor(args.username)

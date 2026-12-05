@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Release metadata, ZIP validation and the permanent KDE application launcher.
 
-Only the desktop application lives under ~/.local/opt.  Service units, scripts,
-configuration, and controller reader paths are deliberately unchanged.
+Only the desktop application lives under ~/.local/opt.
 """
 from __future__ import annotations
 from contextlib import contextmanager
@@ -18,14 +17,18 @@ import stat
 import tempfile
 import zipfile
 
-VERSION = '1.0.0'
+VERSION = '1.0.2'
 CHANNEL = 'stable'
 APP_ID = 'org.bazzite.ShortcutsManager'
 APP_DIR = Path.home()/'.local/opt/bazzite-shortcuts-manager'
 APP_FILE = APP_DIR/'Bazzite-Shortcuts-Manager.pyz'
-DESKTOP_FILE = Path.home()/'.local/share/applications/bazzite-shortcuts-manager.desktop'
+WINDOW_CLASS = 'bazzite-shortcuts-manager'
+DESKTOP_FILE = Path.home()/'.local/share/applications'/(WINDOW_CLASS+'.desktop')
 ICON_DIR = Path.home()/'.local/share/icons/hicolor/256x256/apps'
 LEGACY_ICON_FILE = ICON_DIR/'bazzite-shortcuts-manager.png'
+KEYBOARD_UNIT = 'bazzite-keyboard-hotkeys.service'
+LEGACY_KEYBOARD_UNITS = ('bazzite-audio-hotkey.service', 'bazzite-session-hotkey.service')
+KEYBOARD_UNITS = (KEYBOARD_UNIT, *LEGACY_KEYBOARD_UNITS)
 
 
 def icon_identity(image: bytes):
@@ -455,7 +458,7 @@ def install_launcher(pyz):
         'Comment=Configure Bazzite actions and shortcuts\n'
         f'Exec=python3 "{executable}"\nIcon={icon_name}\n'
         'Terminal=false\nCategories=Utility;Settings;\n'
-        'StartupWMClass=bazzite-shortcuts-manager\n'
+        f'StartupWMClass={WINDOW_CLASS}\n'
         'X-Bazzite-Shortcuts-Manager=true\n')
     _atomic_bytes(DESKTOP_FILE,desktop.encode('utf-8'))
     # Check the actual installed application, desktop entry, and icon before

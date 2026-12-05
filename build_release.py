@@ -53,7 +53,8 @@ def build_pyz(version: str, output_dir: Path = HERE) -> Path:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for rel, arcname in sorted(canonical_map.items()):
-            file_path = SRC_DIR / rel
+            root = HERE if Path(rel).parts[0] in ("assets", "documentation") else SRC_DIR
+            file_path = root / rel
             if not file_path.is_file() or file_path.is_symlink():
                 raise ValueError(f"Missing or unsafe release source: {rel}")
             info = zipfile.ZipInfo(arcname)
@@ -74,10 +75,7 @@ def build_release_zip(version: str, pyz_path: Path, output_dir: Path = HERE.pare
         zf.write(pyz_path, f"Bazzite-Shortcuts-Manager-{version}.pyz")
         for name in ("readme.md", "changelog.md"):
             zf.write(HERE / name, name)
-        icon = HERE / "assets/bsm-icon.png"
-        if icon.read_bytes() != (SRC_DIR / "assets/bsm-icon.png").read_bytes():
-            raise ValueError("The distribution icon and the application icon differ")
-        zf.write(icon, "assets/bsm-icon.png")
+        zf.write(HERE / "assets/bsm-icon.png", "assets/bsm-icon.png")
         for folder_name in ("documentation", "profiles"):
             folder = HERE / folder_name
             if folder.is_dir():

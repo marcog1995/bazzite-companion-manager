@@ -9,10 +9,11 @@ import os
 import subprocess
 import sys
 
+from release_manager import KEYBOARD_UNITS
+
 USER_UNITS = ('bazzite-controller-steam.service', 'bazzite-controller-gamepads.service',
               'bazzite-shortcuts-lan.service')
-SYSTEM_UNITS = ('bazzite-audio-hotkey.service', 'bazzite-session-hotkey.service',
-                'bazzite-shortcuts-ydotoold.service')
+SYSTEM_UNITS = (*KEYBOARD_UNITS, 'bazzite-shortcuts-ydotoold.service')
 
 
 def call(command):

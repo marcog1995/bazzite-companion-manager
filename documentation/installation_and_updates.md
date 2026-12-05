@@ -3,7 +3,7 @@
 ## Install
 
 1. Extract the release ZIP and open its `.pyz` file in KDE Plasma.
-2. Open **Install & updates**. Choose **Features**, **Input methods** and optional **LAN Web / Decky** interfaces. The preferred controller is configured under **Controller shortcuts**, not during installation.
+2. Open **Install & updates**. Choose the features, input methods and optional interfaces you want.
 3. Select **Install selected components**. Review the operations in Konsole and provide your password only when prompted.
 4. Select **Install KDE Application** to create a permanent application and menu entry. Downloaded files may then be deleted.
 
@@ -13,13 +13,11 @@ The installer checks the entire selection before applying changes. If an install
 
 Decky Loader must be installed separately before selecting its plugin.
 
-## Update or migrate an existing installation
+## Update an existing installation
 
-Use packages from the official `stable` distribution. Updates are selected locally. In **Install & updates → Update the complete Manager**, choose a stable release ZIP or its standalone PYZ. A repository ZIP from the stable branch also works when it contains a single Manager executable. Confirm and check the result in Konsole.
+In **Install & updates → Update the complete Manager**, select the release ZIP or standalone PYZ. You can also open the new PYZ and choose **Update Installed Manager**, or run it with `--update` in Konsole.
 
-For the first move to stable, **open the incoming stable PYZ** and choose **Update Installed Manager**, or run the file with `--update` in Konsole. This runs the new updater even if the installed Manager uses a different version series. It refreshes the permanent launcher and the modules already installed, including Decky and LAN Web. Saved mappings, aliases, credentials, imported scripts and profiles stay in their managed locations. An interrupted update can be retried after correcting the error reported in Konsole.
-
-Stable releases use major.minor.patch numbering. You can reapply the same release. Once on stable, the updater rejects a lower stable version or a package from another channel.
+The update refreshes the KDE app and installed components and keeps your settings. You can reapply the current release or install a newer one from the same channel. Check the result in Konsole. If an update is interrupted, correct the reported error and retry.
 
 ## Remove
 

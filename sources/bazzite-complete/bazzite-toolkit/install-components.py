@@ -22,10 +22,13 @@ SRC = Path(__file__).resolve().parent
 if str(SRC.parent.parent) not in sys.path:
     sys.path.insert(0,str(SRC.parent.parent))
 import release_manager
+from release_manager import KEYBOARD_UNIT, LEGACY_KEYBOARD_UNITS
 HOME = Path.home()
 BIN = HOME/'.local/share/bazzite-shortcuts-manager/bin'
 CONF = HOME/'.config/bazzite-shortcuts-manager'
 APP = HOME/'.local/share/bazzite-shortcuts-manager'
+SYSTEM_UNITS = Path('/etc/systemd/system')
+KEYBOARD_LISTENER = Path('/usr/local/libexec/bazzite-shortcuts-manager/keyboard_hotkeys.py')
 ALL = {'ssh', 'clipboard', 'audio', 'displays', 'session', 'steam', 'power', 'system', 'lan-web', 'keyboard', 'controller-runtime','display-manager','decky'}
 SCRIPTS = {
   'clipboard': ['clipboard-ssh','clipboard_bridge.py'],
@@ -249,58 +252,66 @@ def setup_ssh(upgrade=False):
                     query.check_returncode()
 
 def setup_keyboard(upgrade=False):
-    units=('bazzite-audio-hotkey.service','bazzite-session-hotkey.service')
-    prior={}
-    for unit in units:
-        existed=(Path('/etc/systemd/system')/unit).is_file()
-        enabled=(subprocess.run(['systemctl','is-enabled','--quiet',unit],capture_output=True).returncode==0) if existed else False
-        active=(subprocess.run(['systemctl','is-active','--quiet',unit],capture_output=True).returncode==0) if existed else False
-        prior[unit]=(existed,enabled,active)
-    username=pwd.getpwuid(os.getuid()).pw_name
-    if not re.fullmatch(r'[A-Za-z_][\w.-]*',username):raise ValueError('Unsupported user name')
-    lib='/usr/local/libexec/bazzite-shortcuts-manager'
-    if upgrade:
-        target_py=Path(lib+'/keyboard_hotkeys.py')
-        unchanged=(target_py.is_file() and target_py.read_bytes()==(SRC/'root/keyboard_hotkeys.py').read_bytes())
-        for unit,action in [('bazzite-audio-hotkey','audio'),('bazzite-session-hotkey','plasma')]:
-            service=Path('/etc/systemd/system/'+unit+'.service')
-            rendered=(SRC/'services'/(unit+'.service.in')).read_text().replace('@USERNAME@',username)
-            drop=Path('/etc/systemd/system/'+unit+'.service.d/zzzz-bazzite-shortcuts.conf')
-            override=f'[Service]\nExecStart=\nExecStart=/usr/bin/python3 {lib}/keyboard_hotkeys.py {action} {username}\n'
-            unchanged=(unchanged and service.is_file() and service.read_text(errors='replace')==rendered
-                       and drop.is_file() and drop.read_text(errors='replace')==override)
-        if unchanged:
-            print('Keyboard services and listener already up to date; preserved on update.')
-            return
-    sudo('install','-d','-m','0755',lib)
-    sudo('install','-m','0755',SRC/'root/keyboard_hotkeys.py',lib+'/keyboard_hotkeys.py')
-    for unit,action in [('bazzite-audio-hotkey','audio'),('bazzite-session-hotkey','plasma')]:
-        service='/etc/systemd/system/'+unit+'.service'
-        rendered=(SRC/'services'/(unit+'.service.in')).read_text().replace('@USERNAME@',username)
-        with tempfile.NamedTemporaryFile('w',delete=False) as f:
-            f.write(rendered);tmp=f.name
-        try:sudo('install','-m','0644',tmp,service)
-        finally:os.unlink(tmp)
-        drop='/etc/systemd/system/'+unit+'.service.d'
-        sudo('install','-d','-m','0755',drop)
-        override=f'[Service]\nExecStart=\nExecStart=/usr/bin/python3 {lib}/keyboard_hotkeys.py {action} {username}\n'
-        with tempfile.NamedTemporaryFile('w',delete=False) as f:
-            f.write(override);tmp=f.name
-        try:sudo('install','-m','0644',tmp,drop+'/zzzz-bazzite-shortcuts.conf')
-        finally:os.unlink(tmp)
+    username = pwd.getpwuid(os.getuid()).pw_name
+    if not re.fullmatch(r'[A-Za-z_][\w.-]*', username):
+        raise ValueError('Unsupported user name')
+    service = SYSTEM_UNITS/KEYBOARD_UNIT
+    legacy = []
+    overrides = []
+    for unit in LEGACY_KEYBOARD_UNITS:
+        path = SYSTEM_UNITS/unit
+        if path.is_file() or path.is_symlink():
+            if path.is_symlink() or 'Bazzite Toolkit' not in path.read_text(errors='replace'):
+                raise ValueError('Unverified keyboard service: '+str(path))
+            legacy.append(unit)
+        override = SYSTEM_UNITS/(unit+'.d')/'zzzz-bazzite-shortcuts.conf'
+        if override.is_file() or override.is_symlink():
+            if override.is_symlink() or 'keyboard_hotkeys.py' not in override.read_text(errors='replace'):
+                raise ValueError('Unverified keyboard service override: '+str(override))
+            overrides.append(override)
+    if service.is_symlink():
+        raise ValueError('Keyboard service path cannot be a symbolic link: '+str(service))
+
+    source = SRC/'root/keyboard_hotkeys.py'
+    rendered = (SRC/'services'/(KEYBOARD_UNIT+'.in')).read_text().replace('@USERNAME@', username)
+    if (upgrade and not legacy and not overrides and service.is_file()
+            and service.read_text() == rendered and KEYBOARD_LISTENER.is_file()
+            and KEYBOARD_LISTENER.read_bytes() == source.read_bytes()):
+        print('Keyboard service and listener already up to date.')
+        return
+
+    active = {unit for unit in [*legacy, KEYBOARD_UNIT] if subprocess.run(
+        ['systemctl','is-active','--quiet',unit], capture_output=True).returncode == 0}
+    enabled = {subprocess.run(['systemctl','is-enabled',unit], capture_output=True,
+                              text=True).stdout.strip() for unit in legacy}
+    if legacy:
+        sudo('systemctl','stop',*legacy)
+    sudo('install','-d','-m','0755',KEYBOARD_LISTENER.parent)
+    sudo('install','-m','0755',source,KEYBOARD_LISTENER)
+    with tempfile.NamedTemporaryFile('w',delete=False) as f:
+        f.write(rendered)
+        tmp = f.name
+    try:
+        sudo('install','-m','0644',tmp,service)
+    finally:
+        os.unlink(tmp)
+
+    if legacy:
+        if upgrade and 'enabled' in enabled:
+            sudo('systemctl','enable',KEYBOARD_UNIT)
+        elif upgrade and 'enabled-runtime' in enabled:
+            sudo('systemctl','--runtime','enable',KEYBOARD_UNIT)
+        sudo('systemctl','disable',*legacy)
+        sudo('systemctl','--runtime','disable',*legacy)
+    if legacy or overrides:
+        sudo('rm','-f','--',*(SYSTEM_UNITS/unit for unit in legacy),*overrides)
     sudo('systemctl','daemon-reload')
-    if upgrade:
-        for unit in units:
-            existed,enabled,active=prior[unit]
-            if existed:
-                sudo('systemctl','enable' if enabled else 'disable',unit)
-                if active:
-                    sudo('systemctl','restart',unit)
-            else:
-                print('New keyboard unit staged, not activated automatically during update:',unit)
-        print('Keyboard services updated; previous enabled/running state preserved.')
-    else:
-        sudo('systemctl','enable','--now',*units)
+    if not upgrade:
+        sudo('systemctl','enable','--now',KEYBOARD_UNIT)
+    elif active:
+        sudo('systemctl','restart' if KEYBOARD_UNIT in active else 'start',KEYBOARD_UNIT)
+    if legacy:
+        print('Migrated keyboard shortcuts to '+KEYBOARD_UNIT)
 
 def has_sudo_nopasswd(command):
     """Accurately check whether sudo -n -l grants NOPASSWD for an exact command.
@@ -483,7 +494,7 @@ def main():
     if 'steam' in expanded:
         print('Steam executable:', 'available' if command_available('steam') else 'MISSING: Steam must be provided by the Bazzite host')
     print('Input device access (controller/keyboard) must be verified on this computer after installation.')
-    print('System services:', ', '.join(x for c,x in [('ssh','sshd'),('clipboard','ydotoold'),('keyboard','bazzite-audio-hotkey, bazzite-session-hotkey')] if c in expanded) or '(none)')
+    print('System services:', ', '.join(x for c,x in [('ssh','sshd'),('clipboard','ydotoold'),('keyboard',KEYBOARD_UNIT)] if c in expanded) or '(none)')
     if a.dry_run or a.check:
         print('PREVIEW ONLY: No files, packages or services changed.')
         return 0
@@ -542,7 +553,7 @@ def main():
     pending={c:xs for c,xs in pending.items() if xs}
     if pending:
         print('INSTALLATION INCOMPLETE until restart/recheck:',json.dumps(pending,sort_keys=True))
-    for unit,component in [('sshd.service','ssh'),('bazzite-shortcuts-ydotoold.service','clipboard'),('bazzite-audio-hotkey.service','keyboard'),('bazzite-session-hotkey.service','keyboard')]:
+    for unit,component in [('sshd.service','ssh'),('bazzite-shortcuts-ydotoold.service','clipboard'),(KEYBOARD_UNIT,'keyboard')]:
         if component not in expanded: continue
         if unit=='bazzite-shortcuts-ydotoold.service' and Path('/run/ydotool/socket').is_socket(): continue
         if unit=='bazzite-shortcuts-ydotoold.service' and not command_available('ydotoold'):continue

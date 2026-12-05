@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Apply a locally selected, validated full release update in a visible terminal.
 
-The existing service/script/configuration paths are kept intact.  Only the
-KDE application copy is placed in ~/.local/opt/bazzite-shortcuts-manager.
+The KDE application copy is placed in ~/.local/opt/bazzite-shortcuts-manager.
 """
 from __future__ import annotations
 import argparse
@@ -37,7 +36,8 @@ def installed_components():
     # because their old manifest entries remain.
     observed_optional = {
         'lan-web': (HOME/'.config/systemd/user/bazzite-shortcuts-lan.service').is_file(),
-        'keyboard': Path('/etc/systemd/system/bazzite-audio-hotkey.service').is_file(),
+        'keyboard': any((Path('/etc/systemd/system')/unit).is_file()
+                        for unit in release.KEYBOARD_UNITS),
         'decky': False,
         'controller-runtime': False,
         'display-manager': (CONF/'display-manager-installed.json').is_file(),
@@ -51,7 +51,7 @@ def installed_components():
     for c,name in scripts.items():
         if (APP/'bin'/name).is_file():selection.add(c)
     if (HOME/'.config/systemd/user/bazzite-shortcuts-lan.service').is_file():selection.add('lan-web')
-    if Path('/etc/systemd/system/bazzite-audio-hotkey.service').is_file():selection.add('keyboard')
+    if observed_optional['keyboard']:selection.add('keyboard')
     controller=(APP/'bin/steam_hid.py').is_file() and (APP/'bin/bazzite-controller-gamepads.py').is_file()
     controller|=(HOME/'.config/systemd/user/bazzite-controller-steam.service').is_file()
     if controller:selection.add('controller-runtime')
@@ -104,7 +104,7 @@ def apply_locked(package,mode,restart_port,restart_secret,restart_token):
     print('Current version:',plan['currentVersion'],'New version:',plan['version'])
     print('Mode:',plan['description'])
     print('Previously installed modules:',', '.join(plan['components']) or '(none)')
-    print('Configuration, actions, scripts and service paths are preserved.')
+    print('Saved configuration, actions and custom scripts are preserved.')
     with tempfile.TemporaryDirectory(prefix='bsm-release-') as workspace:
         directory=Path(workspace)
         candidate=directory/'candidate.pyz'

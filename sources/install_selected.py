@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-from release_manager import installation_lock
+from release_manager import KEYBOARD_UNITS, LEGACY_KEYBOARD_UNITS, installation_lock
 
 HOME = Path.home()
 APP = HOME / '.local/share/bazzite-shortcuts-manager'
@@ -22,7 +22,6 @@ USER_UNITS = HOME / '.config/systemd/user'
 SYSTEM_UNITS = Path('/etc/systemd/system')
 LAN_UNIT = 'bazzite-shortcuts-lan.service'
 CONTROLLER_UNITS = ('bazzite-controller-steam.service', 'bazzite-controller-gamepads.service')
-KEYBOARD_UNITS = ('bazzite-audio-hotkey.service', 'bazzite-session-hotkey.service')
 YDO_UNIT = 'bazzite-shortcuts-ydotoold.service'
 TAR_METADATA = ['--acls', '--xattrs']
 
@@ -84,8 +83,9 @@ def snapshot_paths(parts, directory, system_backups, extra_paths=()):
     if 'keyboard' in parts:
         user.append(CONF/'hotkeys.json')
         privileged.append(Path('/usr/local/libexec/bazzite-shortcuts-manager/keyboard_hotkeys.py'))
-        for unit in KEYBOARD_UNITS:
-            privileged.extend([SYSTEM_UNITS/unit, SYSTEM_UNITS/(unit+'.d')/'zzzz-bazzite-shortcuts.conf'])
+        privileged.extend(SYSTEM_UNITS/unit for unit in KEYBOARD_UNITS)
+        privileged.extend(SYSTEM_UNITS/(unit+'.d')/'zzzz-bazzite-shortcuts.conf'
+                          for unit in LEGACY_KEYBOARD_UNITS)
     if 'clipboard' in parts:
         privileged.append(SYSTEM_UNITS/YDO_UNIT)
     if 'power' in parts:

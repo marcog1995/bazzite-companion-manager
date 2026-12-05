@@ -29,6 +29,7 @@ import uuid
 import webbrowser
 import lan_auth
 import release_manager
+from release_manager import KEYBOARD_UNIT, KEYBOARD_UNITS
 import update_install
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -47,13 +48,13 @@ HOTKEY_DEFAULT = {'version':2, 'bindings':[
 ]}
 SERVICE_NAMES = [
     'sshd.service', 'ydotool.service', 'bazzite-shortcuts-ydotoold.service',
-    'bazzite-audio-hotkey.service', 'bazzite-session-hotkey.service',
+    *KEYBOARD_UNITS,
     'bazzite-controller-steam.service',
     'bazzite-controller-gamepads.service',
     'bazzite-shortcuts-lan.service',
 ]
 SYSTEM_UNITS = {'sshd.service','ydotool.service','bazzite-shortcuts-ydotoold.service',
-                'bazzite-audio-hotkey.service','bazzite-session-hotkey.service'}
+                *KEYBOARD_UNITS}
 BASE = Path(__file__).resolve().parent / 'Bazzite-Complete'
 
 
@@ -225,7 +226,7 @@ def installed_components():
       'session': (BIN/'session-switch').is_file(),
       'steam': (BIN/'steam-ssh').is_file(),
       'power': (BIN/'power-ssh').is_file(),
-      'keyboard': status('bazzite-audio-hotkey.service') not in ('unknown','not-installed'),
+      'keyboard': any(status(unit) not in ('unknown','not-installed') for unit in KEYBOARD_UNITS),
       'display-manager': display_manager_installed(),
       'system': (BIN/'system-control').is_file(),
       'lan-web': (HOME/'.config/systemd/user/bazzite-shortcuts-lan.service').is_file(),
@@ -553,6 +554,9 @@ def get_aliases():
     result=ALIASES.alias_listing(outputs=installed_display_names())
     state=installed_components()
     result['targets']=[t for t in result['targets'] if visible_target(t.get('target'),t.get('category'),state)]
+    for target in result['targets']:
+        target['minHoldMs']=CONTROLLER.minimum_hold_ms('target:'+target['target'])
+        target['defaultAlias']=ALIASES.default_alias(target['target'])
     visible={t['target'] for t in result['targets']}
     result['aliases']=[a for a in result['aliases'] if a['target'] in visible]
     return result
@@ -943,25 +947,6 @@ def save_controller(which,bindings,new_action=None,sync=False,restart_reader=Tru
         doc['actions'][act]=cmd
     if which=='steam':doc['bindings']=bindings
     else:doc['profiles'][which]=bindings
-    # Stable action IDs must retain the protective hold times of the original
-    # controller readers; aliases must never bypass safety thresholds.
-    min_hold = {
-        'SteamQuitGame': 1200, 'SteamRefresh': 1600,
-        'SteamRestart': 2500, 'GamescopeRestart': 3000,
-        'PowerOff': 3500, 'PowerReboot': 3500, 'PowerSuspend': 2800,
-        'PlasmaDesktop': 2800, 'SteamGameMode': 2800,
-        'DisplayManagerRestart': 6500,
-    }
-    for binding in bindings:
-        ident = str(binding.get('action', ''))
-        target = ident[7:] if ident.startswith('target:') else ''
-        required = 0
-        if target.startswith('builtin:'):
-            required = min_hold.get(target.split(':',1)[1], 0)
-        elif target.startswith(('profile:', 'hdr:')):
-            required = 1800
-        if int(binding.get('hold_ms', 0)) < required:
-            raise ValueError('Action '+ident+' requires at least '+str(required)+' ms hold')
     CONTROLLER.validate_basic(doc,which)
     if reader.is_file():CONTROLLER.validate_with_reader(doc,which,reader)
     original=path.read_bytes() if path.is_file() else None
@@ -1752,9 +1737,9 @@ def diagnose():
         ('Desktop session', [str(BIN/'session-switch'),'status']) if (BIN/'session-switch').is_file() else ('Desktop session', ['bash','-c','echo Toolkit is not installed']),
         ('SSH server', ['systemctl','is-active','sshd.service']),
         ('ydotool socket', ['bash','-c','test -S /run/ydotool/socket && echo SOCKET OK || echo SOCKET MISSING']),
-        ('Audio keyboard shortcut', ['systemctl','is-active','bazzite-audio-hotkey.service']),
-        ('Desktop keyboard shortcut', ['systemctl','is-active','bazzite-session-hotkey.service']),
     ]
+    keyboard = [unit for unit in KEYBOARD_UNITS if status(unit) not in ('unknown','not-installed')]
+    commands.append(('Keyboard shortcuts', ['systemctl','is-active',*(keyboard or [KEYBOARD_UNIT])]))
     if (BIN/'power-ssh').is_file():commands.append(('Power commands authorization',[str(BIN/'power-ssh'),'--check']))
     if (BIN/'controller-shortcuts-config').is_file():commands.append(('Controller configuration validation',[str(BIN/'controller-shortcuts-config'),'--check']))
     # Read-only host dependency scan; never layer packages from Diagnostics.
@@ -2162,6 +2147,23 @@ def run_typed_action(command,confirmed,confirmation):
     return run_test_action(resolve_typed_action(command),'',confirmed,confirmation)
 
 
+def controller_reference_entries(which, live_actions, *, include_inactive=False):
+    rows=[]
+    for binding in controller_bindings(which):
+        enabled=binding.get('enabled',True)
+        available=binding.get('action') in live_actions
+        if not include_inactive and not (enabled and available):
+            continue
+        buttons=list(binding['buttons'])
+        row={'buttons':' + '.join(buttons),'tokens':buttons,
+             'action':binding['name'] or binding['action'],
+             'hold':f"{int(binding.get('hold_ms',0)) / 1000:.2f}s"}
+        if include_inactive:
+            row.update(enabled=enabled,available=available)
+        rows.append(row)
+    return rows
+
+
 def shortcut_reference():
     """Saved enabled bindings only, with hardware-independent button identities."""
     sections=[]
@@ -2176,15 +2178,8 @@ def shortcut_reference():
     state=installed_components()
     if state['keyboard']:sections.append({'id':'keyboard','title':'Keyboard','entries':keyboard})
     for which in controller_order() if installed_universal() else ():
-        title=CONTROLLER_LABELS[which]
-        rows=[]
-        for binding in controller_bindings(which):
-            if binding.get('enabled',True) and binding.get('action') in live_actions:
-                buttons=list(binding['buttons'])
-                rows.append({'buttons':' + '.join(buttons),'tokens':buttons,
-                             'action':binding['name'] or binding['action'],
-                             'hold':f"{int(binding.get('hold_ms',0)) / 1000:.2f}s"})
-        sections.append({'id':which,'title':title,'entries':rows})
+        sections.append({'id':which,'title':CONTROLLER_LABELS[which],
+                         'entries':controller_reference_entries(which,live_actions)})
     ssh=ssh_command_catalog() if state['ssh'] else {'groups':[]}
     ssh_entries=[]
     for group in ssh['groups']:
@@ -2206,6 +2201,16 @@ def select_reference_sections(doc,keys):
             or len(keys)!=len(set(keys))):
         raise ValueError('Select one or more valid, unique reference sections')
     return {**doc,'sections':[s for s in doc['sections'] if s['id'] in keys]}
+
+
+def controller_glyphs():
+    return json.loads(Path(__file__).with_name('button_glyphs.json').read_text(encoding='utf-8'))
+
+
+def render_web_page(name):
+    template=Path(__file__).with_name(name).read_text(encoding='utf-8')
+    glyphs=json.dumps(controller_glyphs(),separators=(',',':')).replace('<',r'\u003c')
+    return template.replace('__CONTROLLER_GLYPHS__',glyphs)
 
 
 def reference_pdf(doc):
@@ -2248,7 +2253,7 @@ def reference_pdf(doc):
 
     # Use the exact 32x32 vectors exported to both browser interfaces.
     # PDF uses the same controller symbols as the KDE and LAN Web previews.
-    glyph_catalog=json.loads((Path(__file__).with_name('button_glyphs.json')).read_text(encoding='utf-8'))
+    glyph_catalog=controller_glyphs()
 
     def glyph(which,token,x,y):
         ops=glyph_catalog.get(which,{}).get(token)
@@ -2405,7 +2410,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path=urlparse(self.path)
         if path.path=='/' and path.query=='token='+self.server.secret:
-            html=(Path(__file__).parent/'ui.html').read_text(encoding='utf-8')
+            html=render_web_page('ui.html')
             html=html.replace('__SESSION_TOKEN__',self.server.secret)
             data=html.encode('utf-8')
             self.send_response(200)
@@ -2635,6 +2640,17 @@ class LocalServer(ThreadingHTTPServer):
             self._slots.release()
 
 
+@contextmanager
+def _serve_desktop_window(http):
+    server_thread = threading.Thread(target=http.serve_forever, kwargs={'poll_interval': 0.2}, daemon=True)
+    server_thread.start()
+    try:
+        yield
+    finally:
+        http.shutdown()
+        server_thread.join()
+
+
 def _run_qt_dedicated_window(http, url):
     """Open BSM in a native Qt6 (PySide6 / PyQt6) desktop window."""
     try:
@@ -2650,15 +2666,12 @@ def _run_qt_dedicated_window(http, url):
         from PyQt6.QtWebEngineCore import QWebEngineSettings  # type: ignore
         from PyQt6.QtWebEngineWidgets import QWebEngineView  # type: ignore
 
-    server_thread = threading.Thread(target=http.serve_forever, kwargs={'poll_interval': 0.2}, daemon=True)
-    server_thread.start()
-
     qt_argv = [sys.argv[0]]
     app = QApplication.instance() or QApplication(qt_argv)
     app.setApplicationName('Bazzite Shortcuts Manager')
     app.setApplicationDisplayName('Bazzite Shortcuts Manager')
     if hasattr(app, 'setDesktopFileName'):
-        app.setDesktopFileName('bazzite-shortcuts-manager')
+        app.setDesktopFileName(release_manager.WINDOW_CLASS)
     icon_file = Path(__file__).resolve().parent / 'assets/bsm-icon.png'
     if icon_file.is_file():
         app.setWindowIcon(QIcon(str(icon_file)))
@@ -2685,7 +2698,7 @@ def _run_qt_dedicated_window(http, url):
     settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanPaste, True)
 
     def on_download(download):
-        suggested = download.downloadFileName() or 'bazzite-shortcuts.pdf'
+        suggested = download.downloadFileName() or 'bazzite-shortcuts'
         downloads_dir = HOME / 'Downloads'
         base_dir = downloads_dir if downloads_dir.is_dir() else HOME
         chosen, _ = QFileDialog.getSaveFileName(win, 'Save File', str(base_dir / suggested))
@@ -2709,27 +2722,110 @@ def _run_qt_dedicated_window(http, url):
     stop_timer.timeout.connect(check_server_stopped)
     stop_timer.start(150)
 
-    view.load(QUrl(url))
-    win.show()
-    app.exec()
-    http.stop_requested = True
-    threading.Thread(target=http.shutdown, daemon=True).start()
-    server_thread.join(timeout=2.0)
+    with _serve_desktop_window(http):
+        view.load(QUrl(url))
+        win.showMaximized()
+        app.exec()
     return True
 
 
+def _run_webkit_desktop_window(http, url):
+    """Use the host GTK WebKit view when Qt's Python bindings are unavailable."""
+    import gi
+
+    gi.require_version('Gtk', '4.0')
+    gi.require_version('WebKit', '6.0')
+    from gi.repository import GLib
+
+    # GDK uses the program name as the Wayland app ID without a D-Bus ID.
+    # Match the existing KDE desktop entry, including already pinned launchers.
+    GLib.set_prgname(release_manager.WINDOW_CLASS)
+    GLib.set_application_name('Bazzite Shortcuts Manager')
+    from gi.repository import Gdk, Gio, Gtk, WebKit
+
+    if not Gtk.init_check():
+        return False
+    app = Gtk.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
+    session = WebKit.NetworkSession.new_ephemeral()
+    view = WebKit.WebView(network_session=session)
+    view.get_settings().set_javascript_can_access_clipboard(True)
+
+    def choose_download_destination(download, suggested_name):
+        downloads = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+        folder = Path(downloads) if downloads else HOME
+        dialog = Gtk.FileChooserDialog(title='Save File', modal=True,
+                                       transient_for=app.get_active_window(),
+                                       destroy_with_parent=True,
+                                       action=Gtk.FileChooserAction.SAVE)
+        dialog.add_button('Cancel', Gtk.ResponseType.CANCEL)
+        dialog.add_button('Save', Gtk.ResponseType.ACCEPT)
+        dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+        dialog.set_current_folder(Gio.File.new_for_path(str(folder if folder.is_dir() else HOME)))
+        dialog.set_current_name(suggested_name)
+
+        def finish_save(chooser, response):
+            selected = chooser.get_file() if response == Gtk.ResponseType.ACCEPT else None
+            destination = selected.get_path() if selected else None
+            chooser.destroy()
+            if destination:
+                download.set_allow_overwrite(True)
+                download.set_destination(destination)
+            else:
+                download.cancel()
+
+        dialog.connect('response', finish_save)
+        dialog.present()
+        return True
+
+    def on_download(_session, download):
+        download.connect('decide-destination', choose_download_destination)
+
+    session.connect('download-started', on_download)
+
+    def activate(application):
+        window = Gtk.ApplicationWindow(application=application,
+                                       title=f'Bazzite Shortcuts Manager {APP_VERSION}')
+        icon = Path(__file__).resolve().parent/'assets/bsm-icon.png'
+        if icon.is_file():
+            theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+            theme.add_search_path(str(icon.parent))
+            window.set_icon_name(icon.stem)
+        window.set_default_size(1320, 860)
+        window.set_child(view)
+        view.load_uri(url)
+        window.maximize()
+        window.present()
+
+    def check_server_stopped():
+        if getattr(http, 'stop_requested', False):
+            app.quit()
+        return GLib.SOURCE_CONTINUE
+
+    app.connect('activate', activate)
+    timer = GLib.timeout_add(150, check_server_stopped)
+    try:
+        with _serve_desktop_window(http):
+            return app.run([]) == 0
+    finally:
+        GLib.source_remove(timer)
+
+
 def _run_app_mode_browser_window(http, url):
-    """Fallback chromeless app-mode window (--app=URL) if QtWebEngine is unavailable."""
+    """Use a separate browser window when the embedded engines are unavailable."""
     profile_dir = HOME / '.cache/bazzite-shortcuts-manager/window-profile'
     profile_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     common_flags = [
         f'--app={url}',
-        '--class=bazzite-shortcuts-manager',
+        f'--class={release_manager.WINDOW_CLASS}',
         f'--user-data-dir={profile_dir}',
         '--no-first-run',
         '--no-default-browser-check',
         '--window-size=1320,860',
+        '--start-maximized',
     ]
+    if os.environ.get('DISPLAY'):
+        # Flatpak's Wayland identity may group this window under the browser.
+        common_flags.append('--ozone-platform=x11')
     candidates = []
     for binary in ('chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable', 'brave-browser', 'microsoft-edge'):
         found = shutil.which(binary)
@@ -2742,31 +2838,28 @@ def _run_app_mode_browser_window(http, url):
                 candidates.append(['flatpak', 'run', app_id, *common_flags])
     if not candidates:
         return False
-    server_thread = threading.Thread(target=http.serve_forever, kwargs={'poll_interval': 0.2}, daemon=True)
-    server_thread.start()
-    proc = subprocess.Popen(candidates[0], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        while proc.poll() is None and not getattr(http, 'stop_requested', False):
-            time.sleep(0.25)
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-        http.stop_requested = True
-        threading.Thread(target=http.shutdown, daemon=True).start()
-        server_thread.join(timeout=2.0)
+    with _serve_desktop_window(http):
+        proc = subprocess.Popen(candidates[0], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            while proc.poll() is None and not getattr(http, 'stop_requested', False):
+                time.sleep(0.25)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
     return True
 
 
 def _launch_dedicated_window(http, url):
     if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
         return False
-    try:
-        return _run_qt_dedicated_window(http, url)
-    except Exception:
+    for launch_window in (_run_qt_dedicated_window, _run_webkit_desktop_window,
+                          _run_app_mode_browser_window):
         try:
-            return _run_app_mode_browser_window(http, url)
+            if launch_window(http, url):
+                return True
         except Exception:
-            return False
+            continue
+    return False
 
 
 def serve(no_browser=False, port=0, restart_fd=-1, force_browser=False):

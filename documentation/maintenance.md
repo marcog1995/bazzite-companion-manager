@@ -13,7 +13,7 @@ If an operation in Konsole fails, read its error message before retrying. Settin
 
 | Symptom | Check |
 | --- | --- |
-| A controller shortcut is visible but does nothing | Check that its feature and alias are installed, the row is enabled, and the buttons and hold time match. Run **Test controller input** before changing the mapping. |
+| A controller shortcut is visible but does nothing | Check that its feature and alias are installed, the row is enabled, and the buttons and hold time match. Run **Open dry-run reader** before changing the mapping. |
 | A remote shell cannot find an alias | Copy the full executable path from **SSH Commands**. Connect as the account that owns the mappings. |
 | LAN Web cannot be reached | Verify sign-in is configured and the LAN service is enabled. Check the PC address and that the client can reach port 8765 on the trusted network. Sign in again after changing credentials. |
 | A display profile restores the wrong output | Inspect `display-profiles audio-list`, preview the profile and capture its audio again with the desired device active. |

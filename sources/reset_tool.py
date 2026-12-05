@@ -21,14 +21,15 @@ import sys
 import tempfile
 import zipfile
 
+from release_manager import KEYBOARD_UNITS
+
 USER_UNITS = (
     'bazzite-controller-steam.service',
     'bazzite-controller-gamepads.service',
     'bazzite-shortcuts-lan.service',
 )
 SYSTEM_UNITS = (
-    'bazzite-audio-hotkey.service',
-    'bazzite-session-hotkey.service',
+    *KEYBOARD_UNITS,
     'bazzite-shortcuts-ydotoold.service',
 )
 APP_ID = 'org.bazzite.ShortcutsManager'

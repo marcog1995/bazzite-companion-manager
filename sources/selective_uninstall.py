@@ -16,6 +16,8 @@ import shutil
 import subprocess
 import sys
 
+from release_manager import KEYBOARD_UNITS
+
 HOME=Path.home()
 SHARE=HOME/'.local/share/bazzite-shortcuts-manager'
 BIN=SHARE/'bin'
@@ -41,7 +43,7 @@ USER_SERVICES={
   'lan-web':('bazzite-shortcuts-lan.service',),
 }
 SYSTEM_SERVICES={
-  'keyboard':('bazzite-audio-hotkey.service','bazzite-session-hotkey.service'),
+  'keyboard':KEYBOARD_UNITS,
   'clipboard':('bazzite-shortcuts-ydotoold.service',),
 }
 # Decky needs a controller reader to edit the mappings. Other features are
@@ -195,7 +197,10 @@ def preview(plan):
     paths=[*plan['files'],*plan['user_paths'],*plan['admin_paths'],*plan['sudoers_paths']]
     if plan['decky']:paths.append(APP_PLUGIN)
     lines.extend('  '+str(p) for p in paths) if paths else lines.append('  (no individual files)')
+    installed_units = {path.name for path in (*plan['user_paths'], *plan['admin_paths'])}
     for unit in (*plan['user_services'],*plan['system_services']):
+        if unit not in installed_units:
+            continue
         lines.append('Stop and disable: '+unit)
     if 'ssh' in plan['selected']:
         lines.append('Remove only the Manager Bash PATH integration (not OpenSSH itself).')

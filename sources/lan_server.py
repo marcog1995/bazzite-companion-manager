@@ -18,7 +18,6 @@ from urllib.parse import urlsplit
 import lan_auth
 import manager
 
-HTML=Path(__file__).with_name('mobile.html')
 LOCK=threading.RLock()
 MAX_BODY=96*1024
 SESSION_LIFETIME=8*60*60
@@ -131,7 +130,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Length',str(len(data)))
             self.headers_common();self.end_headers();self.wfile.write(data);return
         if path=='/':
-            data=HTML.read_bytes()
+            data=manager.render_web_page('mobile.html').encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type','text/html; charset=utf-8')
             self.send_header('Content-Length',str(len(data)))

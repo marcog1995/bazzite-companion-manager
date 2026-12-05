@@ -5,21 +5,25 @@
 <title>Bazzite Shortcuts Manager</title>
 <link rel="icon" type="image/png" href="/icon.png">
 <style>
-:root{color-scheme:dark;font:15px/1.48 system-ui,-apple-system,"Segoe UI",sans-serif;--bg:#10141c;--panel:#1a202b;--panel2:#222a37;--border:#333f4f;--fg:#f0f3fa;--muted:#a5afbf;--accent:#8bb8ff;--good:#72d4a4;--bad:#ffad97}
-*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--fg)}button,input,select,textarea{font:inherit}button{cursor:pointer}a{color:var(--accent)}.layout{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}nav{background:#151a24;padding:26px 16px;border-right:1px solid var(--border);display:flex;flex-direction:column;gap:6px;position:sticky;top:0;height:100vh}nav h1{font-size:20px;letter-spacing:-.5px;margin:3px 8px 0}nav small{color:var(--muted);margin:0 8px 28px}nav button{background:transparent;border:0;text-align:left;padding:12px 13px;border-radius:10px;color:var(--muted);font-weight:600}nav button:hover,nav button.active{background:#2a3444;color:white}nav .bottom{margin-top:auto}.content{padding:36px min(4vw,54px) 60px;max-width:1400px;width:100%;margin:auto}h2{font-size:30px;letter-spacing:-.9px;margin:0 0 4px}h3{font-size:18px;margin:0 0 12px}h4{font-size:15px;margin:0 0 12px}p{color:var(--muted);margin:0 0 18px}.lead{max-width:770px;margin-bottom:24px}.view{display:none}.view.visible{display:block}.panel{padding:22px;border:1px solid var(--border);background:var(--panel);border-radius:15px;margin:14px 0;box-shadow:0 10px 30px #0001}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:14px}.stat{background:var(--panel2);padding:18px;border-radius:11px}.stat b{display:block;font-size:24px;letter-spacing:-.6px}.stat span{font-size:12px;color:var(--muted)}.controls,.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0}.btn{border:1px solid #455771;background:#2f3b50;color:white;border-radius:9px;padding:9px 14px;font-weight:600;min-height:40px}.btn:hover{filter:brightness(1.2)}.btn.primary{background:#4574bd;border-color:#658ed0}.btn.warning{border-color:#8d6b5d}.btn.ghost{background:transparent}.btn.tiny{padding:5px 9px;min-height:30px;font-size:12px}input,select,textarea{background:#111720;border:1px solid #455166;border-radius:8px;color:white;padding:9px 10px;min-width:0;max-width:100%}input:focus,select:focus,textarea:focus{outline:2px solid #638fce}input[type=checkbox],input[type=radio]{width:18px;height:18px;accent-color:#8ab6ff}label{display:flex;gap:7px;align-items:center;color:#d6dce7}small,.hint{color:var(--muted);font-size:12px}.dim{color:var(--muted)}.chip{display:inline-flex;font-size:12px;border-radius:30px;background:#334156;padding:4px 10px;color:#bcd5ff}.success{color:var(--good)}.error{color:var(--bad)}pre{font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;background:#0b1119;color:#cfdaf0;border:1px solid #26374a;border-radius:10px;padding:14px;white-space:pre-wrap;word-break:break-word;max-height:390px;overflow:auto}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}.field{display:flex;flex-direction:column;align-items:stretch;gap:6px;min-width:0}.field label{font-size:12px;color:var(--muted)}.field input,.field select{width:100%}.table-wrap{width:100%;overflow-x:auto}.table{border-collapse:collapse;width:100%;font-size:13px;min-width:650px}.table th{text-align:left;color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase;border-bottom:1px solid var(--border);padding:10px 8px}.table td{padding:10px 8px;border-bottom:1px solid #2b3645}.table input,.table select{width:100%}.table td.actions{width:65px}.empty{padding:25px;color:var(--muted)}.notice{padding:12px 15px;background:#2a3446;border-left:3px solid var(--accent);border-radius:6px;color:#dce5f1;font-size:13px;margin:14px 0}.mini-note{color:var(--muted);font-size:12px}.topline{display:flex;justify-content:space-between;align-items:center;gap:14px}.rowcard{background:#222b38;border:1px solid var(--border);padding:16px;border-radius:11px;margin:9px 0}.rowcard .grid{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:10px}.displayitem{display:grid;grid-template-columns:repeat(4,minmax(95px,1fr));gap:11px}.displayitem .wide{grid-column:span 2}.displayitem .check{padding-top:18px}.tag{color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}.muted-sep{border:0;border-top:1px solid var(--border);margin:22px 0}.alertbox{padding:12px 16px;background:#4c302f;border:1px solid #734c47;border-radius:9px;margin:12px 0}.header-bar{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}.toast{position:fixed;bottom:20px;right:20px;max-width:500px;z-index:5;padding:14px 18px;border-radius:9px;background:#315443;color:#e7fff4;border:1px solid #547d67;box-shadow:0 10px 38px #0007;display:none}.toast.bad{background:#613630;border-color:#b76f68}.compact{max-width:560px}.select-inline{min-width:190px}.clip{overflow:hidden;text-overflow:ellipsis}.nav-icon{display:inline-block;width:20px;height:20px;flex:none;color:var(--accent);margin-right:9px;vertical-align:-5px}nav button[data-tab]{display:flex;align-items:center;gap:10px}nav button[data-tab] .nav-icon{margin-right:0}nav button[data-tab][hidden]{display:none!important}.filename{font-family:ui-monospace,monospace;color:#b8d3fa;font-size:13px}.check-row{display:flex;gap:20px;flex-wrap:wrap;margin:10px 0}
-@media(max-width:1050px){.grid2{grid-template-columns:1fr}.displayitem{grid-template-columns:repeat(2,minmax(100px,1fr))}}@media(max-width:780px){.layout{display:block}nav{position:static;height:auto;padding:12px;display:flex;flex-direction:row;flex-wrap:wrap;border-bottom:1px solid var(--border);border-right:0}nav h1{width:100%;font-size:17px;margin:3px}nav small{display:none}nav button{padding:8px 12px;font-size:12px}nav .bottom{margin:0}.content{padding:24px 16px 50px}h2{font-size:25px}.panel{padding:14px}.rowcard .grid{grid-template-columns:1fr}.displayitem{grid-template-columns:1fr 1fr}}
+:root{color-scheme:dark;font:clamp(15px,0.82vw,21px)/1.48 system-ui,-apple-system,"Segoe UI",sans-serif;--bg:#10141c;--panel:#1a202b;--panel2:#222a37;--border:#333f4f;--fg:#f0f3fa;--muted:#a5afbf;--accent:#8bb8ff;--good:#72d4a4;--bad:#ffad97}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--fg)}button,input,select,textarea{font:inherit}button{cursor:pointer}a{color:var(--accent)}.layout{display:grid;grid-template-columns:clamp(240px,16vw,360px) minmax(0,1fr);min-height:100vh}nav{background:#151a24;padding:26px 16px;border-right:1px solid var(--border);display:flex;flex-direction:column;gap:6px;position:sticky;top:0;height:100vh}nav h1{font-size:1.33rem;letter-spacing:-.5px;margin:3px 8px 0}nav small{color:var(--muted);margin:0 8px 28px}nav button{background:transparent;border:0;text-align:left;padding:.8rem .85rem;border-radius:10px;color:var(--muted);font-weight:600}nav button:hover,nav button.active{background:#2a3444;color:white}nav .bottom{margin-top:auto}.content{min-width:0;padding:2.4rem clamp(18px,2.4vw,60px) 4rem;width:100%}h2{font-size:2rem;letter-spacing:-.9px;margin:0 0 4px}h3{font-size:1.2rem;margin:0 0 12px}h4{font-size:1rem;margin:0 0 12px}p{color:var(--muted);margin:0 0 18px}.lead{max-width:74ch;margin-bottom:24px}.view{display:none}.view.visible{display:block}.panel{padding:1.45rem;border:1px solid var(--border);background:var(--panel);border-radius:15px;margin:14px 0;box-shadow:0 10px 30px #0001}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:14px}.stat{background:var(--panel2);padding:18px;border-radius:11px}.stat b{display:block;font-size:1.6rem;letter-spacing:-.6px}.stat span{font-size:0.8rem;color:var(--muted)}.controls,.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0}.btn{border:1px solid #455771;background:#2f3b50;color:white;border-radius:9px;padding:.6rem .95rem;font-weight:600;min-height:2.65rem}.btn:hover{filter:brightness(1.2)}.btn.primary{background:#4574bd;border-color:#658ed0}.btn.warning{border-color:#8d6b5d}.btn.ghost{background:transparent}.btn.tiny{padding:5px 9px;min-height:30px;font-size:0.8rem}input,select,textarea{background:#111720;border:1px solid #455166;border-radius:8px;color:white;padding:.6rem .67rem;min-width:0;max-width:100%}input:focus,select:focus,textarea:focus{outline:2px solid #638fce}input[type=checkbox],input[type=radio]{width:1.2rem;height:1.2rem;accent-color:#8ab6ff}label{display:flex;gap:7px;align-items:center;color:#d6dce7}small,.hint{color:var(--muted);font-size:0.8rem}.dim{color:var(--muted)}.chip{display:inline-flex;font-size:0.8rem;border-radius:30px;background:#334156;padding:4px 10px;color:#bcd5ff}.success{color:var(--good)}.error{color:var(--bad)}pre{font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;background:#0b1119;color:#cfdaf0;border:1px solid #26374a;border-radius:10px;padding:14px;white-space:pre-wrap;word-break:break-word;max-height:390px;overflow:auto}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}.field{display:flex;flex-direction:column;align-items:stretch;gap:6px;min-width:0}.field label{font-size:0.8rem;color:var(--muted)}.field input,.field select{width:100%}.table-wrap{width:100%;overflow-x:auto}.table{border-collapse:collapse;width:100%;font-size:0.867rem;min-width:650px}.table th{text-align:left;color:var(--muted);font-size:0.733rem;letter-spacing:.08em;text-transform:uppercase;border-bottom:1px solid var(--border);padding:10px 8px}.table td{padding:10px 8px;border-bottom:1px solid #2b3645}.table input,.table select{width:100%}.table td.actions{width:65px}.empty{padding:25px;color:var(--muted)}.notice{padding:12px 15px;background:#2a3446;border-left:3px solid var(--accent);border-radius:6px;color:#dce5f1;font-size:0.867rem;margin:14px 0}.mini-note{color:var(--muted);font-size:0.8rem}.topline{display:flex;justify-content:space-between;align-items:center;gap:14px}.rowcard{background:#222b38;border:1px solid var(--border);padding:16px;border-radius:11px;margin:9px 0}.rowcard .grid{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:10px}.displayitem{display:grid;grid-template-columns:repeat(4,minmax(95px,1fr));gap:11px}.displayitem .wide{grid-column:span 2}.displayitem .check{padding-top:18px}.tag{color:var(--accent);font-size:0.8rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase}.muted-sep{border:0;border-top:1px solid var(--border);margin:22px 0}.alertbox{padding:12px 16px;background:#4c302f;border:1px solid #734c47;border-radius:9px;margin:12px 0}.header-bar{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}.toast{position:fixed;bottom:20px;right:20px;max-width:500px;z-index:5;padding:14px 18px;border-radius:9px;background:#315443;color:#e7fff4;border:1px solid #547d67;box-shadow:0 10px 38px #0007;display:none}.toast.bad{background:#613630;border-color:#b76f68}.compact{max-width:560px}.select-inline{min-width:190px}.clip{overflow:hidden;text-overflow:ellipsis}.nav-icon{display:inline-block;width:20px;height:20px;flex:none;color:var(--accent);margin-right:9px;vertical-align:-5px}nav button[data-tab]{display:flex;align-items:center;gap:10px}nav button[data-tab] .nav-icon{margin-right:0}nav button[data-tab][hidden]{display:none!important}.filename{font-family:ui-monospace,monospace;color:#b8d3fa;font-size:0.867rem}.check-row{display:flex;gap:20px;flex-wrap:wrap;margin:10px 0}
+@media(max-width:1050px){.grid2{grid-template-columns:1fr}.displayitem{grid-template-columns:repeat(2,minmax(100px,1fr))}}@media(max-width:780px){.layout{display:block}nav{position:static;height:auto;padding:12px;display:flex;flex-direction:row;flex-wrap:wrap;border-bottom:1px solid var(--border);border-right:0}nav h1{width:100%;font-size:1.13rem;margin:3px}nav small{display:none}nav button{padding:8px 12px;font-size:0.8rem}nav .bottom{margin:0}.content{padding:24px 16px 50px}h2{font-size:1.67rem}.panel{padding:14px}.rowcard .grid{grid-template-columns:1fr}.displayitem{grid-template-columns:1fr 1fr}}
 
+
+@media(min-width:781px){nav{overflow-y:auto}}
 
 /* Compact expandable mapping editor shared conceptually with LAN Web. */
 .controller-mappings{display:grid;gap:9px}
 .controller-card{border:1px solid var(--border);border-radius:12px;background:var(--panel2);overflow:hidden}
 .controller-card summary{display:flex;align-items:center;gap:12px;cursor:pointer;padding:16px;list-style:none}
 .controller-card summary::-webkit-details-marker{display:none}
-.controller-card summary::before{content:'▸';color:var(--accent);font-size:17px}
+.controller-card summary::before{content:'▸';color:var(--accent);font-size:1.13rem}
 .controller-card[open] summary::before{content:'▾'}
 .controller-summary{min-width:0;display:grid;gap:4px}
-.controller-summary small{overflow-wrap:anywhere;font-size:12px}
+.controller-summary small{overflow-wrap:anywhere;font-size:0.8rem}
 .controller-card-body{padding:16px;border-top:1px solid var(--border);display:grid;gap:14px}
+.keyboard-name{flex:1}
+.rowcard>.topline{margin-bottom:10px}
 .controller-edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .controller-button-slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .controller-button-slots label{display:flex;align-items:stretch;flex-direction:column;gap:5px;min-width:0}
@@ -28,21 +32,21 @@
 .display-detail{background:#172536;border:1px solid #36485e;border-radius:8px;padding:12px;margin-bottom:12px}
 .display-detail summary{cursor:pointer}
 .display-detected{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
-.display-token{background:#25364c;border:1px solid #455d76;border-radius:8px;padding:10px 12px;font-size:13px}
+.display-token{background:#25364c;border:1px solid #455d76;border-radius:8px;padding:10px 12px;font-size:0.867rem}
 @media(max-width:900px){.display-detail .displayitem{grid-template-columns:1fr 1fr}}
-.component-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px}
+.component-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:10px}
 .component-choice{display:flex;align-items:flex-start;gap:12px;border:1px solid #354759;border-radius:11px;padding:13px;background:#202b3a;cursor:pointer;min-height:100px}
 .component-choice:hover{border-color:#6b91c7}
 .component-choice input{flex-shrink:0;margin-top:3px}
 .component-choice span{display:flex;flex:1;flex-direction:column;gap:6px}
-.component-choice span strong{font-size:14px}.component-choice small{font-size:12px;line-height:1.4}
-.component-choice em{align-self:start;color:#9cb0c8;font-style:normal;font-size:10px;white-space:nowrap}
+.component-choice span strong{font-size:0.933rem}.component-choice small{font-size:0.8rem;line-height:1.4}
+.component-choice em{align-self:start;color:#9cb0c8;font-style:normal;font-size:0.667rem;white-space:nowrap}
 .component-choice em.installed{color:#81d39b}
-.panel[data-install-group]>.topline{flex-wrap:wrap}.panel[data-install-group]>.topline h3{margin:0}.optional-interface-list{display:grid;grid-template-columns:minmax(0,1fr);max-width:850px}.optional-interface-row{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}.optional-interface-row .btn{justify-self:start}.optional-interface-row .component-choice{width:100%}
+.panel[data-install-group]>.topline{flex-wrap:wrap}.panel[data-install-group]>.topline h3{margin:0}.optional-interface-list{display:grid;grid-template-columns:minmax(0,1fr)}.optional-interface-row{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}.optional-interface-row .btn{justify-self:start}.optional-interface-row .component-choice{width:100%}
 
 .layout-preview{margin:15px 0;padding:14px;border:1px solid var(--border);background:#131d2a;border-radius:11px}
-#displayLayoutSvg{width:100%;height:auto;min-height:170px;max-height:275px;display:block;background:#0f1723;border-radius:8px}
-.reference-view{display:grid;gap:12px;margin-top:14px}.ref-group{padding:14px;border:1px solid var(--border);border-radius:10px;background:var(--panel2)}.ref-group h4{margin:0 0 12px;font-size:16px;color:#b7d4ff}.ref-row{display:grid;grid-template-columns:minmax(160px,1fr) minmax(150px,1.3fr) 65px;gap:12px;padding:8px 0;border-bottom:1px solid #334153;font-size:13px}.ref-row:last-child{border-bottom:0}.ref-key{font-weight:700;color:#e5f6ff;overflow-wrap:anywhere}.reference-button{display:inline-flex;align-items:center;justify-content:center;width:30px;height:29px;border:1px solid #607d9f;background:#263b55;border-radius:6px;color:#fff;vertical-align:middle}.reference-button .key-symbol{display:inline-flex;align-items:center}.reference-plus{margin:0 5px;color:#99aecd}.ssh-entry{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border)}.ssh-entry:last-child{border-bottom:0}.ssh-entry p{margin:5px 0}.ssh-command,.ref-ssh-row code{display:block;padding:8px;background:#101d2a;border:1px solid #36485e;border-radius:6px;overflow-wrap:anywhere;color:#e5f1ff}.ref-ssh-row{padding:8px 0;border-bottom:1px solid #334153}.ref-ssh-row strong{font-size:13px;display:block;margin-bottom:6px}.ref-ssh-row small{display:block;color:#b5c8dc;font-size:11px;padding-top:6px}.ref-choice{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--border);border-radius:7px;padding:8px 11px;background:var(--panel2);cursor:pointer}
+#displayLayoutSvg{width:100%;height:auto;min-height:170px;max-height:min(42vh,520px);display:block;background:#0f1723;border-radius:8px}
+.reference-view{display:grid;gap:12px;margin-top:14px}.ref-group{padding:14px;border:1px solid var(--border);border-radius:10px;background:var(--panel2)}.ref-group h4{margin:0 0 12px;font-size:1.07rem;color:#b7d4ff}.ref-row{display:grid;grid-template-columns:minmax(160px,1fr) minmax(150px,1.3fr) 65px;gap:12px;padding:8px 0;border-bottom:1px solid #334153;font-size:0.867rem}.ref-row:last-child{border-bottom:0}.ref-key{font-weight:700;color:#e5f6ff;overflow-wrap:anywhere}.reference-button{display:inline-flex;align-items:center;justify-content:center;width:30px;height:29px;border:1px solid #607d9f;background:#263b55;border-radius:6px;color:#fff;vertical-align:middle}.reference-button .key-symbol{display:inline-flex;align-items:center}.reference-plus{margin:0 5px;color:#99aecd}.ssh-entry{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border)}.ssh-entry:last-child{border-bottom:0}.ssh-entry p{margin:5px 0}.ssh-command,.ref-ssh-row code{display:block;padding:8px;background:#101d2a;border:1px solid #36485e;border-radius:6px;overflow-wrap:anywhere;color:#e5f1ff}.ref-ssh-row{padding:8px 0;border-bottom:1px solid #334153}.ref-ssh-row strong{font-size:0.867rem;display:block;margin-bottom:6px}.ref-ssh-row small{display:block;color:#b5c8dc;font-size:0.733rem;padding-top:6px}.ref-choice{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--border);border-radius:7px;padding:8px 11px;background:var(--panel2);cursor:pointer}
 @media(max-width:750px){.ref-row{grid-template-columns:1fr 1fr}.ref-row span:last-child{display:none}}
 
 .password-row{display:flex;gap:8px;align-items:stretch}.password-row input{flex:1;min-width:0}.password-row button{flex:none}
@@ -53,7 +57,7 @@
 .command-section[open] summary:before{transform:rotate(90deg)}
 .command-section .command-body{padding:4px 15px 13px}
 @media(max-width:720px){.ssh-entry{align-items:stretch;flex-direction:column}.ssh-entry>.btn{align-self:start}.password-row{flex-wrap:wrap}}
-.brand{display:flex;align-items:center;gap:7px;margin:0 4px 20px}.brand img{width:49px;height:49px;object-fit:contain;flex:none}.brand h1{font-size:17px;line-height:1.15;margin:0}.brand small{display:block;margin:5px 0 0;font-size:11px}.brand>div{min-width:0}@media(max-width:780px){.brand{width:100%;margin-bottom:8px}.brand img{width:38px;height:38px}}
+.brand{display:flex;align-items:center;gap:7px;margin:0 4px 20px}.brand img{width:49px;height:49px;object-fit:contain;flex:none}.brand h1{font-size:1.13rem;line-height:1.15;margin:0}.brand small{display:block;margin:5px 0 0;font-size:0.733rem}.brand>div{min-width:0}@media(max-width:780px){.brand{width:100%;margin-bottom:8px}.brand img{width:38px;height:38px}}
 
 /* Accessible category choices with explicit contrast (no native popup palette dependence). */
 .category-picker{position:relative;width:100%;min-width:0}
@@ -69,11 +73,12 @@
 .controller-reference-panel .key-symbol svg{width:32px;height:32px}
 .controller-reference-panel .reference-plus{margin:0 4px}
 @media(max-width:800px){.controller-reference-panel .ref-row{grid-template-columns:minmax(0,1fr)}.controller-reference-panel .ref-row span:last-child{display:inline}}
-.chord-warning{background:#46391f;border:1px solid #a98b38;color:#ffe4a1;padding:11px 13px;border-radius:9px;margin:12px 0;font-size:13px}</style></head>
+.chord-warning{background:#46391f;border:1px solid #a98b38;color:#ffe4a1;padding:11px 13px;border-radius:9px;margin:12px 0;font-size:0.867rem}</style></head>
 <body><div class="layout">
 <nav><div class="brand"><img src="/icon.png" alt="" width="48" height="48"><div><h1>Bazzite Shortcuts</h1><small>Controller &amp; System Shortcuts</small></div></div>
 <button class="active" data-tab="overview"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Overview</button>
 <button data-tab="install"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4"/><path d="M4 17v4h16v-4"/></svg> Install &amp; updates</button>
+<button data-tab="lan"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg> LAN Web</button>
 <button data-tab="screens"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="19" height="14" rx="2"/><path d="M8 21h8m-4-3.5V21"/></svg> Displays</button>
 <button data-tab="controllers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8h10c2.5 0 4 2 4.5 6.5.3 2.3-1 4-3 3.5l-3.5-2H9l-3.5 2c-2 .5-3.3-1.2-3-3.5C3 10 4.5 8 7 8Z"/><path d="M7 11v5m-2.5-2.5h5m7.5-.5h.01m2 2h.01"/></svg> Controllers</button>
 <button data-tab="keyboard"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M5 8h.01M9 8h.01M13 8h.01M17 8h.01M5 11h.01M9 11h.01M13 11h.01M17 11h.01M6 15h12"/></svg> Keyboard shortcuts</button>
@@ -87,7 +92,7 @@
 <main class="content">
 <input type="file" id="configurationFileInput" accept=".json,application/json" hidden>
 <section class="view visible" id="overview"><div class="topline"><div><h2>Shortcuts Manager</h2><p class="lead">Configure shortcuts for controllers, keyboard and SSH.</p></div><span class="chip">Local only · 127.0.0.1</span></div>
-<div id="selfUpdateBanner" class="panel" style="border-color:#658ed0;background:#1e2b3e" hidden><div class="topline"><div><h3 style="margin:0 0 4px">1-Click Update Available</h3><p class="mini-note" id="selfUpdateBannerText" style="margin:0">Update the permanent KDE application and all installed components to this version while keeping your settings.</p></div><button class="btn primary" id="overviewSelfUpdate" type="button">Update Installed Manager Now</button></div></div>
+<div id="selfUpdateBanner" class="panel" style="border-color:#658ed0;background:#1e2b3e" hidden><div class="topline"><div><h3 style="margin:0 0 4px">Update available</h3><p class="mini-note" id="selfUpdateBannerText" style="margin:0">Update the permanent KDE application and all installed components to this version while keeping your settings.</p></div><button class="btn primary" id="overviewSelfUpdate" type="button">Update Installed Manager</button></div></div>
 <div id="overview-stats" class="stats"></div>
 <div class="grid2"><div class="panel"><h3>Quick start</h3><p>Install the components you need, then choose an action and assign a shortcut.</p><div class="controls"><button class="btn primary" data-goto="install">Install components</button><button class="btn" data-goto="screens">Configure displays</button><button class="btn warning" id="overviewReset">Cleanup &amp; Restore</button></div></div><div class="panel"><h3>Important</h3><p>Saving a shortcut does not run it. Applying a display profile or running an action requires your confirmation where shown.</p></div></div>
 <div class="panel"><div class="topline"><h3>System services</h3><div class="controls"><button class="btn tiny" id="refreshState">Refresh</button><button class="btn tiny warning" id="restartManagedServices">Restart All Managed Services</button></div></div><div id="overview-services" class="stats"></div><p class="mini-note">Restarts installed Manager services and clears start-limit errors. Disabled services stay off.</p></div></section>
@@ -99,9 +104,9 @@
   <p class="mini-note" id="kdeInstallDetails">Installed app: ~/.local/opt/bazzite-shortcuts-manager/Bazzite-Shortcuts-Manager.pyz · KDE menu: search for Bazzite Shortcuts Manager. If it does not appear, use Refresh KDE Menu.</p>
 </div>
 <div class="panel"><h3>Update the complete Manager</h3>
-  <p class="mini-note">Update in 1 click directly from this running package, or select a newer Manager <strong>ZIP / PYZ</strong> file. The update refreshes all installed components, including Decky and LAN Web, while keeping your settings.</p>
+  <p class="mini-note">Update from a release ZIP or PYZ. Installed components are updated and your settings are kept.</p>
   <input type="file" id="managerUpdateZip" accept=".zip,.pyz,application/zip,application/octet-stream" hidden>
-  <div class="controls"><button class="btn primary" id="selfUpdateNow" type="button" hidden>Update Installed Manager (1-Click)</button><button class="btn" id="chooseManagerUpdate">Choose Release ZIP / PYZ…</button><button class="btn primary" id="applyManagerUpdate" disabled>Install Selected Update</button></div>
+  <div class="controls"><button class="btn primary" id="selfUpdateNow" type="button" hidden>Update Installed Manager</button><button class="btn" id="chooseManagerUpdate">Choose Release ZIP / PYZ…</button><button class="btn primary" id="applyManagerUpdate" disabled>Install Selected Update</button></div>
   <pre id="managerUpdatePreview" hidden></pre>
   <p class="mini-note">Follow the result in Konsole. The Manager reloads after a successful update. Reboot if Bazzite requests it for system packages.</p>
 </div>
@@ -126,11 +131,9 @@
 </div>
 <div class="panel" data-install-group="interfaces"><div class="topline"><h3>Optional interfaces</h3><div class="controls"><button class="btn tiny" type="button" data-select-group="interfaces">Select All</button><button class="btn tiny ghost" type="button" data-clear-group="interfaces">Clear Selection</button></div></div><p class="mini-note">Decky and LAN Web share the same saved settings. Both update with the complete Manager.</p>
 <div class="component-grid optional-interface-list">
-<label class="component-choice"><input type="checkbox" data-component="lan-web"><span><strong>LAN Web Interface</strong><small>Manage mappings and run registered commands from a browser on a trusted network. Set sign-in credentials when you enable access.</small></span><em data-installed="lan-web">Not installed</em></label>
-<div class="optional-interface-row"><label class="component-choice"><input type="checkbox" data-component="decky"><span><strong>Decky Loader Plugin</strong><small>Full-screen controller mapping editor in Steam Game Mode. Requires Decky Loader. To install, select this option and use Install selected components below.</small></span><em data-installed="decky">Not installed</em></label><button class="btn warning" id="uninstallDecky" type="button">Uninstall Decky Plugin</button></div>
+<label class="component-choice"><input type="checkbox" data-component="lan-web"><span><strong>LAN Web Interface</strong><small>Manage mappings and run registered commands from a browser. Configure access under LAN Web in the menu.</small></span><em data-installed="lan-web">Not installed</em></label>
+<div class="optional-interface-row"><label class="component-choice"><input type="checkbox" data-component="decky"><span><strong>Decky Loader Plugin</strong><small>View and edit controller shortcuts in Steam Game Mode. Requires Decky Loader.</small></span><em data-installed="decky">Not installed</em></label><button class="btn warning" id="uninstallDecky" type="button">Uninstall Decky Plugin</button></div>
 </div><p class="mini-note">Removes the plugin only; Decky Loader and your mappings remain.</p></div>
-<div class="panel"><h3>LAN Web sign-in</h3><p class="mini-note">Set a username and password. Use LAN Web only on a trusted network; HTTP is not encrypted.</p><div class="grid2"><label class="field">Username<input id="lanUsername" autocomplete="off" spellcheck="false" maxlength="32" placeholder="3–32 letters, numbers, _ or -"></label><label class="field">Password<div class="password-row"><input id="lanPassword" type="password" autocomplete="new-password" minlength="4" maxlength="128" placeholder="4–128 characters"><button type="button" class="btn" id="lanShowPassword" aria-pressed="false">Show</button></div></label></div><div class="controls"><button class="btn primary" id="lanSaveCredentials">Save / change credentials</button><button class="btn warning" id="lanResetCredentials">Reset credentials</button></div></div>
-<div class="panel"><h3>LAN Web control</h3><p class="mini-note">Enable or stop browser access without removing your settings.</p><div class="controls"><button class="btn" id="lanRefresh">Refresh status</button><button class="btn primary" id="lanEnable">Enable LAN Web</button><button class="btn warning" id="lanDisable">Disable LAN Web</button></div><pre id="lanStatus"></pre></div>
 <div class="panel"><div id="componentSelectionNote" class="notice">No optional components selected.</div><div class="controls"><button class="btn" id="installPreview">Preview selected components</button><button class="btn primary" id="installNow" disabled>Install selected components</button></div><p class="mini-note">The installation opens in Konsole. Unselected components are unchanged.</p><pre id="installLog" hidden></pre></div>
 <div class="panel"><h3>Uninstall selected components</h3><p class="mini-note">Select components above and choose Uninstall. Other components and saved mappings remain. Mappings for removed features are inactive until reinstallation. To remove everything, use Cleanup &amp; Restore below.</p><div class="controls"><button class="btn" id="selectedUninstallPreview" disabled>Preview selected removal</button><button class="btn warning" id="selectedUninstallNow" disabled>Uninstall selected components</button></div><pre id="selectedUninstallLog" hidden></pre></div>
 <div class="panel" id="resetPanel" style="border-color:#785354"><h3>Cleanup &amp; Restore</h3>
@@ -146,6 +149,13 @@
   <button id="resetNow" class="btn warning" disabled>Confirm Component Reset</button>
 </div>
 </div></section>
+<section class="view" id="lan">
+<h2>LAN Web</h2>
+<p class="lead">Manage browser access on a trusted local network. HTTP sends credentials without encryption.</p>
+<div class="notice" id="lanInstallNotice" hidden>Install LAN Web Interface under Optional interfaces. <button class="btn tiny" type="button" data-goto="install">Open Install &amp; updates</button></div>
+<div class="panel"><h3>LAN Web control</h3><pre id="lanStatus" role="status">Checking status…</pre><div class="controls"><button class="btn" id="lanRefresh">Refresh status</button><button class="btn primary" id="lanEnable" disabled>Enable LAN Web</button><button class="btn warning" id="lanDisable" disabled>Disable LAN Web</button></div></div>
+<div class="panel"><h3>LAN Web sign-in</h3><div class="grid2"><label class="field">Username<input id="lanUsername" autocomplete="off" spellcheck="false" maxlength="32" placeholder="3–32 letters, numbers, _ or -"></label><label class="field">Password<div class="password-row"><input id="lanPassword" type="password" autocomplete="new-password" minlength="4" maxlength="128" placeholder="4–128 characters"><button type="button" class="btn" id="lanShowPassword" aria-pressed="false">Show</button></div></label></div><div class="controls"><button class="btn primary" id="lanSaveCredentials">Save / change credentials</button><button class="btn warning" id="lanResetCredentials" disabled>Reset credentials</button></div></div>
+</section>
 <section class="view" id="screens"><h2>Display profiles</h2><p class="lead">Create up to 10 display profiles, detect outputs and preview layouts before applying them.</p>
 <div class="panel"><div class="toolbar"><label>Profile <select id="screenSelect" class="select-inline"></select></label><button class="btn" id="screenNew">New profile</button><button class="btn" id="screenCapture">Capture current layout</button><button class="btn warning" id="screenRemove">Delete profile</button></div><div class="field compact"><label>Profile description</label><input id="screenDescription" placeholder="Describe this layout"><small id="screenAlias" class="mini-note">Profile aliases can be reviewed and edited under Action aliases.</small></div><div class="display-detail" id="screenAudioPanel" style="margin-top:12px"><div class="topline"><strong>Audio output (applied with layout)</strong><span class="chip" id="screenAudioStatusChip">Automatic</span></div><div class="grid2" style="margin-top:10px"><div class="field"><label for="screenAudioMode">Audio behavior</label><select id="screenAudioMode"><option value="auto">Automatic (captured output, fallback to display HDMI/DP)</option><option value="display">Follow enabled display audio (HDMI / DisplayPort)</option><option value="device">Selected audio device only</option><option value="keep">Keep current audio (do not switch)</option></select></div><div class="field"><label for="screenAudioDevice">Target audio output</label><select id="screenAudioDevice"><option value="">Auto-detect display HDMI/DP audio</option></select></div></div><div class="controls" style="margin:10px 0 6px"><button class="btn tiny" type="button" id="screenAudioCapture">Capture current audio</button><button class="btn tiny" type="button" id="screenAudioRefresh">Refresh audio outputs</button><button class="btn tiny" type="button" id="screenAudioTest">Test audio switch</button><label class="mini-note"><input type="checkbox" id="screenAudioMoveStreams" checked> Move active audio streams</label></div><div class="mini-note" id="screenAudioSummary">Automatic mode uses resilient hardware &amp; EDID matching when Linux renumbers sinks or card profiles. Also available via SSH: <code>display-profiles capture &lt;name&gt;</code>.</div></div><div id="screenOutputs"></div><div class="layout-preview"><div class="topline"><strong>Layout preview</strong><span class="mini-note">Live preview · does not modify displays</span></div><svg id="displayLayoutSvg" viewBox="0 0 740 240" role="img" aria-label="Relative display positions"></svg><div id="displayLayoutDetails" class="mini-note"></div></div><div class="controls"><label class="field">Available display <select id="screenOutputChoice" class="select-inline"><option value="">Detect displays first</option></select></label><button class="btn" id="screenAddOutput">Add selected display</button><button class="btn" id="screenArrangeH">Arrange side by side</button><button class="btn" id="screenArrangeV">Stack vertically</button><button class="btn primary" id="screenSave">Save profiles</button><button class="btn" id="screenExport">Export all profiles</button><button class="btn" id="screenImport">Import profiles</button><button class="btn" id="screenPreview">Preview commands</button><button class="btn warning" id="screenApply">Apply this layout</button></div><pre id="screenLog" hidden></pre></div>
 <div class="panel"><h3>Connected displays</h3><div id="displayDiscovery" class="mini-note">Detection runs automatically in KDE Plasma.</div><div class="controls"><button class="btn" id="screenStatus">Refresh detected displays</button></div><p class="mini-note">Connected displays and supported resolution/refresh-rate options are read from KDE Plasma automatically. Start this manager from KDE Plasma to configure outputs.</p><pre id="screenStatusLog" hidden></pre></div></section>
@@ -190,7 +200,7 @@
 <script>
 // Shared 32x32 controller glyphs: the same vectors are used in KDE, LAN Web,
 // printable PDF; avoid font-dependent View/Menu symbols.
-const BSM_GLYPHS = {"steam":{"VIEW":[["r",6,10,15,14],["r",11,7,15,14]],"MENU":[["l",7,11,25,11],["l",7,16,25,16],["l",7,21,25,21]],"QAM":[["c",8,16,2],["c",16,16,2],["c",24,16,2]],"DPAD_UP":[["l",16,24,16,8],["l",16,8,10,14],["l",16,8,22,14]],"DPAD_DOWN":[["l",16,8,16,24],["l",16,24,10,18],["l",16,24,22,18]],"DPAD_LEFT":[["l",24,16,8,16],["l",8,16,14,10],["l",8,16,14,22]],"DPAD_RIGHT":[["l",8,16,24,16],["l",24,16,18,10],["l",24,16,18,22]],"A":[["c",16,16,11],["t","A"]],"B":[["c",16,16,11],["t","B"]],"X":[["c",16,16,11],["t","X"]],"Y":[["c",16,16,11],["t","Y"]],"L3":[["r",6,7,20,18],["t","L3"]],"R3":[["r",6,7,20,18],["t","R3"]],"L4":[["r",6,7,20,18],["t","L4"]],"L5":[["r",6,7,20,18],["t","L5"]],"R4":[["r",6,7,20,18],["t","R4"]],"R5":[["r",6,7,20,18],["t","R5"]],"LB":[["r",5,9,22,14],["t","LB"]],"RB":[["r",5,9,22,14],["t","RB"]],"LT":[["r",5,9,22,14],["t","LT"]],"RT":[["r",5,9,22,14],["t","RT"]],"MOD":[["r",5,9,22,14],["p",10,16,17,11,17,21]]},"dualsense":{"MOD":[["l",7,9,25,9],["l",7,16,21,16],["l",7,23,16,23]],"MENU":[["l",7,11,25,11],["l",7,16,25,16],["l",7,21,25,21]],"DPAD_UP":[["l",16,24,16,8],["l",16,8,10,14],["l",16,8,22,14]],"DPAD_DOWN":[["l",16,8,16,24],["l",16,24,10,18],["l",16,24,22,18]],"DPAD_LEFT":[["l",24,16,8,16],["l",8,16,14,10],["l",8,16,14,22]],"DPAD_RIGHT":[["l",8,16,24,16],["l",24,16,18,10],["l",24,16,18,22]],"A":[["l",10,10,22,22],["l",22,10,10,22]],"B":[["c",16,16,9]],"X":[["r",9,9,14,14]],"Y":[["p",16,7,25,23,7,23]],"L3":[["r",6,7,20,18],["t","L3"]],"R3":[["r",6,7,20,18],["t","R3"]],"L4":[["r",6,7,20,18],["t","L4"]],"L5":[["r",6,7,20,18],["t","L5"]],"R4":[["r",6,7,20,18],["t","R4"]],"R5":[["r",6,7,20,18],["t","R5"]],"L1":[["r",5,9,22,14],["t","L1"]],"R1":[["r",5,9,22,14],["t","R1"]],"L2":[["r",5,9,22,14],["t","L2"]],"R2":[["r",5,9,22,14],["t","R2"]]},"dualshock4":{"MOD":[["c",8,16,2.6],["c",24,8,2.6],["c",24,24,2.6],["l",10,15,21,9],["l",10,17,21,23]],"MENU":[["l",7,11,25,11],["l",7,16,25,16],["l",7,21,25,21]],"DPAD_UP":[["l",16,24,16,8],["l",16,8,10,14],["l",16,8,22,14]],"DPAD_DOWN":[["l",16,8,16,24],["l",16,24,10,18],["l",16,24,22,18]],"DPAD_LEFT":[["l",24,16,8,16],["l",8,16,14,10],["l",8,16,14,22]],"DPAD_RIGHT":[["l",8,16,24,16],["l",24,16,18,10],["l",24,16,18,22]],"A":[["l",10,10,22,22],["l",22,10,10,22]],"B":[["c",16,16,9]],"X":[["r",9,9,14,14]],"Y":[["p",16,7,25,23,7,23]],"L3":[["r",6,7,20,18],["t","L3"]],"R3":[["r",6,7,20,18],["t","R3"]],"L4":[["r",6,7,20,18],["t","L4"]],"L5":[["r",6,7,20,18],["t","L5"]],"R4":[["r",6,7,20,18],["t","R4"]],"R5":[["r",6,7,20,18],["t","R5"]],"L1":[["r",5,9,22,14],["t","L1"]],"R1":[["r",5,9,22,14],["t","R1"]],"L2":[["r",5,9,22,14],["t","L2"]],"R2":[["r",5,9,22,14],["t","R2"]]},"xbox":{"MOD":[["r",6,10,15,14],["r",11,7,15,14]],"MENU":[["l",7,11,25,11],["l",7,16,25,16],["l",7,21,25,21]],"DPAD_UP":[["l",16,24,16,8],["l",16,8,10,14],["l",16,8,22,14]],"DPAD_DOWN":[["l",16,8,16,24],["l",16,24,10,18],["l",16,24,22,18]],"DPAD_LEFT":[["l",24,16,8,16],["l",8,16,14,10],["l",8,16,14,22]],"DPAD_RIGHT":[["l",8,16,24,16],["l",24,16,18,10],["l",24,16,18,22]],"A":[["c",16,16,11],["t","A"]],"B":[["c",16,16,11],["t","B"]],"X":[["c",16,16,11],["t","X"]],"Y":[["c",16,16,11],["t","Y"]],"L3":[["r",6,7,20,18],["t","L3"]],"R3":[["r",6,7,20,18],["t","R3"]],"L4":[["r",6,7,20,18],["t","L4"]],"L5":[["r",6,7,20,18],["t","L5"]],"R4":[["r",6,7,20,18],["t","R4"]],"R5":[["r",6,7,20,18],["t","R5"]],"L1":[["r",5,9,22,14],["t","LB"]],"R1":[["r",5,9,22,14],["t","RB"]],"L2":[["r",5,9,22,14],["t","LT"]],"R2":[["r",5,9,22,14],["t","RT"]]}};
+const BSM_GLYPHS = __CONTROLLER_GLYPHS__;
 function bsmGlyphOps(which,key){return (BSM_GLYPHS[which]||{})[key]||[['r',5,9,22,14],['t',String(key)]]}
 function bsmSvgGlyph(which,key,size=25){
  const escGlyph=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -229,7 +239,7 @@ initCategoryPickers();
 const TOKEN='__SESSION_TOKEN__';
 const $=id=>document.getElementById(id);
 let preferredController='steam',controllerPreferenceInitialized=false,controllersInstalled=false;const CONTROLLER_ORDER=['steam','dualsense','dualshock4','xbox'];
-let screens=null,curScreen='',detectedDisplays=[],detectedAudio={available:false,outputs:[],current:null},audioOptionTargets=new Map();let controller=null,controllerKind='steam',activeMapping=0;let keyboard=null,actions=[];let customRegistry={actions:{}},aliasRegistry=null,refDoc=null,refSelected=new Set();const OPTIONAL_AUDIO=['audio:cycle-output','audio:volume-up','audio:volume-down','audio:volume-mute','audio:microphone-cycle','audio:microphone-mute','audio:media-play-pause','audio:media-next','audio:media-previous'];
+let screens=null,curScreen='',detectedDisplays=[],detectedAudio={available:false,outputs:[],current:null},audioOptionTargets=new Map();let controller=null,controllerKind='steam';let keyboard=null;let customRegistry={actions:{}},aliasRegistry=null,refDoc=null,refSelected=new Set();
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function notify(message,bad=false){let t=$('toast');t.textContent=message;t.className='toast'+(bad?' bad':'');t.style.display='block';clearTimeout(notify.h);notify.h=setTimeout(()=>t.style.display='none',5000)}
 async function api(path,data){const opts={headers:{'X-Bazzite-Token':TOKEN}};if(data!==undefined){opts.method='POST';opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(data)}let res=await fetch(path,opts),r=await res.json();if(!res.ok)throw Error(r.error||'Request failed');return r}
@@ -286,13 +296,15 @@ function resetInstallDraft(){
   $('resetNow').textContent='Confirm Component Reset';
   $('cleanupWordLabel').textContent='Confirmation phrase';
   $('cleanupDescription').textContent='';
+}
+function resetLanDraft(){
   $('lanUsername').value='';
   $('lanPassword').value='';
   $('lanShowPassword').textContent='Show';
   $('lanShowPassword').setAttribute('aria-pressed','false');
   $('lanPassword').type='password';
 }
-function tab(which){if(NAV_GATES[which]&&!installedModules[NAV_GATES[which]]){notify('Install the required component from Install & updates first.');return;}if(currentTab!==which){if(currentTab==='install')resetInstallDraft();document.querySelectorAll('.view details.command-section').forEach(el=>el.open=false);currentTab=which;}document.querySelectorAll('.view').forEach(e=>e.classList.toggle('visible',e.id===which));document.querySelectorAll('nav button[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===which));if(which==='screens')run(loadScreens);if(which==='controllers'){if(currentTab===which)$('controllerSelect').value=preferredController;run(loadController);}if(which==='keyboard')run(loadKeyboard);if(which==='overview')run(loadState);if(which==='install'){run(refreshLan);run(loadState)};if(which==='custom')run(loadCustomActions);if(which==='reference')run(loadReference);if(which==='ssh')run(loadSshCatalog);if(which==='aliases')run(loadAliases);if(which==='steam')run(loadActionsTest)}
+function tab(which){if(NAV_GATES[which]&&!installedModules[NAV_GATES[which]]){notify('Install the required component from Install & updates first.');return;}if(currentTab!==which){if(currentTab==='install')resetInstallDraft();if(currentTab==='lan')resetLanDraft();document.querySelectorAll('.view details.command-section').forEach(el=>el.open=false);currentTab=which;}document.querySelectorAll('.view').forEach(e=>e.classList.toggle('visible',e.id===which));document.querySelectorAll('nav button[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===which));if(which==='screens')run(loadScreens);if(which==='controllers'){if(currentTab===which)$('controllerSelect').value=preferredController;run(loadController);}if(which==='keyboard')run(loadKeyboard);if(which==='overview'||which==='install')run(loadState);if(which==='lan')run(refreshLan);if(which==='custom')run(loadCustomActions);if(which==='reference')run(loadReference);if(which==='ssh')run(loadSshCatalog);if(which==='aliases')run(loadAliases);if(which==='steam')run(loadActionsTest)}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>tab(b.dataset.tab));document.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>tab(b.dataset.goto));
 function reorderControllerSelect(select,order){
  if(!select)return;
@@ -316,9 +328,11 @@ async function loadState(){const s=await api('/api/state');updateNavigation(s);u
 let lanCredentialsConfigured=false;
 async function refreshLan(){
  const info=await api('/api/lan/info');
+ if(currentTab!=='lan')return;
  const el=$('lanStatus');
  const lanUrl=info.url||(info.host&&!info.host.startsWith('(')?'http://'+info.host+':'+info.port:'http://<PC-LAN-IP>:'+info.port);
- el.textContent=`Service: ${info.installed?(info.active?'active':'stopped'):'not installed'}\nCredentials: ${info.configured?'configured':'not configured'}${info.username?' ('+info.username+')':''}\nPort: ${info.port}\nConnection: ${lanUrl}\nUse only a trusted home network; HTTP does not encrypt the password in transit.`;
+ el.textContent=`Service: ${info.installed?(info.active?'active':'stopped'):'not installed'}\nCredentials: ${info.configured?'configured':'not configured'}${info.username?' ('+info.username+')':''}`+(info.installed?`\nPort: ${info.port}\nConnection: ${lanUrl}`:'');
+ $('lanInstallNotice').hidden=info.installed;
  lanCredentialsConfigured=info.configured;
  $('lanEnable').disabled=!info.installed;
  $('lanResetCredentials').disabled=!info.configured;
@@ -366,10 +380,8 @@ async function watchComponentOperation(result,label){
   catch(e){notify('Could not check the operation: '+e.message,true);await loadState();return;}
   if(!status.finished)continue;
   await loadState();
-  if(currentTab==='install'){
-   if(epoch===installDraftEpoch)resetInstallDraft();
-   await refreshLan();
-  }
+  if(currentTab==='install'&&epoch===installDraftEpoch)resetInstallDraft();
+  if(currentTab==='lan')await refreshLan();
   notify(status.success?label+' finished. Installed components and menu updated.':label+' failed. Review the Konsole output.',!status.success);
   return;
  }
@@ -554,7 +566,7 @@ function renderAudioControls(p){
   const tLabel=savedTarget.label||savedTarget.sink_name||'captured output';
   summary.textContent=(mode==='auto'?'Automatic target: ':'Strict target: ')+tLabel+(matchedLiveKey==='__saved__'?' (currently offline — will wait on hotplug'+(mode==='auto'?' or fall back to display audio)':'') : ' (matched on this PC)')+'.';
  }else{
-  summary.textContent=mode==='auto'?'No fixed device saved — will automatically follow the enabled display HDMI/DP audio, or click "Capture current audio" to lock in headphones/speakers/TV.':'Choose a target audio output or click "Capture current audio".';
+  summary.textContent=mode==='auto'?'No fixed device saved — will automatically follow the enabled display HDMI/DP audio, or click "Capture current audio" to save the current device.':'Choose a target audio output or click "Capture current audio".';
  }
 }
 function readScreen(){if(!screens||!screens.profiles[curScreen])return;screens.profiles[curScreen].description=$('screenDescription').value;
@@ -628,12 +640,6 @@ async function loadAliasData(){aliasRegistry=await api('/api/aliases')}
 function aliasTargets(){return aliasRegistry?.targets||[]}
 function assignedAliases(){return aliasTargets().filter(t=>t.aliases?.length)}
 function aliasOptions(){return assignedAliases().map(t=>({id:'target:'+t.target,alias:t.aliases[0],category:t.category,label:t.label,risk:t.risk}))}
-const DEFAULT_ALIASES=new Set(['AudioCycle','VolumeUp','VolumeDown','VolumeMute','MicrophoneCycle','MicrophoneMute','MediaPlayPause','MediaNext','MediaPrevious','ClipboardSend','ClipboardRead','ClipboardCopy','ClipboardPaste','PowerOff','PowerReboot','PowerSuspend','PlasmaDesktop','SteamGameMode','SteamRefresh','SteamQuitGame','SteamRestart','GamescopeRestart','SteamScreenLock','BluetoothOn','BluetoothOff','BluetoothToggle','WifiOn','WifiOff','WifiToggle']);
-function aliasDefaultName(t){
- if(t.target.startsWith('builtin:')){const name=t.target.slice(8);return DEFAULT_ALIASES.has(name)?name:'';}
- if(t.target.startsWith('profile:'))return t.target.slice(8).split(/[-_]+/).filter(Boolean).map(x=>x[0].toUpperCase()+x.slice(1)).join('');
- return '';
-}
 function captureAliasEdits(){if(!aliasRegistry)return;for(const input of document.querySelectorAll('[data-alias-primary]')){
  const target=input.dataset.aliasPrimary,name=input.value.trim();
  if(target.startsWith('hdr:')){for(const [key,value] of Object.entries(aliasRegistry.preferences.extra))if(value===target)delete aliasRegistry.preferences.extra[key];if(name)aliasRegistry.preferences.extra[name]=target;}
@@ -645,7 +651,7 @@ function renderAliases(){
  const prefs=aliasRegistry.preferences||{overrides:{},extra:{}};
  const groups=new Map();for(const t of targets){const group=t.category||'other';if(!groups.has(group))groups.set(group,[]);groups.get(group).push(t)}
  $('aliasActionRows').innerHTML=[...groups].map(([category,rows])=>`<details class="command-section" data-alias-group="${esc(category)}"><summary>${esc(category[0].toUpperCase()+category.slice(1))} <span class="mini-note">(${rows.length})</span></summary><div class="command-body">${rows.map(t=>{
- const defaultName=aliasDefaultName(t);
+ const defaultName=t.defaultAlias;
  const value=t.target.startsWith('hdr:')?(Object.entries(prefs.extra).find(([n,v])=>v===t.target)?.[0]||''):(Object.prototype.hasOwnProperty.call(prefs.overrides,t.target)?prefs.overrides[t.target]:defaultName);
  return `<div class="topline" style="gap:12px;padding:10px 0;border-bottom:1px solid #354759"><div style="flex:1"><strong>${esc(t.label)}</strong><div class="mini-note">${esc(t.target)}</div></div><input data-alias-primary="${esc(t.target)}" aria-label="Alias for ${esc(t.label)}" placeholder="No alias" maxlength="71" value="${esc(value)}" style="width:190px"></div>`;
  }).join('')}</div></details>`).join('');
@@ -660,7 +666,7 @@ $('aliasAddDefaults').onclick=()=>run(async()=>{
  const used=new Set([...Object.values(prefs.overrides),...Object.keys(prefs.extra)].filter(Boolean).map(a=>a.toLowerCase()));
  let added=0,conflicts=0;
  for(const target of aliasTargets()){
-   const recommended=aliasDefaultName(target);
+   const recommended=target.defaultAlias;
    if(!recommended||!target.target.startsWith('builtin:')||(prefs.overrides[target.target]||'').trim())continue;
    if(used.has(recommended.toLowerCase())){conflicts++;continue;}
    prefs.overrides[target.target]=recommended;used.add(recommended.toLowerCase());added++;
@@ -739,12 +745,12 @@ function updateControllerOverlap(){
  dest.className='chord-warning';
  dest.textContent=overlaps.length?`Overlapping shortcuts: ${overlaps.join('; ')}. The three-button combination takes priority when completed before the two-button hold expires; shared pairs have a minimum 650 ms decision window.`:'';
 }
-const MIN_HOLD_MS={'target:builtin:DisplayManagerRestart':6500,'target:builtin:PowerOff':3500,'target:builtin:PowerReboot':3500,'target:builtin:GamescopeRestart':3000,'target:builtin:PowerSuspend':2800,'target:builtin:PlasmaDesktop':2800,'target:builtin:SteamGameMode':2800,'target:builtin:SteamRestart':2500,'target:builtin:SteamRefresh':1600,'target:builtin:SteamQuitGame':1200};
-function minHoldForAction(id){const s=String(id||'');return MIN_HOLD_MS[s]||(s.startsWith('target:profile:')||s.startsWith('target:hdr:')?1800:100)}
+function minHoldForAction(id){return aliasTargets().find(target=>'target:'+target.target===id)?.minHoldMs??100}
 function renderController(openIndex=-1){
  $('controllerInstallStatus').textContent=controller.installed?'Configuration installed':'Editing package defaults';
  const opts=controllerActions(),buttons=controller.buttons||buttonsFor(controllerKind);
- $('controllerRows').innerHTML=controller.bindings.map((b,i)=>`<details class="controller-card" data-crow="${i}" ${i===openIndex?'open':''}><summary><span class="controller-summary"><strong>${esc(b.name||b.action)}</strong><small>${esc(displayButtons(b.buttons))} · ${esc(actionLabel(b.action))}${b.enabled===false?' · Disabled':''}</small></span></summary><div class="controller-card-body"><div class="controller-edit-grid"><div class="field"><label>Shortcut name</label><input data-f="name" maxlength="70" value="${esc(b.name||b.action)}"></div><div class="field"><label>Action</label><select data-f="action">${unavailableActionOption(b.action,opts)}${opts.map(id=>`<option value="${esc(id)}" ${id===b.action?'selected':''}>${esc(actionLabel(id))}</option>`).join('')}</select></div></div><div class="field"><label>Button combination</label><div class="controller-button-slots">${[0,1,2].map(slot=>`<label><small>Button ${slot+1}${slot===2?' (optional)':''}</small><select data-button-slot="${slot}">${controllerButtonOptions(buttons,b.buttons[slot]||'',slot===2)}</select></label>`).join('')}</div></div><div class="controller-edit-grid"><div class="field"><label>Hold time (ms)</label><input data-f="hold_ms" type="number" min="100" max="15000" value="${b.hold_ms}"></div><div class="field"><label>Cooldown (ms)</label><input data-f="cooldown_ms" type="number" min="0" max="60000" value="${b.cooldown_ms??0}"></div></div><div class="controls"><label><input data-f="enabled" type="checkbox" ${b.enabled!==false?'checked':''}> Enabled</label><button class="btn tiny warning" data-cdel="${i}">Delete shortcut</button></div></div></details>`).join('');
+ $('controllerRows').innerHTML=controller.bindings.map((b,i)=>`<details class="controller-card" data-crow="${i}" ${i===openIndex?'open':''}><summary><span class="controller-summary"><strong>${esc(b.name||b.action)}</strong><small>${esc(displayButtons(b.buttons))} · <span data-shortcut-action>${esc(actionLabel(b.action))}</span>${b.enabled===false?' · Disabled':''}</small></span></summary><div class="controller-card-body"><div class="controller-edit-grid"><div class="field"><label>Shortcut name</label><input data-f="name" maxlength="70" value="${esc(b.name??b.action)}"></div><div class="field"><label>Action</label><select data-f="action">${unavailableActionOption(b.action,opts)}${opts.map(id=>`<option value="${esc(id)}" ${id===b.action?'selected':''}>${esc(actionLabel(id))}</option>`).join('')}</select></div></div><div class="field"><label>Button combination</label><div class="controller-button-slots">${[0,1,2].map(slot=>`<label><small>Button ${slot+1}${slot===2?' (optional)':''}</small><select data-button-slot="${slot}">${controllerButtonOptions(buttons,b.buttons[slot]||'',slot===2)}</select></label>`).join('')}</div></div><div class="controller-edit-grid"><div class="field"><label>Hold time (ms)</label><input data-f="hold_ms" type="number" min="100" max="15000" value="${b.hold_ms}"></div><div class="field"><label>Cooldown (ms)</label><input data-f="cooldown_ms" type="number" min="0" max="60000" value="${b.cooldown_ms??0}"></div></div><div class="controls"><label><input data-f="enabled" type="checkbox" ${b.enabled!==false?'checked':''}> Enabled</label><button class="btn tiny warning" data-cdel="${i}">Delete shortcut</button></div></div></details>`).join('');
+ document.querySelectorAll('[data-crow]').forEach((row,i)=>wireShortcutName(row,controller.bindings[i]));
  document.querySelectorAll('[data-cdel]').forEach(el=>el.onclick=()=>{
    readController();const idx=Number(el.dataset.cdel);controller.bindings.splice(idx,1);
    renderController(-1);
@@ -768,10 +774,10 @@ document.addEventListener('change',e=>{if(e.target.closest?.('#controllerRows'))
 function readController(){if(!controller)return;controller.bindings=[...document.querySelectorAll('[data-crow]')].map(row=>{
  const get=key=>row.querySelector(`[data-f="${key}"]`);
  const current=controller.bindings[Number(row.dataset.crow)];
- return {sync_id:current?.sync_id,name:get('name').value.trim(),
+ return Object.assign(current,{name:get('name').value.trim(),
    buttons:[...row.querySelectorAll('[data-button-slot]')].map(x=>x.value).filter(Boolean),
    action:get('action').value,hold_ms:Number(get('hold_ms').value),
-   cooldown_ms:Number(get('cooldown_ms').value),enabled:get('enabled').checked};
+   cooldown_ms:Number(get('cooldown_ms').value),enabled:get('enabled').checked});
  });}
 async function loadController(){await loadAliasData();const which=$('controllerSelect').value;const data=await api('/api/controllers?which='+encodeURIComponent(which));if(which!==$('controllerSelect').value)return;controllerKind=which;controller=data;renderController();await loadControllerReference(which)}
 async function loadControllerReference(which){
@@ -785,19 +791,71 @@ async function loadControllerReference(which){
 function controllerTitle(which){return ({steam:'Steam Controller',dualsense:'DualSense',dualshock4:'DualShock 4',xbox:'Xbox'})[which]||which;}
 $('controllerSelect').onchange=()=>run(loadController);
 $('controllerPreferred').onchange=()=>run(async()=>{const which=$('controllerPreferred').value;const result=await api('/api/controller/preference',{which});preferredController=which;const order=result.controllerOrder;reorderControllerSelect($('controllerSelect'),order);reorderControllerSelect($('controllerPreferred'),order);notify('Preferred controller saved. It will appear first in KDE, LAN Web, Decky and PDF.');});
-$('controllerAdd').onclick=()=>run(async()=>{if(!aliasOptions().length)throw Error('Create an action alias before adding a shortcut.');readController();const b=buttonsFor(controllerKind);const used=new Set(controller.bindings.map(x=>x.buttons.slice().sort().join('+')));let chosen=null;for(let i=0;i<b.length&&!chosen;i++)for(let j=i+1;j<b.length;j++){const pair=[b[i],b[j]];if(!used.has(pair.slice().sort().join('+'))){chosen=pair;break}}if(!chosen)throw Error('No free two-button combinations. Remove a mapping before adding.');const defaultAct=aliasOptions()[0].id;controller.bindings.push({name:'New shortcut',buttons:chosen,action:defaultAct,hold_ms:Math.max(1800,minHoldForAction(defaultAct)),cooldown_ms:1500,enabled:true});renderController(controller.bindings.length-1);notify('New mapping added. Choose any two or three buttons before saving.')});
+$('controllerAdd').onclick=()=>run(async()=>{
+ const defaultAction=aliasOptions()[0];
+ if(!defaultAction)throw Error('Create an action alias before adding a shortcut.');
+ readController();
+ const buttons=buttonsFor(controllerKind);
+ const used=new Set(controller.bindings.map(mapping=>mapping.buttons.slice().sort().join('+')));
+ let chosen=null;
+ for(let i=0;i<buttons.length&&!chosen;i++)for(let j=i+1;j<buttons.length;j++){
+   const pair=[buttons[i],buttons[j]];
+   if(!used.has(pair.slice().sort().join('+'))){chosen=pair;break}
+ }
+ if(!chosen)throw Error('No free two-button combinations. Remove a mapping before adding.');
+ const binding={name:suggestedShortcutName(defaultAction),buttons:chosen,action:defaultAction.id,
+   hold_ms:Math.max(1800,minHoldForAction(defaultAction.id)),cooldown_ms:1500,enabled:true};
+ autoNamedShortcuts.add(binding);
+ controller.bindings.push(binding);
+ renderController(controller.bindings.length-1);
+});
 $('controllerSave').onclick=()=>run(async()=>{readController();let r=await api('/api/controller/save',{which:controllerKind,bindings:controller.bindings,sync:$('controllerSync').checked});notify(r.message);await loadController()});
 $('controllerRestoreDefaults').onclick=()=>run(async()=>{if(!confirm('Restore the default mappings for Steam Controller, DualSense, DualShock 4 and Xbox? All currently saved controller mappings will be replaced. Keyboard shortcuts, aliases and custom actions will be kept.'))return;const r=await api('/api/controller/defaults',{confirmed:true});await loadController();notify(r.message)});
 $('controllerTest').onclick=()=>run(async()=>{const which='universal';let r=await api('/api/controller/test',{which,seconds:Number($('testSeconds').value)});notify(r.message)});
 function keyOptions(selected){let keys='ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');for(let i=1;i<=12;i++)keys.push('F'+i);return keys.map(k=>`<option ${k===selected?'selected':''}>${k}</option>`).join('')}
-function renderKeyboard(){let actionOptions=aliasOptions().map(x=>x.id);$('keyboardRows').innerHTML=keyboard.bindings.map((b,i)=>`<div class="rowcard" data-krow="${i}"><div class="topline"><input class="keyboard-name" data-f="name" aria-label="Shortcut name" maxlength="70" value="${esc(b.name||b.id||'Shortcut')}" placeholder="Shortcut name"><button class="btn tiny warning" data-kdel="${i}">Remove</button></div><div class="grid"><div class="field"><label>Key</label><select data-f="key">${keyOptions(b.key)}</select></div><div class="field"><label>Action</label><select data-f="action">${unavailableActionOption(b.action,actionOptions)}${actionOptions.map(a=>`<option value="${esc(a)}" ${a===b.action?'selected':''}>${esc(actionLabel(a))}</option>`).join('')}</select></div><label><input data-f="enabled" type="checkbox" ${b.enabled!==false?'checked':''}> Enabled</label></div><div class="check-row">${['CTRL','ALT','SHIFT'].map(m=>`<label><input data-mod="${m}" type="checkbox" ${b.modifiers.includes(m)?'checked':''}> ${m==='CTRL'?'Ctrl':m==='ALT'?'Alt':'Shift'}</label>`).join('')}</div></div>`).join('');document.querySelectorAll('[data-kdel]').forEach(b=>b.onclick=()=>{readKeyboard();keyboard.bindings.splice(Number(b.dataset.kdel),1);renderKeyboard()})}
-function readKeyboard(){if(!keyboard)return;keyboard.bindings=[...document.querySelectorAll('[data-krow]')].map((r,i)=>({id:keyboard.bindings[i]?.id||('shortcut-'+i),name:r.querySelector('[data-f="name"]').value.trim(),key:r.querySelector('[data-f="key"]').value,action:r.querySelector('[data-f="action"]').value,enabled:r.querySelector('[data-f="enabled"]').checked,modifiers:[...r.querySelectorAll('[data-mod]')].filter(e=>e.checked).map(e=>e.dataset.mod)}))}
+function renderKeyboard(){let actionOptions=aliasOptions().map(x=>x.id);$('keyboardRows').innerHTML=keyboard.bindings.map((b,i)=>`<div class="rowcard" data-krow="${i}"><div class="topline"><input class="keyboard-name" data-f="name" aria-label="Shortcut name" maxlength="70" value="${esc(b.name??b.id??'Shortcut')}" placeholder="Shortcut name"><button class="btn tiny warning" data-kdel="${i}">Remove</button></div><div class="grid"><div class="field"><label>Key</label><select data-f="key">${keyOptions(b.key)}</select></div><div class="field"><label>Action</label><select data-f="action">${unavailableActionOption(b.action,actionOptions)}${actionOptions.map(a=>`<option value="${esc(a)}" ${a===b.action?'selected':''}>${esc(actionLabel(a))}</option>`).join('')}</select></div><label><input data-f="enabled" type="checkbox" ${b.enabled!==false?'checked':''}> Enabled</label></div><div class="check-row">${['CTRL','ALT','SHIFT'].map(m=>`<label><input data-mod="${m}" type="checkbox" ${b.modifiers.includes(m)?'checked':''}> ${m==='CTRL'?'Ctrl':m==='ALT'?'Alt':'Shift'}</label>`).join('')}</div></div>`).join('');document.querySelectorAll('[data-krow]').forEach((row,i)=>wireShortcutName(row,keyboard.bindings[i]));document.querySelectorAll('[data-kdel]').forEach(b=>b.onclick=()=>{readKeyboard();keyboard.bindings.splice(Number(b.dataset.kdel),1);renderKeyboard()})}
+function readKeyboard(){if(!keyboard)return;keyboard.bindings=[...document.querySelectorAll('[data-krow]')].map((r,i)=>Object.assign(keyboard.bindings[i],{name:r.querySelector('[data-f="name"]').value.trim(),key:r.querySelector('[data-f="key"]').value,action:r.querySelector('[data-f="action"]').value,enabled:r.querySelector('[data-f="enabled"]').checked,modifiers:[...r.querySelectorAll('[data-mod]')].filter(e=>e.checked).map(e=>e.dataset.mod)}))}
 async function loadKeyboard(){await loadAliasData();screens=(await api('/api/screens')).doc;customRegistry=await api('/api/actions');const r=await api('/api/hotkeys');keyboard=r.hotkeys;renderKeyboard();renderConflicts(r.conflicts)}
 function renderConflicts(xs){$('keyboardConflict').innerHTML=xs.length?`<div class="alertbox">Potential conflicts found in your KDE shortcut configuration:<ul>${xs.map(x=>`<li>${esc(x.combination)}: ${esc(x.line)}</li>`).join('')}</ul></div>`:'<p class="mini-note">No matching entries found in your local KDE shortcuts file. This does not rule out shortcuts from other software.</p>'}
-$('keyboardAdd').onclick=()=>run(async()=>{if(!aliasOptions().length)throw Error('Create an action alias before adding a shortcut.');readKeyboard();let id='shortcut-'+Date.now().toString(36);keyboard.bindings.push({id,name:'New shortcut',key:'F10',modifiers:['CTRL','ALT'],action:aliasOptions()[0].id,enabled:true});renderKeyboard()});
-$('keyboardSave').onclick=()=>run(async()=>{readKeyboard();let r=await api('/api/hotkeys/save',{hotkeys:keyboard});renderConflicts(r.conflicts||[]);notify(r.message)});
+$('keyboardAdd').onclick=()=>run(async()=>{
+ const defaultAction=aliasOptions()[0];
+ if(!defaultAction)throw Error('Create an action alias before adding a shortcut.');
+ readKeyboard();
+ const binding={id:'shortcut-'+Date.now().toString(36),name:suggestedShortcutName(defaultAction),
+   key:'F10',modifiers:['CTRL','ALT'],action:defaultAction.id,enabled:true};
+ autoNamedShortcuts.add(binding);
+ keyboard.bindings.push(binding);
+ renderKeyboard();
+});
+$('keyboardSave').onclick=()=>run(async()=>{
+ readKeyboard();
+ const bindings=keyboard.bindings.slice();
+ const r=await api('/api/hotkeys/save',{hotkeys:keyboard});
+ bindings.forEach(binding=>autoNamedShortcuts.delete(binding));
+ renderConflicts(r.conflicts||[]);
+ notify(r.message);
+});
 $('keyboardRestoreDefaults').onclick=()=>run(async()=>{if(!confirm('Restore the default keyboard shortcuts? All currently saved keyboard mappings will be replaced. Controller mappings, aliases and custom actions will be kept.'))return;const r=await api('/api/hotkeys/defaults',{confirmed:true});await loadKeyboard();notify(r.message)});
 
+const autoNamedShortcuts=new WeakSet();
+function suggestedShortcutName(action){return (action.label||action.alias).slice(0,70)}
+function wireShortcutName(row,binding){
+ const name=row.querySelector('[data-f="name"]');
+ const action=row.querySelector('[data-f="action"]');
+ const title=row.querySelector('summary strong');
+ const updateTitle=()=>{if(title)title.textContent=name.value||actionLabel(action.value)};
+ name.addEventListener('input',()=>{
+   autoNamedShortcuts.delete(binding);
+   updateTitle();
+ });
+ action.addEventListener('change',()=>{
+   const selected=aliasOptions().find(option=>option.id===action.value);
+   if(selected&&autoNamedShortcuts.has(binding))name.value=suggestedShortcutName(selected);
+   updateTitle();
+   const actionTitle=row.querySelector('[data-shortcut-action]');
+   if(actionTitle)actionTitle.textContent=actionLabel(action.value);
+ });
+}
 function actionLabel(id){if(id.startsWith('target:')){const t=aliasOptions().find(x=>x.id===id);return t?t.category.charAt(0).toUpperCase()+t.category.slice(1)+' · '+t.alias:'Assign an alias';}return id.replace(/^audio:/,'Audio · ').replace(/^steam:/,'Steam · ').replace(/^screen:/,'Display profile · ').replace(/^user-/,'Custom · ').replace(/-/g,' ').replace(/\b\w/g,m=>m.toUpperCase())}
 function customEntry(entry){return typeof entry==='string'?{script:entry,args:[]}:{script:entry.script,args:entry.args||[]}}
 function displayArg(arg){return /^[a-zA-Z0-9_./:@+-]+$/.test(arg)?arg:"'"+arg.replace(/'/g,"'\\''")+"'"}
@@ -877,19 +935,21 @@ async function exportConfiguration(section){
  const filename=PROFILE_FILENAMES[section];
  // Open the native Save As dialog before any network await, so Chromium
  // retains the user gesture required for showSaveFilePicker().
- let handle=null,download=false;
+ let handle=null;
  if(typeof window.showSaveFilePicker==='function'){
    try{handle=await window.showSaveFilePicker({suggestedName:filename,types:[{description:'Bazzite Shortcuts configuration (JSON)',accept:{'application/json':['.json']}}]})}
-   catch(e){if(e.name==='AbortError')return;download=true;}
- }else download=true;
+   catch(e){if(e.name==='AbortError')return;if(e.name!=='SecurityError'&&e.name!=='NotSupportedError')throw e;}
+ }
  const doc=await api('/api/profile/export?section='+encodeURIComponent(section));
  const data=JSON.stringify(doc,null,2)+'\n';
- if(handle){const writer=await handle.createWritable();await writer.write(data);await writer.close();}
- else if(download){
+ if(handle){
+   const writer=await handle.createWritable();
+   await writer.write(data);
+   await writer.close();
+   notify('Configuration exported.');
+ }else{
    saveBlob(new Blob([data],{type:'application/json'}),filename);
-   notify('Configuration downloaded. Choose the destination in your browser settings.');
  }
- notify(section[0].toUpperCase()+section.slice(1)+' configuration exported.');
 }
 async function importConfiguration(section){
  const picker=$('configurationFileInput');picker.value='';
