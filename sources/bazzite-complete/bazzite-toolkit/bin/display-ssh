@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Host-agnostic KScreen invocation. Discover the active Plasma compositor and
+# probe candidate sockets read-only before applying any output change.
+set -euo pipefail
+UID_NUM="$(id -u)"
+RUNTIME="/run/user/$UID_NUM"
+if ! pgrep -u "$UID_NUM" -x kwin_wayland >/dev/null 2>&1 && \
+   ! pgrep -u "$UID_NUM" -x kwin_x11 >/dev/null 2>&1; then
+  echo 'ERROR: KDE Plasma is not running. Display profiles require Desktop Mode.' >&2
+  exit 1
+fi
+command -v kscreen-doctor >/dev/null || { echo 'ERROR: kscreen-doctor missing (install libkscreen).' >&2;exit 1; }
+
+# X11 Plasma (if active) can query KScreen using the display exported by KDE.
+if pgrep -u "$UID_NUM" -x kwin_x11 >/dev/null 2>&1; then
+  DISPLAY_VALUE="${DISPLAY:-}"
+  if [[ -z "$DISPLAY_VALUE" ]];then
+    DISPLAY_VALUE="$(systemctl --user show-environment 2>/dev/null | sed -n 's/^DISPLAY=//p' | head -n1 || true)"
+  fi
+  if [[ -n "$DISPLAY_VALUE" ]] && env DISPLAY="$DISPLAY_VALUE" kscreen-doctor -o >/dev/null 2>&1;then
+    exec env DISPLAY="$DISPLAY_VALUE" kscreen-doctor "$@"
+  fi
+fi
+
+CANDIDATES=()
+add_candidate(){ [[ -z "${1:-}" ]] || CANDIDATES+=("$1"); }
+add_candidate "${WAYLAND_DISPLAY:-}"
+add_candidate "$(systemctl --user show-environment 2>/dev/null | sed -n 's/^WAYLAND_DISPLAY=//p' | head -n1 || true)"
+# /proc access may be blocked on a host: it is optional, not assumed.
+while read -r pid; do
+  if [[ -r "/proc/$pid/environ" ]];then
+    add_candidate "$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^WAYLAND_DISPLAY=//p' | head -n1 || true)"
+  fi
+done < <(pgrep -u "$UID_NUM" -x kwin_wayland || true)
+for sock in "$RUNTIME"/wayland-*;do
+  [[ -S "$sock" ]] && add_candidate "${sock##*/}"
+done
+seen=' '
+for name in "${CANDIDATES[@]}"; do
+  [[ -n "$name" ]] || continue
+  [[ "$seen" != *" $name "* ]] || continue
+  seen+="$name "
+  if [[ "$name" == /* ]]; then socket="$name";else socket="$RUNTIME/$name";fi
+  [[ -S "$socket" ]] || continue
+  # Probe before changes: never try potentially destructive arguments on
+  # every socket. A verified KScreen query must succeed first.
+  if probe="$(env -u DISPLAY XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY="$name" \
+         QT_QPA_PLATFORM=wayland DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNTIME/bus" \
+         kscreen-doctor -o 2>/dev/null)" && [[ "$probe" == *Output:* ]]; then
+    exec env -u DISPLAY XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY="$name" \
+             QT_QPA_PLATFORM=wayland DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNTIME/bus" \
+             kscreen-doctor "$@"
+  fi
+done
+printf '%s\n' 'ERROR: Could not locate an active KDE display socket. Open the Manager in Plasma and refresh.' >&2
+exit 1

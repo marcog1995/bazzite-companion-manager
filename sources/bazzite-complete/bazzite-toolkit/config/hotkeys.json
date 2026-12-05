@@ -1,0 +1,7 @@
+{
+  "version": 2,
+  "bindings": [
+    {"id": "audio", "key": "A", "modifiers": ["CTRL", "ALT"], "action": "target:builtin:AudioCycle", "enabled": true},
+    {"id": "plasma", "key": "P", "modifiers": ["CTRL", "ALT"], "action": "target:builtin:PlasmaDesktop", "enabled": true}
+  ]
+}

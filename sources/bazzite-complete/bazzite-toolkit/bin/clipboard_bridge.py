@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""Shared phone/controller clipboard bridge.
+Accepts clipboard text through SSH stdin OR positional argv (Apple Shortcuts).
+Game Mode: direct ydotool typing, no Ctrl+V. KDE Plasma: wl-copy + Ctrl+V.
+No clipboard content is logged or stored persistently.
+"""
+from __future__ import annotations
+import argparse
+import codecs
+from html.parser import HTMLParser
+import re
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+SOCKET = "/run/ydotool/socket"
+MAX_BYTES = 128 * 1024  # normalized plain-text limit
+MAX_RAW_BYTES = 512 * 1024  # rich-text transport limit
+
+
+
+class _PlainHTML(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts=[]
+        self.hidden=0
+    def handle_starttag(self, tag, attrs):
+        if tag in ('script','style','svg'):
+            self.hidden+=1
+        if tag in ('br','p','div','li') and not self.hidden:
+            self.parts.append('\n')
+    def handle_endtag(self,tag):
+        if tag in ('script','style','svg') and self.hidden:
+            self.hidden-=1
+        if tag in ('p','div','li') and not self.hidden:
+            self.parts.append('\n')
+    def handle_data(self,data):
+        if not self.hidden:self.parts.append(data)
+
+
+def _rtf_to_text(source):
+    """Extract visible text from ordinary Apple/Notes RTF without dependencies.
+
+    Do not interpret font, color, binary image or private RTF destinations.
+    """
+    if not re.match(r'^\s*\{\\rtf\d+',source):
+        return None
+    output=[]; stack=[]; ignored=False; skip_after_unicode=0; uc=1; i=0
+    destinations={'fonttbl','colortbl','stylesheet','info','pict','object','header','footer',
+                  'generator','filetbl','listtable','listoverridetable','rsidtbl','datastore',
+                  'themedata','xmlnstbl','revtbl','colorschememapping','expandedcolortbl'}
+    replacements={'par':'\n','line':'\n','tab':'\t','emdash':'—','endash':'–',
+                  'bullet':'•','lquote':'‘','rquote':'’','ldblquote':'“','rdblquote':'”',
+                  'emspace':'\u2003','enspace':'\u2002','~':'\u00a0'}
+    hex_buffer=bytearray()
+    codepage='cp1252'
+    def flush_hex():
+        if hex_buffer:
+            if not ignored:output.append(bytes(hex_buffer).decode(codepage,errors='replace'))
+            hex_buffer.clear()
+    while i<len(source):
+        c=source[i]
+        if c=='{':
+            flush_hex();stack.append((ignored,uc));i+=1;continue
+        if c=='}':
+            flush_hex();ignored,uc=stack.pop() if stack else (False,1);i+=1;continue
+        if c!='\\':
+            flush_hex()
+            if c not in '\r\n' and not ignored:
+                if skip_after_unicode:skip_after_unicode-=1
+                else:output.append(c)
+            i+=1;continue
+        i+=1
+        if i>=len(source):break
+        c=source[i]
+        if c in '\\{}':
+            flush_hex()
+            if not ignored:
+                if skip_after_unicode:skip_after_unicode-=1
+                else:output.append(c)
+            i+=1;continue
+        if c=="'" and i+2<len(source):
+            value=source[i+1:i+3]
+            try:
+                by=int(value,16)
+            except ValueError:
+                flush_hex();i+=1;continue
+            if not ignored:
+                if skip_after_unicode:skip_after_unicode-=1
+                else:hex_buffer.append(by)
+            i+=3;continue
+        flush_hex()
+        if c=='*':
+            ignored=True;i+=1;continue
+        if not c.isalpha():
+            if c=='~' and not ignored:output.append('\u00a0')
+            elif c=='_' and not ignored:output.append('‑')
+            elif c=='-' and not ignored:output.append('\u00ad')
+            i+=1;continue
+        start=i
+        while i<len(source) and source[i].isalpha():i+=1
+        word=source[start:i]
+        startnum=i
+        if i<len(source) and source[i]=='-':i+=1
+        while i<len(source) and source[i].isdigit():i+=1
+        try:num=int(source[startnum:i]) if i>startnum else None
+        except ValueError:num=None
+        if i<len(source) and source[i]==' ':i+=1
+        if word in destinations:
+            ignored=True
+        elif word=='ansicpg' and num in (1250,1251,1252,1253,1254,1257,65001):
+            codepage='utf-8' if num==65001 else 'cp'+str(num)
+        elif word=='uc' and num is not None:
+            uc=max(0,min(num,16))
+        elif word=='u' and num is not None:
+            if not ignored:output.append(chr(num & 0xffff))
+            skip_after_unicode=uc
+        elif word=='bin' and num and num>0:
+            i+=min(num,len(source)-i)
+        elif word in replacements and not ignored:
+            output.append(replacements[word])
+    flush_hex()
+    text=''.join(output)
+    if not text.strip():raise RuntimeError('Rich clipboard input contains no readable text')
+    return text
+
+
+def normalize_received_text(raw):
+    """Accept clipboard *text*, not serialized binary clipboard objects."""
+    if len(raw)>MAX_RAW_BYTES:
+        raise RuntimeError('Clipboard input exceeds 512 KiB. Copy text or a link (not a shared attachment), then run the SSH shortcut with Input set to Clipboard.')
+    if raw.startswith(b'bplist00'):
+        raise RuntimeError('Clipboard is not text. Copy text or a link and run the SSH shortcut again.')
+    if raw.startswith((codecs.BOM_UTF16_LE,codecs.BOM_UTF16_BE)):
+        try: text=raw.decode('utf-16')
+        except UnicodeDecodeError as e:raise RuntimeError('Invalid UTF-16 clipboard text') from e
+    elif b'\x00' in raw:
+        # Only decode unmarked UTF-16 if its alternating zero-byte pattern is unambiguous.
+        probe=raw[:min(len(raw),512)]
+        even=probe[0::2];odd=probe[1::2]
+        if len(probe)>=6 and ((sum(x==0 for x in odd) >= len(odd)*0.70 and sum(x==0 for x in even)<len(even)*0.15) or
+                              (sum(x==0 for x in even)>=len(even)*0.70 and sum(x==0 for x in odd)<len(odd)*0.15)):
+            codec='utf-16-le' if sum(x==0 for x in odd)>sum(x==0 for x in even) else 'utf-16-be'
+            try:text=raw.decode(codec)
+            except UnicodeDecodeError as e:raise RuntimeError('Invalid UTF-16 clipboard text') from e
+        else:
+            raise RuntimeError('Clipboard includes binary NUL bytes. Convert it to Text in Apple Shortcuts before sending.')
+    else:
+        try:text=raw.decode('utf-8-sig')
+        except UnicodeDecodeError as e:
+            raise RuntimeError('Clipboard is not UTF-8 text. Copy text or a link and try again.') from e
+    if '\x00' in text:
+        raise RuntimeError('Clipboard contains NUL characters; send plain text instead.')
+    rtf=_rtf_to_text(text)
+    if rtf is not None:
+        text=rtf
+    elif re.match(r'^\s*(?:<!doctype\s+html|<html\b)',text,re.I):
+        parser=_PlainHTML()
+        parser.feed(text)
+        text=''.join(parser.parts).strip()
+    data=text.encode('utf-8')
+    if len(data)>MAX_BYTES:
+        raise RuntimeError('Plain text exceeds 128 KiB. Select a shorter passage.')
+    return data
+
+def run(args, *, env=None, input=None, timeout=6):
+    return subprocess.run(args, env=env, input=input, capture_output=True, timeout=timeout)
+
+
+def gamescope_active():
+    systemctl=shutil.which('systemctl')
+    if systemctl:
+        try:
+            r=run([systemctl,'--user','list-units','--type=service',
+                   '--state=active','--no-legend','--plain'],timeout=3)
+            if r.returncode==0:
+                for line in r.stdout.decode(errors='replace').splitlines():
+                    name=line.split()[0] if line.split() else ''
+                    if name.startswith(('gamescope-session-plus@','gamescope-session@')) and name.endswith('.service'):
+                        return True
+        except (subprocess.TimeoutExpired,OSError):pass
+    try:
+        for p in Path('/proc').iterdir():
+            if not p.name.isdecimal():continue
+            try:
+                if int((p/'status').read_text().split('Uid:',1)[1].split()[0])!=os.getuid():continue
+                cmdline=(p/'cmdline').read_bytes()[:4096]
+                if b'gamescope-session-plus' in cmdline or b'gamescope-session@' in cmdline:
+                    return True
+            except (OSError,IndexError,ValueError):continue
+    except OSError:pass
+    return False
+
+
+def active_plasma():
+    try:
+        for p in Path('/proc').iterdir():
+            if p.name.isdecimal():
+                try:
+                    if p.joinpath('comm').read_text().strip() not in ('kwin_wayland','kwin_x11'):
+                        continue
+                    if int(p.joinpath('status').read_text().split('Uid:',1)[1].split()[0]) == os.getuid():
+                        return True
+                except (OSError, ValueError, IndexError):
+                    pass
+    except OSError:
+        pass
+    return False
+
+
+def mode():
+    # Prioritize Gamescope: an outdated WAYLAND_DISPLAY must not imply Plasma.
+    if gamescope_active() and not active_plasma():
+        return 'game'
+    if active_plasma():
+        return 'plasma'
+    return 'plasma' if plasma_wayland() else 'game'
+
+
+def plasma_wayland():
+    rt = Path(f'/run/user/{os.getuid()}')
+    candidates = [os.environ.get('WAYLAND_DISPLAY','')]
+    systemctl = shutil.which('systemctl')
+    if systemctl:
+        try:
+            r=run([systemctl,'--user','show-environment'], timeout=2)
+            for line in r.stdout.decode(errors='replace').splitlines():
+                if line.startswith('WAYLAND_DISPLAY='):
+                    candidates.append(line.split('=',1)[1])
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    candidates.extend(p.name for p in sorted(rt.glob('wayland-*')) if p.is_socket())
+    for name in dict.fromkeys(candidates):
+        if not name or 'gamescope' in name:
+            continue
+        path=Path(name) if name.startswith('/') else rt / name
+        if path.is_socket() and (name.startswith('/') or name.startswith('wayland-')):
+            return name
+    return None
+
+
+def ydo(*args, input=None):
+    binary=shutil.which('ydotool')
+    if not binary:
+        raise RuntimeError('ydotool is not installed')
+    env=os.environ.copy()
+    env['YDOTOOL_SOCKET']=SOCKET
+    # Try direct ydotool access first, then fall back to group permissions.
+    # Retry using the ydotool group for existing phone shortcuts.
+    result=run([binary,*args],input=input,env=env,timeout=12)
+    if result.returncode == 0:
+        return
+    if shutil.which('sg'):
+        # Send clipboard data through stdin, never via the process command line.
+        import shlex
+        command='YDOTOOL_SOCKET='+shlex.quote(SOCKET)+' exec '+ \
+            ' '.join(shlex.quote(x) for x in [binary,*args])
+        retry=run(['sg','ydotool','-c', command],input=input,timeout=12)
+        if retry.returncode == 0:
+            return
+        result=retry
+    raise RuntimeError('ydotool failed: '+result.stderr.decode(errors='replace')[-220:])
+
+
+def get_pc_clipboard():
+    attempts=[]
+    if mode() == 'game':
+        xclip=shutil.which('xclip')
+        if xclip:
+            for d in (':0',':1'):
+                env=os.environ.copy()
+                env['DISPLAY']=d
+                attempts.append(([xclip, '-selection','clipboard','-out'],env,'X11 '+d))
+    wl=shutil.which('wl-paste')
+    if wl:
+        disp=plasma_wayland()
+        if disp:
+            env=os.environ.copy()
+            env.update(XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}',
+                       WAYLAND_DISPLAY=disp, DBUS_SESSION_BUS_ADDRESS=f'unix:path=/run/user/{os.getuid()}/bus')
+            attempts.append(([wl,'--no-newline'],env,'Wayland'))
+    if mode() != 'game':
+        xclip=shutil.which('xclip')
+        if xclip:
+            env=os.environ.copy(); env['DISPLAY']=os.environ.get('DISPLAY',':0')
+            attempts.append(([xclip,'-selection','clipboard','-out'],env,'X11'))
+    for cmd,env,where in attempts:
+        try:
+            r=run(cmd,env=env,timeout=2)
+            if r.returncode == 0 and r.stdout:
+                if len(r.stdout) > MAX_BYTES:
+                    raise RuntimeError('Clipboard text is too long')
+                return r.stdout,where
+        except (OSError,subprocess.TimeoutExpired):
+            continue
+    raise RuntimeError('PC clipboard cannot be read from this session; '+
+                       'there is no text to type. Copy some text in the active session first.')
+
+
+def write_plasma_clipboard(data):
+    wl=shutil.which('wl-copy')
+    disp=plasma_wayland()
+    if not wl or not disp:
+        raise RuntimeError('Plasma requires wl-copy and a valid Wayland socket')
+    env=os.environ.copy()
+    env.update(XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}', WAYLAND_DISPLAY=disp,
+               DBUS_SESSION_BUS_ADDRESS=f'unix:path=/run/user/{os.getuid()}/bus')
+    with tempfile.TemporaryFile() as file:
+        file.write(data); file.seek(0)
+        # The wl-copy process retains clipboard data after this function returns.
+        subprocess.Popen([wl,'--type','text/plain'],stdin=file,stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL,env=env,start_new_session=True)
+    time.sleep(.2)
+
+
+def insert_text(data):
+    if b'\0' in data or len(data) > MAX_BYTES:
+        raise RuntimeError('Only plain text up to 128 KiB without NUL bytes is supported')
+    if not data:
+        raise RuntimeError('Empty text: no keys will be sent')
+    if mode() == 'game':
+        # Game Mode requires direct text injection with ydotool, not Ctrl+V.
+        ydo('type','--file','-',input=data)
+        print('GAME MODE: text typed with ydotool (without Ctrl+V)')
+    else:
+        write_plasma_clipboard(data)
+        ydo('key','29:1','47:1','47:0','29:0')
+        print('PLASMA: wl-copy and Ctrl+V via ydotool')
+
+
+def copy_selected():
+    # Ctrl+C depends on whether the focused application supports copying.
+    ydo('key','29:1','46:1','46:0','29:0')
+    print('Ctrl+C sent to focused application ('+mode()+'); behavior depends on the application')
+
+
+def phone_text_from_argv(parts):
+    """Treat a Shortcuts SSH-argument input as literal text, never as shell syntax.
+
+    A single argument preserves spaces/newlines exactly. Some SSH clients split
+    into multiple words; joining these with spaces is a compatibility fallback.
+    """
+    return normalize_received_text(' '.join(parts).encode('utf-8'))
+
+
+def main():
+    # Phone apps can pass clipboard text as argv, including text that begins
+    # with '-' and would be mistaken for a command-line option by argparse.
+    # An explicit '--' sentinel treats even '--copy' as literal phone text.
+    argv=sys.argv[1:]
+    if argv and argv[0]=='--':
+        insert_text(phone_text_from_argv(argv[1:]))
+        return
+    if argv and argv[0] not in ('--paste','--copy','--probe','--read','--text','--help','-h'):
+        insert_text(phone_text_from_argv(argv))
+        return
+    ap=argparse.ArgumentParser(description='Clipboard bridge: phone text as arguments or stdin; local copy/paste')
+    group=ap.add_mutually_exclusive_group()
+    group.add_argument('--paste',action='store_true',help='read and paste the PC clipboard')
+    group.add_argument('--copy',action='store_true',help='send Ctrl+C to the PC focus')
+    group.add_argument('--probe',action='store_true',help='check prerequisites without showing text or typing')
+    group.add_argument('--read',action='store_true',help='print PC clipboard text to SSH stdout')
+    group.add_argument('--text',metavar='TEXT',help='one explicitly passed text argument (do not interpolate untrusted shell input)')
+    args=ap.parse_args(argv)
+    if args.probe:
+        print('Mode:',mode(),'| ydotool:',bool(shutil.which('ydotool')),'| wl-copy:',bool(shutil.which('wl-copy')))
+        try:
+            data,source=get_pc_clipboard()
+            print('PC clipboard: text available from',source,'- bytes:',len(data),'(contents hidden)')
+        except RuntimeError as exc:
+            print('PC clipboard:',exc)
+    elif args.read:
+        if not (os.environ.get('SSH_CONNECTION') or os.environ.get('SSH_CLIENT')):
+            raise RuntimeError('Clipboard output is available only over SSH')
+        data,_=get_pc_clipboard()
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+    elif args.copy:
+        copy_selected()
+    elif args.paste:
+        data,source=get_pc_clipboard()
+        print('Clipboard source:',source,'(contents hidden)')
+        insert_text(normalize_received_text(data))
+    elif args.text is not None:
+        insert_text(phone_text_from_argv([args.text]))
+    else:
+        # Compatible with Android/Termux pipe and iOS SSH "to stdin".
+        insert_text(normalize_received_text(sys.stdin.buffer.read(MAX_RAW_BYTES+1)))
+
+if __name__=='__main__':
+    try: main()
+    except (RuntimeError,OSError,subprocess.TimeoutExpired) as exc:
+        print('Clipboard operation failed:',exc,file=sys.stderr)
+        raise SystemExit(1)

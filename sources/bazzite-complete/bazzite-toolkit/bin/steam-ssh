@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Bazzite Steam Maintenance CLI, works from interactive terminal or SSH.
+set -euo pipefail
+action="${1:---help}"
+option="${2:-}"
+case "$action" in
+  refresh-ui|restart-steam|restart-gamescope|force-quit-game|screen-lock) ;;
+  --help|-h|help)
+    cat <<'HELP'
+Steam management (Bazzite)
+  ~/.local/share/bazzite-shortcuts-manager/bin/steam-ssh refresh-ui
+  ~/.local/share/bazzite-shortcuts-manager/bin/steam-ssh restart-steam
+  ~/.local/share/bazzite-shortcuts-manager/bin/steam-ssh restart-gamescope
+  ~/.local/share/bazzite-shortcuts-manager/bin/steam-ssh force-quit-game
+  ~/.local/share/bazzite-shortcuts-manager/bin/steam-ssh screen-lock
+  ~/.local/share/bazzite-shortcuts-manager/bin/steam-ssh <operation> --dry-run
+
+HELP
+    exit 0;;
+  *) echo "Unsupported operation: $action" >&2; exit 2;;
+esac
+if [[ "$option" == "--dry-run" ]];then
+  echo "DRY RUN: $action. No operation was executed."
+  exit 0
+fi
+[[ "$(id -u)" -ne 0 ]] || { echo 'Do not run this as root.' >&2;exit 1; }
+[[ "$option" == '' ]] || { echo 'Unknown argument.' >&2;exit 2; }
+case "$action" in
+  refresh-ui) internal=refresh-steam-ui;;
+  *) internal="$action";;
+esac
+exec python3 "$HOME/.local/share/bazzite-shortcuts-manager/bin/steam-actions.py" "$internal"

@@ -1,0 +1,499 @@
+{
+  "format": "bazzite-shortcuts-manager-profile",
+  "schema": 1,
+  "section": "controllers",
+  "data": {
+    "steam": [
+      {
+        "name": "Cycle audio output",
+        "buttons": [
+          "VIEW",
+          "LB"
+        ],
+        "action": "target:builtin:AudioCycle",
+        "hold_ms": 180,
+        "cooldown_ms": 1800,
+        "enabled": true
+      },
+      {
+        "name": "Copy",
+        "buttons": [
+          "VIEW",
+          "RB"
+        ],
+        "action": "target:builtin:ClipboardCopy",
+        "hold_ms": 350,
+        "cooldown_ms": 1800,
+        "enabled": true
+      },
+      {
+        "name": "Paste",
+        "buttons": [
+          "VIEW",
+          "LT"
+        ],
+        "action": "target:builtin:ClipboardPaste",
+        "hold_ms": 350,
+        "cooldown_ms": 1800,
+        "enabled": true
+      },
+      {
+        "name": "Force-close game",
+        "buttons": [
+          "VIEW",
+          "RT"
+        ],
+        "action": "target:builtin:SteamQuitGame",
+        "hold_ms": 2000,
+        "cooldown_ms": 8000,
+        "enabled": true
+      },
+      {
+        "name": "Recover Steam UI",
+        "buttons": [
+          "VIEW",
+          "L3"
+        ],
+        "action": "target:builtin:SteamRefresh",
+        "hold_ms": 2500,
+        "cooldown_ms": 8000,
+        "enabled": true
+      },
+      {
+        "name": "Restart Steam",
+        "buttons": [
+          "VIEW",
+          "R3"
+        ],
+        "action": "target:builtin:SteamRestart",
+        "hold_ms": 3500,
+        "cooldown_ms": 10000,
+        "enabled": true
+      },
+      {
+        "name": "Restart Gamescope",
+        "buttons": [
+          "VIEW",
+          "MENU"
+        ],
+        "action": "target:builtin:GamescopeRestart",
+        "hold_ms": 4500,
+        "cooldown_ms": 12000,
+        "enabled": true
+      },
+      {
+        "name": "Switch to Plasma",
+        "buttons": [
+          "VIEW",
+          "A"
+        ],
+        "action": "target:builtin:PlasmaDesktop",
+        "hold_ms": 3900,
+        "cooldown_ms": 10000,
+        "enabled": true
+      },
+      {
+        "name": "Suspend PC",
+        "buttons": [
+          "VIEW",
+          "B"
+        ],
+        "action": "target:builtin:PowerSuspend",
+        "hold_ms": 4200,
+        "cooldown_ms": 10000,
+        "enabled": true
+      },
+      {
+        "name": "Reboot PC",
+        "buttons": [
+          "VIEW",
+          "X"
+        ],
+        "action": "target:builtin:PowerReboot",
+        "hold_ms": 5500,
+        "cooldown_ms": 15000,
+        "enabled": true
+      },
+      {
+        "name": "Shut down PC",
+        "buttons": [
+          "VIEW",
+          "Y"
+        ],
+        "action": "target:builtin:PowerOff",
+        "hold_ms": 7200,
+        "cooldown_ms": 18000,
+        "enabled": true
+      }
+    ],
+    "dualsense": [
+      {
+        "name": "Cycle audio output",
+        "buttons": [
+          "MOD",
+          "L1"
+        ],
+        "action": "target:builtin:AudioCycle",
+        "hold_ms": 180,
+        "cooldown_ms": 1800,
+        "enabled": true
+      },
+      {
+        "name": "Copy",
+        "buttons": [
+          "MOD",
+          "R1"
+        ],
+        "action": "target:builtin:ClipboardCopy",
+        "hold_ms": 350,
+        "cooldown_ms": 1800,
+        "enabled": true
+      },
+      {
+        "name": "Paste",
+        "buttons": [
+          "MOD",
+          "L2"
+        ],
+        "action": "target:builtin:ClipboardPaste",
+        "hold_ms": 350,
+        "cooldown_ms": 1800,
+        "enabled": true
+      },
+      {
+        "name": "Force-close game",
+        "buttons": [
+          "MOD",
+          "R2"
+        ],
+        "action": "target:builtin:SteamQuitGame",
+        "hold_ms": 2000,
+        "cooldown_ms": 8000,
+        "enabled": true
+      },
+      {
+        "name": "Recover Steam UI",
+        "buttons": [
+          "MOD",
+          "L3"
+        ],
+        "action": "target:builtin:SteamRefresh",
+        "hold_ms": 2500,
+        "cooldown_ms": 8000,
+        "enabled": true
+      },
+      {
+        "name": "Restart Steam",
+        "buttons": [
+          "MOD",
+          "R3"
+        ],
+        "action": "target:builtin:SteamRestart",
+        "hold_ms": 3500,
+        "cooldown_ms": 10000,
+        "enabled": true
+      },
+      {
+        "name": "Restart Gamescope",
+        "buttons": [
+          "MOD",
+          "MENU"
+        ],
+        "action": "target:builtin:GamescopeRestart",
+        "hold_ms": 4500,
+        "cooldown_ms": 12000,
+        "enabled": true
+      },
+      {
+        "name": "Switch to Plasma",
+        "buttons": [
+          "MOD",
+          "A"
+        ],
+        "action": "target:builtin:PlasmaDesktop",
+        "hold_ms": 3900,
+        "cooldown_ms": 10000,
+        "enabled": true
+      },
+      {
+        "name": "Suspend PC",
+        "buttons": [
+          "MOD",
+          "B"
+        ],
+        "action": "target:builtin:PowerSuspend",
+        "hold_ms": 4200,
+        "cooldown_ms": 10000,
+        "enabled": true
+      },
+      {
+        "name": "Reboot PC",
+        "buttons": [
+          "MOD",
+          "X"
+        ],
+        "action": "target:builtin:PowerReboot",
+        "hold_ms": 5500,
+        "cooldown_ms": 15000,
+        "enabled": true
+      },
+      {
+        "name": "Shut down PC",
+        "buttons": [
+          "MOD",
+          "Y"
+        ],
+        "action": "target:builtin:PowerOff",
+        "hold_ms": 7200,
+        "cooldown_ms": 18000,
+        "enabled": true
+      }
+    ],
+    "xbox": [
+      {
+        "name": "Cycle audio output",
+        "buttons": [
+          "MOD",
+          "L1"
+        ],
+        "action": "target:builtin:AudioCycle",
+        "hold_ms": 180,
+        "cooldown_ms": 1800,
+        "enabled": true
+      },
+      {
+        "name": "Copy",
+        "buttons": [
+          "MOD",
+          "R1"
+        ],
+        "action": "target:builtin:ClipboardCopy",
+        "hold_ms": 350,
+        "cooldown_ms": 1800,
+        "enabled": true
+      },
+      {
+        "name": "Paste",
+        "buttons": [
+          "MOD",
+          "L2"
+        ],
+        "action": "target:builtin:ClipboardPaste",
+        "hold_ms": 350,
+        "cooldown_ms": 1800,
+        "enabled": true
+      },
+      {
+        "name": "Force-close game",
+        "buttons": [
+          "MOD",
+          "R2"
+        ],
+        "action": "target:builtin:SteamQuitGame",
+        "hold_ms": 2000,
+        "cooldown_ms": 8000,
+        "enabled": true
+      },
+      {
+        "name": "Recover Steam UI",
+        "buttons": [
+          "MOD",
+          "L3"
+        ],
+        "action": "target:builtin:SteamRefresh",
+        "hold_ms": 2500,
+        "cooldown_ms": 8000,
+        "enabled": true
+      },
+      {
+        "name": "Restart Steam",
+        "buttons": [
+          "MOD",
+          "R3"
+        ],
+        "action": "target:builtin:SteamRestart",
+        "hold_ms": 3500,
+        "cooldown_ms": 10000,
+        "enabled": true
+      },
+      {
+        "name": "Restart Gamescope",
+        "buttons": [
+          "MOD",
+          "MENU"
+        ],
+        "action": "target:builtin:GamescopeRestart",
+        "hold_ms": 4500,
+        "cooldown_ms": 12000,
+        "enabled": true
+      },
+      {
+        "name": "Switch to Plasma",
+        "buttons": [
+          "MOD",
+          "A"
+        ],
+        "action": "target:builtin:PlasmaDesktop",
+        "hold_ms": 3900,
+        "cooldown_ms": 10000,
+        "enabled": true
+      },
+      {
+        "name": "Suspend PC",
+        "buttons": [
+          "MOD",
+          "B"
+        ],
+        "action": "target:builtin:PowerSuspend",
+        "hold_ms": 4200,
+        "cooldown_ms": 10000,
+        "enabled": true
+      },
+      {
+        "name": "Reboot PC",
+        "buttons": [
+          "MOD",
+          "X"
+        ],
+        "action": "target:builtin:PowerReboot",
+        "hold_ms": 5500,
+        "cooldown_ms": 15000,
+        "enabled": true
+      },
+      {
+        "name": "Shut down PC",
+        "buttons": [
+          "MOD",
+          "Y"
+        ],
+        "action": "target:builtin:PowerOff",
+        "hold_ms": 7200,
+        "cooldown_ms": 18000,
+        "enabled": true
+      }
+    ],
+    "dualshock4": [
+      {
+        "name": "Cycle audio output",
+        "buttons": [
+          "MOD",
+          "L1"
+        ],
+        "action": "target:builtin:AudioCycle",
+        "hold_ms": 180,
+        "cooldown_ms": 1800,
+        "enabled": true
+      },
+      {
+        "name": "Copy",
+        "buttons": [
+          "MOD",
+          "R1"
+        ],
+        "action": "target:builtin:ClipboardCopy",
+        "hold_ms": 350,
+        "cooldown_ms": 1800,
+        "enabled": true
+      },
+      {
+        "name": "Paste",
+        "buttons": [
+          "MOD",
+          "L2"
+        ],
+        "action": "target:builtin:ClipboardPaste",
+        "hold_ms": 350,
+        "cooldown_ms": 1800,
+        "enabled": true
+      },
+      {
+        "name": "Force-close game",
+        "buttons": [
+          "MOD",
+          "R2"
+        ],
+        "action": "target:builtin:SteamQuitGame",
+        "hold_ms": 2000,
+        "cooldown_ms": 8000,
+        "enabled": true
+      },
+      {
+        "name": "Recover Steam UI",
+        "buttons": [
+          "MOD",
+          "L3"
+        ],
+        "action": "target:builtin:SteamRefresh",
+        "hold_ms": 2500,
+        "cooldown_ms": 8000,
+        "enabled": true
+      },
+      {
+        "name": "Restart Steam",
+        "buttons": [
+          "MOD",
+          "R3"
+        ],
+        "action": "target:builtin:SteamRestart",
+        "hold_ms": 3500,
+        "cooldown_ms": 10000,
+        "enabled": true
+      },
+      {
+        "name": "Restart Gamescope",
+        "buttons": [
+          "MOD",
+          "MENU"
+        ],
+        "action": "target:builtin:GamescopeRestart",
+        "hold_ms": 4500,
+        "cooldown_ms": 12000,
+        "enabled": true
+      },
+      {
+        "name": "Switch to Plasma",
+        "buttons": [
+          "MOD",
+          "A"
+        ],
+        "action": "target:builtin:PlasmaDesktop",
+        "hold_ms": 3900,
+        "cooldown_ms": 10000,
+        "enabled": true
+      },
+      {
+        "name": "Suspend PC",
+        "buttons": [
+          "MOD",
+          "B"
+        ],
+        "action": "target:builtin:PowerSuspend",
+        "hold_ms": 4200,
+        "cooldown_ms": 10000,
+        "enabled": true
+      },
+      {
+        "name": "Reboot PC",
+        "buttons": [
+          "MOD",
+          "X"
+        ],
+        "action": "target:builtin:PowerReboot",
+        "hold_ms": 5500,
+        "cooldown_ms": 15000,
+        "enabled": true
+      },
+      {
+        "name": "Shut down PC",
+        "buttons": [
+          "MOD",
+          "Y"
+        ],
+        "action": "target:builtin:PowerOff",
+        "hold_ms": 7200,
+        "cooldown_ms": 18000,
+        "enabled": true
+      }
+    ]
+  }
+}

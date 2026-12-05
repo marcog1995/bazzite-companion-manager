@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Single safe dispatcher for every short SSH alias; used through ~/.local/share/bazzite-shortcuts-manager/bin links.
+
+Example: ~/.local/share/bazzite-shortcuts-manager/bin/AudioCycle or (when ~/.local/share/bazzite-shortcuts-manager/bin is on remote PATH) AudioCycle.
+"""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+# The manager installs the registry alongside this executable; no PYTHONPATH.
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from bsm_action_registry import (
+    DANGEROUS, alias_listing, resolve_command, resolve_target,
+    sync_aliases, validate_aliases, accepts_clipboard_arguments,
+)
+
+
+def _catalog_json():
+    """Structured action catalog for SSH clients."""
+    here = Path(__file__).resolve().parent
+    conf = Path.home() / '.config/bazzite-shortcuts-manager'
+    try:
+        version = (conf / 'version').read_text(encoding='utf-8').strip()
+    except OSError:
+        version = 'unknown'
+    try:
+        prefs = json.loads((conf / 'preferences.json').read_text(encoding='utf-8'))
+        preferred = prefs.get('preferred_controller', 'steam') if isinstance(prefs,dict) else 'steam'
+    except (OSError, ValueError, TypeError):
+        preferred = 'steam'
+    session = 'unknown'
+    if (here / 'session-switch').is_file():
+        try:
+            p = subprocess.run([str(here / 'session-switch'), 'status'],
+                               capture_output=True, text=True, timeout=4)
+            if p.returncode == 0:
+                session = p.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    listing = alias_listing()
+    targets_by_id = {t['target']: t for t in listing.get('targets', [])}
+    actions = []
+    for entry in sorted(listing.get('aliases', []), key=lambda a: a['name'].lower()):
+        name = entry['name']
+        target = entry['target']
+        info = targets_by_id.get(target, {})
+        try:
+            argv = resolve_target(target)
+            installed = Path(argv[0]).is_file() and os.access(argv[0], os.X_OK)
+        except (ValueError, OSError):
+            installed = False
+        builtin_name = target.split(':', 1)[1] if target.startswith('builtin:') else ''
+        actions.append({
+            'alias': name,
+            'target': target,
+            'label': info.get('label', name),
+            'category': info.get('category', 'custom'),
+            'installed': installed,
+            'requiresText': accepts_clipboard_arguments(name),
+            'highRisk': bool(info.get('risk')) or builtin_name in DANGEROUS,
+        })
+    return {
+        'app_id': 'org.bazzite.ShortcutsManager',
+        'version': version,
+        'preferredController': preferred,
+        'session': session,
+        'actions': actions,
+    }
+
+
+def main():
+    invoked=Path(sys.argv[0]).name
+    if invoked=='bsm-action':
+        if len(sys.argv)==2 and sys.argv[1]=='--sync':
+            print(sync_aliases()['message']);return 0
+        if len(sys.argv)==2 and sys.argv[1]=='--list':
+            for name in sorted(validate_aliases()):print(name)
+            return 0
+        if len(sys.argv)==2 and sys.argv[1]=='--catalog-json':
+            print(json.dumps(_catalog_json(), ensure_ascii=False, indent=2))
+            return 0
+        if len(sys.argv)==3 and sys.argv[1]=='--target':
+            try:argv=resolve_target(sys.argv[2])
+            except (ValueError,OSError) as exc:
+                print('Action error:',exc,file=sys.stderr);return 1
+            if not Path(argv[0]).is_file():
+                print('Action component not installed:',argv[0],file=sys.stderr);return 1
+            os.execv(argv[0],argv)
+        if len(sys.argv)<2:
+            print('Usage: bsm-action <ActionName> | --list | --catalog-json | --sync',file=sys.stderr)
+            return 2
+        invoked=sys.argv[1]
+        extra=sys.argv[2:]
+    else:
+        extra=sys.argv[1:]
+    if extra and not accepts_clipboard_arguments(invoked):
+        print('This alias accepts no extra arguments. Register a variant with fixed arguments.',file=sys.stderr)
+        return 2
+    if len(' '.join(extra).encode('utf-8'))>512*1024:
+        print('Clipboard argument exceeds 512 KiB. Use SSH standard input for long text.',file=sys.stderr)
+        return 2
+    try:argv=resolve_command(invoked)
+    except (ValueError,OSError) as e:
+        print('SSH action error:',e,file=sys.stderr);return 1
+    if not Path(argv[0]).is_file():
+        print('Action component not installed:',argv[0],file=sys.stderr);return 1
+    if extra:
+        # -- forces leading-dash clipboard content to remain literal data.
+        argv += ['--', *extra]
+    os.execv(argv[0],argv)
+
+
+if __name__=='__main__':sys.exit(main())

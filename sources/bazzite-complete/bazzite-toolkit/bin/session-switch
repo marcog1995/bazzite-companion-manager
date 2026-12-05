@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Session switching without restarting the display manager or SDDM.
+set -euo pipefail
+mode="${1:-plasma}"
+[[ "$mode" == status ]] && mode=status
+case "$mode" in
+  plasma|desktop|game|gamescope|status|--dry-run) ;;
+  *) echo 'Usage: ~/.local/share/bazzite-shortcuts-manager/bin/session-switch {plasma|game|status|--dry-run}' >&2; exit 2 ;;
+esac
+uid="$(id -u)"
+export XDG_RUNTIME_DIR="/run/user/$uid"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+plasma=0; gamescope=0
+pgrep -u "$uid" -x kwin_wayland >/dev/null 2>&1 && plasma=1 || true
+pgrep -u "$uid" -x kwin_x11 >/dev/null 2>&1 && plasma=1 || true
+pgrep -u "$uid" -f 'gamescope-session-plus|gamescope-session@|gamescope-session-' >/dev/null 2>&1 && gamescope=1 || true
+if [[ "$mode" == status ]];then
+  echo "Plasma: $plasma | Game Mode: $gamescope"
+  exit 0
+fi
+if [[ "$mode" == --dry-run ]];then
+  echo 'Plasma -> Game Mode: steamosctl switch-to-game-mode (or steamos-session-select gamescope)'
+  echo 'Game Mode -> Plasma: systemd-run --user --scope steam -shutdown; sleep 6; steamos-session-select plasma'
+  exit 0
+fi
+case "$mode" in
+  desktop|plasma)
+    if (( plasma ));then echo 'Plasma is already active.';exit 0;fi
+    if (( ! gamescope ));then echo 'ERROR: Game Mode is not active. No session switch.' >&2;exit 1;fi
+    command -v steamos-session-select >/dev/null || { echo 'ERROR: steamos-session-select is missing' >&2;exit 1; }
+    if grep -Eq '^NoNewPrivs:[[:space:]]*1([[:space:]]|$)' /proc/self/status && [[ "${BSM_SESSION_RELAYED:-0}" != 1 ]] && command -v systemd-run >/dev/null; then
+      exec systemd-run --user --collect --no-block --quiet \
+        --unit="bsm-session-plasma-${uid}-$$" \
+        /usr/bin/env BSM_SESSION_RELAYED=1 \
+        "$HOME/.local/share/bazzite-shortcuts-manager/bin/session-switch" plasma
+    fi
+    # Verified setup flow: shut down Steam safely, then select desktop.
+    systemd-run --user --scope steam -shutdown
+    sleep 6
+    exec steamos-session-select plasma
+    ;;
+  game|gamescope)
+    if (( gamescope && ! plasma ));then echo 'Game Mode is already active.';exit 0;fi
+    if (( ! plasma ));then echo 'ERROR: Plasma is not active. No session switch.' >&2;exit 1;fi
+    if grep -Eq '^NoNewPrivs:[[:space:]]*1([[:space:]]|$)' /proc/self/status && [[ "${BSM_SESSION_RELAYED:-0}" != 1 ]] && command -v systemd-run >/dev/null; then
+      exec systemd-run --user --collect --no-block --quiet \
+        --unit="bsm-session-game-${uid}-$$" \
+        /usr/bin/env BSM_SESSION_RELAYED=1 \
+        "$HOME/.local/share/bazzite-shortcuts-manager/bin/session-switch" game
+    fi
+    # Bazzite session switching; does not directly restart SDDM.
+    if command -v steamosctl >/dev/null 2>&1;then
+      exec steamosctl switch-to-game-mode
+    elif command -v steamos-session-select >/dev/null 2>&1;then
+      exec steamos-session-select gamescope
+    else
+      echo 'ERROR: steamosctl and steamos-session-select are both missing.' >&2
+      exit 1
+    fi
+    ;;
+esac
