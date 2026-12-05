@@ -2,6 +2,7 @@
 
 ## 1.0.2
 
+- Detect Xbox-compatible controllers that use Linux's `xpad` driver, including the GameSir Nova Lite, and use the correct Xbox face-button mapping.
 - Choose where to save display, controller and keyboard profile exports in the desktop app.
 - Open the desktop Manager maximized and scale its layout and controls to the window.
 - Browse all saved Decky mappings with L1/R1 or D-pad left/right to switch controllers and up/down to scroll.

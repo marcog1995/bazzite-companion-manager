@@ -36,7 +36,7 @@ def input_keymap(device):
     # Some third-party/virtual pads advertise an Xbox profile with positional codes,
     # so only swap the known Xbox/XInput driver family.
     name=device.get('name','').lower()
-    if device.get('profile')=='xbox' and (device.get('vendor')==0x045e or
+    if device.get('profile')=='xbox' and (device.get('driver')=='xpad' or device.get('vendor')==0x045e or
         any(x in name for x in ('xbox', 'x-box', 'x box', 'xinput'))):
         return XBOX_KEY_TO_NAME
     return KEY_TO_NAME
@@ -59,7 +59,7 @@ def _read_hex(path):
     except (ValueError,OSError): return 0
 
 
-def identify(name, vendor, product=None):
+def identify(name, vendor, product=None, driver=None):
     """Recognize model families, not one user's event device or serial number.
 
     Linux input names are driver-provided and may vary by USB/Bluetooth route.
@@ -71,7 +71,7 @@ def identify(name, vendor, product=None):
         return 'dualsense'
     if vendor==0x054c and (product in {0x05c4,0x09cc,0x0ba0} or 'dualshock 4' in low or 'dualshock4' in low):
         return 'dualshock4'
-    if any(s in low for s in ('xbox','x-box','x box','xinput controller')):
+    if driver=='xpad' or any(s in low for s in ('xbox','x-box','x box','xinput controller')):
         return 'xbox'
     if vendor==0x045e and any(s in low for s in ('gamepad','controller')):
         return 'xbox'
@@ -104,14 +104,16 @@ def _ioctl_abs(fd,axis):
 def devices():
     out=[]
     for p in sorted(Path('/sys/class/input').glob('event*')):
-        namepath=p/'device/name'
-        try: name=namepath.read_text().strip()
+        input_device=p/'device'
+        try: name=(input_device/'name').read_text().strip()
         except OSError: continue
-        vendor=_read_hex(p/'device/id/vendor'); product=_read_hex(p/'device/id/product')
-        kind=identify(name,vendor,product)
+        vendor=_read_hex(input_device/'id/vendor'); product=_read_hex(input_device/'id/product')
+        try: driver=Path(os.readlink(input_device/'device/driver')).name
+        except OSError: driver=None
+        kind=identify(name,vendor,product,driver)
         if not kind:continue
         node='/dev/input/'+p.name
-        writable=False;error=''
+        error=''
         try:
             fd=os.open(node,os.O_RDONLY|os.O_NONBLOCK|os.O_CLOEXEC)
             readable=True
@@ -122,7 +124,7 @@ def devices():
             os.close(fd)
         except OSError as exc:
             readable=False;gamepad=True;error=str(exc)
-        out.append(dict(node=node,name=name,profile=kind,vendor=vendor,product=product,
+        out.append(dict(node=node,name=name,profile=kind,vendor=vendor,product=product,driver=driver,
                         readable=readable,gamepad=gamepad,error=error))
     return out
 
@@ -383,6 +385,10 @@ def self_test():
     assert identify('Xbox Wireless Controller',0x045e)=='xbox'
     assert identify('Sony Interactive Entertainment Wireless Controller',0x054c,0x09cc)=='dualshock4'
     assert identify('Steam Deck Virtual Gamepad',0x28de) is None
+    assert identify('GameSir Nova Lite',0x3537,0x1040,driver='xpad')=='xbox'
+    assert identify('GameSir Nova Lite',0x3537,0x1040) is None
+    xpad_keys=input_keymap(dict(profile='xbox',name='GameSir Nova Lite',vendor=0x3537,driver='xpad'))
+    assert (xpad_keys[BTN_NORTH],xpad_keys[BTN_WEST])==('X','Y')
     assert input_keymap(dict(profile='xbox',name='Xbox Wireless Controller',vendor=0x045e))[BTN_NORTH]=='X'
     assert input_keymap(dict(profile='xbox',name='Xbox Wireless Controller',vendor=0x045e))[BTN_WEST]=='Y'
     assert input_keymap(dict(profile='dualsense',name='DualSense',vendor=0x054c))[BTN_NORTH]=='Y'
