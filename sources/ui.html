@@ -36,6 +36,21 @@
 .controller-summary{min-width:0;display:grid;gap:4px}
 .controller-summary small{overflow-wrap:anywhere;font-size:0.8rem}
 .controller-card-body{padding:16px;border-top:1px solid var(--border);display:grid;gap:14px}
+.wake-panel{margin:14px 0;background:var(--panel)}
+.wake-panel>summary{padding:9px 14px;font-weight:650}
+.wake-panel>summary:hover{background:var(--panel2)}
+.wake-panel>summary:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+.wake-panel .controller-card-body{padding:10px 14px 14px;gap:8px}
+.wake-panel p{margin:0;overflow-wrap:anywhere}
+.wake-panel :is(#wakeSleep,#wakeDiagnostics,#wakeMessage):empty{display:none}
+.wake-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:start}
+.wake-dependencies{justify-self:start}
+.wake-adapters h4{margin:4px 0 6px}
+.wake-devices{display:grid;gap:6px}
+.wake-device{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;padding:9px 10px;border:1px solid var(--border);border-radius:9px;background:var(--panel2)}
+.wake-device p{margin-top:3px}
+.wake-device .controls{justify-content:flex-end;margin:0;gap:6px 10px}
+@media(max-width:680px){.wake-device,.wake-toolbar{grid-template-columns:1fr}.wake-device .controls{justify-content:flex-start}.wake-toolbar .btn{justify-self:start}}
 .keyboard-name{flex:1}
 .rowcard>.topline{margin-bottom:10px}
 .controller-edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
@@ -184,13 +199,42 @@
 <div class="notice" id="lanInstallNotice" hidden>Install LAN Web Interface under Optional interfaces. <button class="btn tiny" type="button" data-goto="install">Open Install &amp; updates</button></div>
 <div class="panel"><h3>LAN Web control</h3><pre id="lanStatus" role="status">Checking status…</pre><div class="controls"><button class="btn" id="lanRefresh">Refresh status</button><button class="btn primary" id="lanEnable" disabled>Enable LAN Web</button><button class="btn warning" id="lanDisable" disabled>Disable LAN Web</button></div></div>
 <div class="panel"><h3>LAN Web sign-in</h3><div class="grid2"><label class="field">Username<input id="lanUsername" autocomplete="off" spellcheck="false" maxlength="32" placeholder="3–32 letters, numbers, _ or -"></label><label class="field">Password<div class="password-row"><input id="lanPassword" type="password" autocomplete="new-password" minlength="4" maxlength="128" placeholder="4–128 characters"><button type="button" class="btn" id="lanShowPassword" aria-pressed="false">Show</button></div></label></div><div class="controls"><button class="btn primary" id="lanSaveCredentials">Save / change credentials</button><button class="btn warning" id="lanResetCredentials" disabled>Reset credentials</button></div></div>
+<div class="panel" id="lanWakePanel">
+ <div class="header-bar"><h3>Wake-on-LAN</h3><button class="btn tiny" type="button" id="lanWakeRefresh">Refresh Adapters</button></div>
+ <p class="mini-note">Enable wake on a wired connection. From another device on the same network, send a Magic Packet to the displayed MAC address using a Wake-on-LAN app. Use UDP port 9 if asked, then test with the PC suspended and Ethernet connected.</p>
+ <div id="lanWakeDiagnostics" role="status"></div>
+ <div id="lanWakeAdapters" class="wake-devices" aria-live="polite"></div>
+ <p class="mini-note" id="lanWakeMessage" role="status" hidden></p>
+</div>
 </section>
 <section class="view" id="screens"><h2>Display profiles</h2><p class="lead">Create up to 10 display profiles, detect outputs and preview layouts before applying them.</p>
 <div class="panel"><div class="toolbar"><label>Profile <select id="screenSelect" class="select-inline"></select></label><button class="btn" id="screenNew">New profile</button><button class="btn" id="screenCapture">Capture current layout</button><button class="btn warning" id="screenRemove">Delete profile</button></div><div class="field compact"><label>Profile description</label><input id="screenDescription" placeholder="Describe this layout"><small id="screenAlias" class="mini-note">Profile aliases can be reviewed and edited under Action aliases.</small></div><div class="display-detail" id="screenAudioPanel" style="margin-top:12px"><div class="topline"><strong>Audio output (applied with layout)</strong><span class="chip" id="screenAudioStatusChip">Automatic</span></div><div class="grid2" style="margin-top:10px"><div class="field"><label for="screenAudioMode">Audio behavior</label><select id="screenAudioMode"><option value="auto">Automatic (captured output, fallback to display HDMI/DP)</option><option value="display">Follow enabled display audio (HDMI / DisplayPort)</option><option value="device">Selected audio device only</option><option value="keep">Keep current audio (do not switch)</option></select></div><div class="field"><label for="screenAudioDevice">Target audio output</label><select id="screenAudioDevice"><option value="">Auto-detect display HDMI/DP audio</option></select></div></div><div class="controls" style="margin:10px 0 6px"><button class="btn tiny" type="button" id="screenAudioCapture">Capture current audio</button><button class="btn tiny" type="button" id="screenAudioRefresh">Refresh audio outputs</button><button class="btn tiny" type="button" id="screenAudioTest">Test audio switch</button><label class="mini-note"><input type="checkbox" id="screenAudioMoveStreams" checked> Move active audio streams</label></div><div class="mini-note" id="screenAudioSummary">Automatic mode uses resilient hardware &amp; EDID matching when Linux renumbers sinks or card profiles. Also available via SSH: <code>display-profiles capture &lt;name&gt;</code>.</div></div><div id="screenOutputs"></div><div class="layout-preview"><div class="topline"><strong>Layout preview</strong><span class="mini-note">Live preview · does not modify displays</span></div><svg id="displayLayoutSvg" viewBox="0 0 740 240" role="img" aria-label="Relative display positions"></svg><div id="displayLayoutDetails" class="mini-note"></div></div><div class="controls"><label class="field">Available display <select id="screenOutputChoice" class="select-inline"><option value="">Detect displays first</option></select></label><button class="btn" id="screenAddOutput">Add selected display</button><button class="btn" id="screenArrangeH">Arrange side by side</button><button class="btn" id="screenArrangeV">Stack vertically</button><button class="btn primary" id="screenSave">Save profiles</button><button class="btn" id="screenExport">Export all profiles</button><button class="btn" id="screenImport">Import profiles</button><button class="btn" id="screenPreview">Preview commands</button><button class="btn warning" id="screenApply">Apply this layout</button></div><pre id="screenLog" hidden></pre></div>
 <div class="panel"><h3>Connected displays</h3><div id="displayDiscovery" class="mini-note">Detection runs automatically in KDE Plasma.</div><div class="controls"><button class="btn" id="screenStatus">Refresh detected displays</button></div><p class="mini-note">Connected displays and supported resolution/refresh-rate options are read from KDE Plasma automatically. Start this manager from KDE Plasma to configure outputs.</p><pre id="screenStatusLog" hidden></pre></div></section>
-<section class="view" id="controllers"><h2>Controller shortcuts</h2><p class="lead">Choose an action, buttons, hold time and cooldown, then Save.</p>
+<section class="view" id="controllers"><h2>Controllers</h2>
+<details class="controller-card wake-panel" id="controllerWake">
+ <summary>Wake-on-Controller</summary>
+ <div class="controller-card-body">
+  <div class="wake-toolbar">
+   <p class="mini-note">Wake-on-Controller availability depends on your controller, Bluetooth/USB adapter, system firmware and supported sleep states. Enabling this option does not guarantee that your PC can wake from suspend.</p>
+   <button class="btn tiny" type="button" id="wakeRefresh">Refresh Devices</button>
+  </div>
+  <p class="mini-note" id="wakeSleep"></p>
+  <div id="wakeDiagnostics" role="status"></div>
+  <button class="btn tiny wake-dependencies" type="button" id="wakeInstallDependencies" hidden>Install Missing Dependencies</button>
+  <div id="wakeDevices" class="wake-devices" aria-live="polite"><p class="mini-note">Looking for controllers…</p></div>
+  <div class="wake-adapters" id="wakeAdapters" hidden>
+   <h4>Bluetooth adapter wake</h4>
+   <div id="wakeAdapterRows" class="wake-devices"></div>
+  </div>
+  <p class="mini-note" id="wakeMessage" role="status" hidden></p>
+ </div>
+</details>
+<p class="lead" id="controllerMappingHelp">Install Controllers under Install &amp; updates to configure shortcut mappings.</p>
+<div id="controllerMappings" hidden>
 <div class="panel"><div class="toolbar"><label>Controller <select id="controllerSelect" class="select-inline"><option value="steam">Steam Controller</option><option value="dualsense">DualSense</option><option value="dualshock4">DualShock 4</option><option value="xbox">Xbox</option></select></label><label>Preferred Controller <select id="controllerPreferred" class="select-inline"><option value="steam">Steam Controller</option><option value="dualsense">DualSense</option><option value="dualshock4">DualShock 4</option><option value="xbox">Xbox</option></select></label><span id="controllerInstallStatus" class="chip"></span></div><p class="mini-note">Expand a mapping to edit it. Select Sync to apply equivalent mappings to other controllers.</p><div id="controllerRows" class="controller-mappings"></div><div id="controllerOverlapNote" role="status" hidden></div><div class="controls"><button class="btn" id="controllerAdd">Add mapping</button><button class="btn primary" id="controllerSave">Save controller mappings</button><button class="btn" id="controllerExport">Export all controllers</button><button class="btn" id="controllerImport">Import controllers</button><button class="btn warning" id="controllerRestoreDefaults">Restore default controller mappings</button><label class="mini-note"><input type="checkbox" id="controllerSync" checked> Synchronize mappings across controllers</label></div><p class="mini-note">Assign aliases from <strong>Action aliases</strong>. Import scripts under <strong>Custom actions</strong>.</p><hr class="muted-sep"><h4>Safe controller input test</h4><div class="controls"><label>Seconds <input id="testSeconds" type="number" min="10" max="120" value="30" style="width:80px"></label><button class="btn" id="controllerTest">Open dry-run reader</button></div><p class="mini-note">The test only reports detected combinations. It does not run restart, power or other mapped actions.</p></div>
-<div class="panel controller-reference-panel"><div class="topline"><h3 id="controllerPreviewTitle">Saved controller mappings</h3><button class="btn" id="controllerPdfPreview">Download PDF</button></div><p class="mini-note">Preview of saved, enabled mappings only. Save changes to update this preview and its PDF.</p><div id="controllerSinglePreview" class="reference-view" aria-live="polite"><p class="mini-note">Loading saved mappings…</p></div></div></section>
+<div class="panel controller-reference-panel"><div class="topline"><h3 id="controllerPreviewTitle">Saved controller mappings</h3><button class="btn" id="controllerPdfPreview">Download PDF</button></div><p class="mini-note">Preview of saved, enabled mappings only. Save changes to update this preview and its PDF.</p><div id="controllerSinglePreview" class="reference-view" aria-live="polite"><p class="mini-note">Loading saved mappings…</p></div></div>
+</div>
+</section>
 <section class="view" id="keyboard"><h2>Keyboard shortcuts</h2><p class="lead">Assign keyboard combinations to registered action aliases.</p>
 <div class="panel"><div id="keyboardRows"></div><div class="controls"><button class="btn" id="keyboardAdd">Add shortcut</button><button class="btn primary" id="keyboardSave">Save keyboard shortcuts</button><button class="btn" id="keyboardPdf">Download keyboard PDF</button><button class="btn" id="keyboardExport">Export keyboard</button><button class="btn" id="keyboardImport">Import keyboard</button><button class="btn warning" id="keyboardRestoreDefaults">Restore default keyboard shortcuts</button></div><div class="notice">For safety, each shortcut requires at least two modifiers (Ctrl, Alt or Shift). Conflicts with your personal KDE shortcuts are checked when their configuration file is accessible.</div><div id="keyboardConflict"></div></div></section>
 <section class="view" id="custom"><h2>Custom actions</h2><p class="lead">Import a trusted script, then assign it to controller, keyboard or SSH shortcuts.</p>
@@ -287,10 +331,14 @@ function updateCategoryChoices(){
   }else trigger.removeAttribute('title');
  });
 }
-const NAV_GATES={screens:'displays',controllers:'controllers',keyboard:'keyboard',ssh:'ssh'};
+const NAV_GATES={screens:'displays',keyboard:'keyboard',ssh:'ssh'};
 function updateNavigation(state){
  installedModules={...(state.components||{}),controllers:Boolean(state.installed?.controllers)};
  updateCategoryChoices();
+ const mappingsWereHidden=$('controllerMappings').hidden;
+ $('controllerMappings').hidden=!installedModules.controllers;
+ $('controllerMappingHelp').hidden=installedModules.controllers;
+ if(currentTab==='controllers'&&installedModules.controllers&&mappingsWereHidden)run(loadController);
  document.querySelectorAll('nav [data-tab]').forEach(button=>{
    const gate=NAV_GATES[button.dataset.tab];button.hidden=Boolean(gate&&!installedModules[gate]);
  });
@@ -333,7 +381,7 @@ function resetLanDraft(){
   $('lanShowPassword').setAttribute('aria-pressed','false');
   $('lanPassword').type='password';
 }
-function tab(which){if(NAV_GATES[which]&&!installedModules[NAV_GATES[which]]){notify('Install the required component from Install & updates first.');return;}if(currentTab!==which){if(currentTab==='install')resetInstallDraft();if(currentTab==='lan')resetLanDraft();document.querySelectorAll('.view details.command-section:not(#operationResult)').forEach(el=>el.open=false);currentTab=which;}document.querySelectorAll('.view').forEach(e=>e.classList.toggle('visible',e.id===which));document.querySelectorAll('nav button[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===which));if(which==='screens')run(loadScreens);if(which==='controllers'){if(currentTab===which)$('controllerSelect').value=preferredController;run(loadController);}if(which==='keyboard')run(loadKeyboard);if(which==='overview'||which==='install')run(loadState);if(which==='lan')run(refreshLan);if(which==='custom')run(loadCustomActions);if(which==='reference')run(loadReference);if(which==='ssh')run(loadSshCatalog);if(which==='aliases')run(loadAliases);if(which==='steam')run(loadActionsTest)}
+function tab(which){if(NAV_GATES[which]&&!installedModules[NAV_GATES[which]]){notify('Install the required component from Install & updates first.');return;}if(currentTab!==which){if(currentTab==='install')resetInstallDraft();if(currentTab==='lan')resetLanDraft();document.querySelectorAll('.view details.command-section:not(#operationResult)').forEach(el=>el.open=false);currentTab=which;}document.querySelectorAll('.view').forEach(e=>e.classList.toggle('visible',e.id===which));document.querySelectorAll('nav button[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===which));if(which==='screens')run(loadScreens);if(which==='controllers'){if($('controllerWake').open)run(loadWakeDevices);if(installedModules.controllers){$('controllerSelect').value=preferredController;run(loadController);}}if(which==='keyboard')run(loadKeyboard);if(which==='overview'||which==='install')run(loadState);if(which==='lan'){run(refreshLan);run(refreshLanWake);}if(which==='custom')run(loadCustomActions);if(which==='reference')run(loadReference);if(which==='ssh')run(loadSshCatalog);if(which==='aliases')run(loadAliases);if(which==='steam')run(loadActionsTest)}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>tab(b.dataset.tab));document.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>tab(b.dataset.goto));
 function reorderControllerSelect(select,order){
  if(!select)return;
@@ -466,6 +514,39 @@ async function refreshLan(){
  $('lanDisable').disabled=!info.installed;
  if(info.username&&!$('lanUsername').value)$('lanUsername').value=info.username;
 }
+let lanWakeBusy=false;
+async function refreshLanWake(){
+ const payload=await api('/api/lan/wake');
+ if(currentTab!=='lan')return;
+ $('lanWakeDiagnostics').innerHTML=payload.diagnostics.map(message=>'<p class="mini-note">'+esc(message)+'</p>').join('');
+ $('lanWakeAdapters').innerHTML=payload.adapters.map(adapter=>{
+  const enable=adapter.canEnable?'<button class="btn tiny" type="button" data-lan-wake-action="enable" data-profile="'+
+   esc(adapter.id)+'">Enable Wake-on-LAN</button>':'';
+  const restore=adapter.canRestore?'<button class="btn tiny" type="button" data-lan-wake-action="restore" data-profile="'+
+   esc(adapter.id)+'">Restore Previous Setting</button>':'';
+  return '<article class="wake-device"><div><strong>'+esc(adapter.interface)+'</strong><p class="mini-note">MAC address <code>'+
+   esc(adapter.mac)+'</code></p></div><div class="controls"><span class="chip">'+
+   esc(adapter.state)+'</span>'+enable+restore+'</div></article>';
+ }).join('')||'<p class="mini-note">Connect Ethernet to a NetworkManager wired profile, then refresh.</p>';
+}
+$('lanWakeRefresh').onclick=()=>run(refreshLanWake);
+$('lanWakeAdapters').onclick=event=>{
+ const {lanWakeAction,profile}=event.target.dataset;
+ if(!lanWakeAction||lanWakeBusy)return;
+ run(async()=>{
+  lanWakeBusy=true;
+  const buttons=$('lanWakePanel').querySelectorAll('button');
+  buttons.forEach(button=>button.disabled=true);
+  try{
+   await reportWakeJob('/api/lan/wake',{id:profile,action:lanWakeAction},'lanWakeMessage');
+  }
+  finally{
+   lanWakeBusy=false;
+   buttons.forEach(button=>button.disabled=false);
+   await refreshLanWake();
+  }
+ });
+};
 $('lanSaveCredentials').onclick=()=>run(async()=>{
  const username=$('lanUsername').value.trim(),password=$('lanPassword').value;
  const r=await api('/api/lan/credentials',{username,password});
@@ -495,30 +576,48 @@ $('lanDisable').onclick=()=>run(async()=>{await api('/api/lan/toggle',{enabled:f
 $('refreshState').onclick=()=>run(loadState);
 $('restartManagedServices').onclick=()=>run(async()=>{if(!confirm('Restart installed Bazzite Shortcuts services?\n\nIntentionally disabled services will remain stopped. Controllers and LAN access may briefly disconnect. SSH, Steam and the display manager will not be restarted.'))return;const r=await api('/api/services/restart',{});notify(r.message+' Review the Konsole window for results.');});
 $('overviewReset').onclick=()=>{tab('install');$('resetPanel').scrollIntoView({behavior:'smooth'})};
+async function waitForComponentJob(token){
+ for(let i=0;i<240;i++){
+  await new Promise(resolve=>setTimeout(resolve,2500));
+  const status=await api('/api/install/job?token='+encodeURIComponent(token));
+  if(status.finished)return status;
+ }
+ return null;
+}
+async function reportWakeJob(path,data,statusId){
+ output(statusId,'Applying wake settings…');
+ try{
+  const result=await api(path,data);
+  output(statusId,result.message);
+  if(!result.jobToken)return;
+  const status=await waitForComponentJob(result.jobToken);
+  if(!status)throw Error('Operation status is unavailable. Check Konsole and refresh the device list.');
+  if(!status.success)throw Error(status.output.trim()||'Wake operation failed.');
+  output(statusId,status.output.trim()||'Wake settings updated.');
+ }catch(e){output(statusId,e.message);notify(e.message,true);}
+}
 async function watchComponentOperation(result,label){
  const token=result?.jobToken;
  if(!token){await loadState();return;}
  const epoch=installDraftEpoch;
  // Konsole runs independently; refresh only after the command actually exits.
- for(let i=0;i<240;i++){
-  await new Promise(resolve=>setTimeout(resolve,2500));
-  let status;
-  try{status=await api('/api/install/job?token='+encodeURIComponent(token));}
-  catch(e){notify('Could not check the operation: '+e.message,true);await loadState();return;}
-  if(!status.finished)continue;
-  const summary=status.success?label+' finished':label+' failed (exit '+status.exitCode+')';
-  $('operationSummary').textContent=summary+' · Operation log';
-  $('operationResult').hidden=false;
-  $('operationResult').open=!status.success;
-  output('operationLog',status.output||summary);
-  notify(summary+'. See the operation log in Install & updates.',!status.success);
+ let status;
+ try{status=await waitForComponentJob(token);}
+ catch(e){notify('Could not check the operation: '+e.message,true);await loadState();return;}
+ if(!status){
   await loadState();
-  if(currentTab==='install'&&epoch===installDraftEpoch)resetInstallDraft();
-  if(currentTab==='lan')await refreshLan();
+  notify('Operation is still running or its status is unavailable. Check Konsole and use Overview → Refresh status.',true);
   return;
  }
+ const summary=status.success?label+' finished':label+' failed (exit '+status.exitCode+')';
+ $('operationSummary').textContent=summary+' · Operation log';
+ $('operationResult').hidden=false;
+ $('operationResult').open=!status.success;
+ output('operationLog',status.output||summary);
+ notify(summary+'. See the operation log in Install & updates.',!status.success);
  await loadState();
- notify('Operation is still running or its status is unavailable. Check Konsole and use Overview → Refresh status.',true);
+ if(currentTab==='install'&&epoch===installDraftEpoch)resetInstallDraft();
+ if(currentTab==='lan')await refreshLan();
 }
 function watchOperation(result,label){void watchComponentOperation(result,label).catch(e=>notify(e.message,true));}
 function selectedComponents(){return [...document.querySelectorAll('[data-component]:checked')].map(x=>x.dataset.component)}
@@ -911,6 +1010,89 @@ function readController(){if(!controller)return;controller.bindings=[...document
    action:get('action').value,hold_ms:Number(get('hold_ms').value),
    cooldown_ms:Number(get('cooldown_ms').value),enabled:get('enabled').checked});
  });}
+let wakeBusy=false,wakeLoading=false;
+function renderWakeDevices(payload){
+ const modes=payload.sleep.modes.length?payload.sleep.modes:payload.sleep.states;
+ $('wakeSleep').textContent=modes.length?'Kernel suspend modes: '+modes.join(', ')+
+  (payload.sleep.active?' · Selected memory sleep mode: '+payload.sleep.active:''):'';
+ $('wakeDiagnostics').innerHTML=payload.diagnostics.map(message=>'<p class="mini-note">'+esc(message)+'</p>').join('');
+ $('wakeInstallDependencies').hidden=!payload.packages.length;
+ $('wakeInstallDependencies').title=payload.packages.join(', ');
+ $('wakeAdapters').hidden=!payload.adapters.length;
+ $('wakeAdapterRows').innerHTML=payload.adapters.map(adapter=>{
+  const enable=adapter.canEnable?'<button class="btn tiny" type="button" data-adapter-enable="'+esc(adapter.id)+
+   '">Enable Adapter Wake</button>':'';
+  const restore=adapter.canRestore?'<button class="btn tiny" type="button" data-adapter-restore="'+esc(adapter.id)+
+   '">Restore Previous Setting</button>':'';
+  return '<article class="wake-device"><div><strong>'+esc(adapter.name)+'</strong><p class="mini-note">'+
+   esc(adapter.location||'Unavailable')+'</p><p class="mini-note">'+esc(adapter.diagnostic)+'</p></div>'+
+   '<div class="controls"><span class="chip">'+esc(adapter.state)+'</span>'+enable+restore+'</div></article>';
+ }).join('');
+ $('wakeDevices').innerHTML=payload.devices.map(device=>{
+  const details=[device.connection,device.location,!device.present?'Unavailable':device.connected===false?'Disconnected':'']
+   .filter(Boolean).join(' · ');
+  const names=device.names.length?'<p class="mini-note">Detected inputs: '+device.names.map(esc).join(', ')+'</p>':'';
+  const test=device.state==='Enabled'&&!device.wakeVerified?'<p class="mini-note">Wake has not been tested by the Manager.</p>':'';
+  const toggle=device.canToggle?'<label><input type="checkbox" role="switch" aria-label="Enable wake for '+esc(device.name)+
+   '" data-wake-toggle="'+esc(device.id)+'"'+(device.enabled?' checked':'')+'> Enable wake</label>':'';
+  const restore=device.canRestore?'<button class="btn tiny" type="button" data-wake-restore="'+esc(device.id)+
+   '">Restore Previous Setting</button>':'';
+  return '<article class="wake-device"><div><strong>'+esc(device.name)+'</strong><p class="mini-note">'+esc(details)+
+   '</p>'+names+'<p class="mini-note">'+esc(device.diagnostic)+'</p>'+test+'</div><div class="controls"><span class="chip">'+
+   esc(device.state)+'</span>'+toggle+restore+'</div></article>';
+ }).join('')||'<p class="mini-note">No controllers detected. Pair a Bluetooth controller or connect a USB device, then refresh.</p>';
+}
+async function loadWakeDevices(){
+ if(wakeLoading||wakeBusy)return;
+ wakeLoading=true;
+ $('wakeRefresh').disabled=true;
+ try{renderWakeDevices(await api('/api/controller/wake'));}
+ catch(e){
+  $('wakeDevices').textContent='';
+  $('wakeAdapters').hidden=true;
+  $('wakeDiagnostics').textContent=e.message;
+ }
+ finally{wakeLoading=false;$('wakeRefresh').disabled=false;}
+}
+async function runWakeOperation(path,data){
+ if(wakeBusy||wakeLoading)return;
+ wakeBusy=true;
+ const buttons=$('controllerWake').querySelectorAll('button,input');
+ buttons.forEach(button=>button.disabled=true);
+ try{
+  await reportWakeJob(path,data,'wakeMessage');
+ }
+ finally{
+  wakeBusy=false;
+  buttons.forEach(button=>button.disabled=false);
+  await loadWakeDevices();
+ }
+}
+$('controllerWake').ontoggle=()=>{
+ if($('controllerWake').open&&currentTab==='controllers')run(loadWakeDevices);
+};
+$('wakeRefresh').onclick=()=>run(loadWakeDevices);
+$('wakeInstallDependencies').onclick=()=>run(()=>runWakeOperation('/api/controller/wake/dependencies',{}));
+$('wakeDevices').onchange=event=>{
+ const id=event.target.dataset.wakeToggle;
+ if(!id)return;
+ const action=event.target.checked?'enable':'disable';
+ event.target.checked=!event.target.checked;
+ run(()=>runWakeOperation('/api/controller/wake',{id,action}));
+};
+$('wakeDevices').onclick=event=>{
+ const id=event.target.dataset.wakeRestore;
+ if(id)run(()=>runWakeOperation('/api/controller/wake',{id,action:'restore'}));
+};
+$('wakeAdapterRows').onclick=event=>{
+ const {adapterEnable,adapterRestore}=event.target.dataset;
+ if(adapterEnable){
+  if(!confirm('Enable wake on this Bluetooth adapter? Any paired device that BlueZ allows to wake the PC may then wake it.'))return;
+  run(()=>runWakeOperation('/api/controller/wake',{id:adapterEnable,action:'enable',confirmed:true}));
+ }else if(adapterRestore){
+  run(()=>runWakeOperation('/api/controller/wake',{id:adapterRestore,action:'restore'}));
+ }
+};
 async function loadController(){await loadAliasData();const which=$('controllerSelect').value;const data=await api('/api/controllers?which='+encodeURIComponent(which));if(which!==$('controllerSelect').value)return;controllerKind=which;controller=data;renderController();await loadControllerReference(which)}
 async function loadControllerReference(which){
  $('controllerPreviewTitle').textContent=controllerTitle(which)+' — saved mappings';

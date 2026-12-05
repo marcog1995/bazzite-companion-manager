@@ -17,7 +17,7 @@ import stat
 import tempfile
 import zipfile
 
-VERSION = '1.0.3'
+VERSION = '1.1.0'
 CHANNEL = 'stable'
 APP_ID = 'org.bazzite.ShortcutsManager'
 APP_DIR = Path.home()/'.local/opt/bazzite-shortcuts-manager'
@@ -152,6 +152,10 @@ def inspect_pyz(pyz):
                 'install_selected.py','Bazzite-Complete/Bazzite-Toolkit/bin/display_audio.py'
             }.issubset(names):
                 raise ValueError('Missing stable component installer or audio helper')
+            if channel==CHANNEL and version_tuple(version)>=(1,1,0) and not {
+                'wake_on_controller.py','wake_on_lan.py'
+            }.issubset(names):
+                raise ValueError('Missing Wake-on-Controller or Wake-on-LAN helper')
             if (plugin.get('version')!=version or identity.get('name')!='BazziteShortcutsManager'):
                 raise ValueError('Manager and Decky release identifiers do not match')
             source=z.read('release_manager.py').decode('utf-8')

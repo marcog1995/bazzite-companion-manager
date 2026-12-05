@@ -60,5 +60,7 @@
   "selective_uninstall.py": "selective_uninstall.py",
   "service_maintenance.py": "service_maintenance.py",
   "ui.html": "ui.html",
-  "update_install.py": "update_install.py"
+  "update_install.py": "update_install.py",
+  "wake_on_controller.py": "wake_on_controller.py",
+  "wake_on_lan.py": "wake_on_lan.py"
 }

@@ -14,6 +14,7 @@ Review installation, removal and reset results under **Operation log** in **Inst
 | Symptom | Check |
 | --- | --- |
 | A controller shortcut is visible but does nothing | Check that its feature and alias are installed, the row is enabled, and the buttons and hold time match. Run **Open dry-run reader** before changing the mapping. |
+| A controller does not wake the PC | Open **Controllers → Wake-on-Controller**, refresh the device list and read the diagnostic. Check the connection and selected sleep mode, then follow the [hardware verification steps](controllers.md#verify-on-real-hardware). |
 | A remote shell cannot find an alias | Copy the full executable path from **SSH Commands**. Connect as the account that owns the mappings. |
 | LAN Web cannot be reached | Verify sign-in is configured and the LAN service is enabled. Check the PC address and that the client can reach port 8765 on the trusted network. Sign in again after changing credentials. |
 | A display profile restores the wrong output | Inspect `display-profiles audio-list`, preview the profile and capture its audio again with the desired device active. |

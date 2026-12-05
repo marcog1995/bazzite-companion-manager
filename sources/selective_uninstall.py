@@ -15,6 +15,7 @@ import pwd
 import shutil
 import subprocess
 import sys
+import wake_on_controller
 
 from release_manager import KEYBOARD_UNITS
 
@@ -108,6 +109,8 @@ def installed():
     if managed_ssh_installed():found.add('ssh')
     if (CONF/'display-manager-installed.json').is_file():found.add('display-manager')
     if owned_decky():found.add('decky')
+    if wake_on_controller.cleanup_pending(wake_on_controller.Host(), HOME, os.getuid()):
+        found.add('controllers')
     return found
 
 
@@ -204,6 +207,8 @@ def preview(plan):
         lines.append('Stop and disable: '+unit)
     if 'ssh' in plan['selected']:
         lines.append('Remove only the Manager Bash PATH integration (not OpenSSH itself).')
+    if 'controllers' in plan['selected']:
+        lines.append('Restore previous Wake-on-Controller settings and remove Manager USB wake rules.')
     lines += ['PRESERVED: controller mappings, keyboard settings, aliases, custom actions, LAN credentials, shared dependencies and KDE application.',
               'PRESERVED: system packages, SSH server, firewall, Decky Loader, Steam and unrelated files.',
               'This is a preview; no changes have been made.']
@@ -258,6 +263,11 @@ def remove(plan):
     admin=bool(plan['admin_paths'] or plan['system_services'] or plan['sudoers_paths'])
     if admin and not execute('sudo','-v'):
         raise ValueError('Administrator authorization failed; nothing removed')
+    if 'controllers' in plan['selected']:
+        try:
+            wake_on_controller.cleanup(HOME)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise ValueError(f'Wake-on-Controller cleanup failed. Removal stopped before deleting components: {exc}') from exc
     for unit in plan['user_services']:
         path=USER_UNITS/unit
         if path.is_file() and not path.is_symlink():

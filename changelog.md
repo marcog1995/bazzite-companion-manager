@@ -1,5 +1,12 @@
 # Release notes
 
+## 1.1.0
+
+- Configure **Wake-on-Controller** from a compact panel at the top of **Controllers**. The Manager detects eligible Bluetooth and USB controllers, groups devices that share a wireless receiver, and reports what the system can verify.
+- Enable wake on a compatible USB Bluetooth adapter independently of the BlueZ wake policy for each paired controller.
+- Configure **Wake-on-LAN** in **LAN Web** for active Ethernet profiles. The panel shows the MAC address and explains how to send a Magic Packet from the local network.
+- Restore previous wake settings from the Manager. Reset and full uninstall also restore the settings the Manager changed.
+
 ## 1.0.3
 
 - Show KDE installation status and separate Manager services from system dependencies in Overview. Show the active OpenSSH and ydotool units and combine the system and user D-Bus entries.

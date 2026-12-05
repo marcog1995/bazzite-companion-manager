@@ -22,6 +22,7 @@ SRC = Path(__file__).resolve().parent
 if str(SRC.parent.parent) not in sys.path:
     sys.path.insert(0,str(SRC.parent.parent))
 import release_manager
+import wake_on_controller
 from release_manager import KEYBOARD_UNIT, LEGACY_KEYBOARD_UNITS
 HOME = Path.home()
 BIN = HOME/'.local/share/bazzite-shortcuts-manager/bin'
@@ -71,6 +72,14 @@ def run(*argv, check=True):
 
 def sudo(*argv,check=True):
     return run('sudo',*argv,check=check)
+
+
+def stage_packages(packages, *, idempotent=False):
+    if not shutil.which('rpm-ostree'):
+        raise ValueError('rpm-ostree required for missing system packages')
+    flags = ['--idempotent'] if idempotent else []
+    sudo('rpm-ostree', 'install', *flags, *packages)
+    print('System packages staged. Reboot may be required to activate missing commands.')
 
 def script_validation(files):
     import ast
@@ -140,7 +149,7 @@ def setup_shared_backend():
     dest.mkdir(parents=True,exist_ok=True)
     for filename in ('manager.py','display_discovery.py','lan_server.py','lan_auth.py','mobile.html',
                      'release_manager.py','release.json','update_install.py','install_selected.py',
-                     'service_maintenance.py','button_glyphs.json'):
+                     'service_maintenance.py','button_glyphs.json','wake_on_controller.py','wake_on_lan.py'):
         origin=source/filename
         if not origin.is_file():raise ValueError('Missing backend resource '+filename)
         target=dest/filename
@@ -468,13 +477,35 @@ def ensure_alias_path_for_bash():
 
 def main():
     ap=argparse.ArgumentParser(description='Install only selected Bazzite Shortcuts components')
-    ap.add_argument('--components',required=True,help='Comma-separated component IDs')
+    selection=ap.add_mutually_exclusive_group(required=True)
+    selection.add_argument('--components',help='Comma-separated component IDs')
+    selection.add_argument('--wake-dependencies',action='store_true',help=argparse.SUPPRESS)
     ap.add_argument('--dry-run',action='store_true')
     ap.add_argument('--check',action='store_true')
     install_mode=ap.add_mutually_exclusive_group()
     install_mode.add_argument('--upgrade',action='store_true',help='Refresh installed components while preserving optional service state')
     install_mode.add_argument('--defer-packages',action='store_true',help=argparse.SUPPRESS)
     a=ap.parse_args()
+    if a.wake_dependencies:
+        try:
+            wake_on_controller.Host().bluez()
+            bluez_available = True
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            bluez_available = False
+        packages = wake_on_controller.missing_packages(bluez_available=bluez_available)
+        if not packages:
+            print('No additional Wake-on-Controller packages are needed.')
+        elif a.dry_run or a.check:
+            print('Missing Wake-on-Controller packages:', ', '.join(packages))
+        elif os.geteuid() != 0 and not a.upgrade and not a.defer_packages:
+            with release_manager.installation_lock():
+                # Another installation may have satisfied the dependency.
+                packages = wake_on_controller.missing_packages(bluez_available=bluez_available)
+                if packages:
+                    stage_packages(packages, idempotent=True)
+        else:
+            raise ValueError('Request Wake-on-Controller dependencies from the desktop Manager.')
+        return 0
     if a.upgrade and a.components=='':
         expanded,scripts,pkgs=[],['bsm-action','bsm_action_registry.py'],[]
     else:
@@ -507,10 +538,7 @@ def main():
     # Stage missing host dependencies only on explicit component install,
     # never block or force rpm-ostree layering during a Manager update (--upgrade).
     if pkgs and not (a.upgrade or a.defer_packages):
-        if not shutil.which('rpm-ostree'):
-            raise ValueError('rpm-ostree required for missing system packages')
-        sudo('rpm-ostree','install',*pkgs)
-        print('System packages staged. Reboot may be required to activate missing commands.')
+        stage_packages(pkgs)
     elif pkgs and a.upgrade:
         print('NOTE: optional host packages not present ('+', '.join(pkgs)+'); skipping rpm-ostree layering during Manager update.')
     installed=store_scripts(scripts)

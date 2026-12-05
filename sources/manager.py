@@ -32,6 +32,8 @@ import release_manager
 from release_manager import KEYBOARD_UNIT, KEYBOARD_UNITS
 from service_maintenance import SYSTEM_UNITS as MANAGED_SYSTEM_UNITS, USER_UNITS as MANAGED_USER_UNITS
 import update_install
+import wake_on_controller
+import wake_on_lan
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -148,6 +150,8 @@ CORE_INSTALLER = BASE/'Bazzite-Toolkit/install-components.py'
 DECKY_INSTALLER = Path(__file__).resolve().parent/'decky_installer.py'
 SELECTIVE_UNINSTALLER = Path(__file__).resolve().parent/'selective_uninstall.py'
 SERVICE_MAINTENANCE = Path(__file__).resolve().parent/'service_maintenance.py'
+WAKE_HELPER = Path(__file__).resolve().with_name('wake_on_controller.py')
+LAN_WAKE_HELPER = Path(__file__).resolve().with_name('wake_on_lan.py')
 DECKY_PATH = HOME/'homebrew/plugins/BazziteShortcutsManager'
 
 def display_manager_installed():
@@ -217,6 +221,19 @@ def toggle_lan(enabled):
     if result['code']:
         raise ValueError('LAN Web service operation failed: '+result['output'])
     return lan_settings()
+
+
+def lan_wake_change(profile, action):
+    if not isinstance(profile, str) or not wake_on_lan.UUID.fullmatch(profile):
+        raise ValueError('Choose an active Ethernet profile.')
+    if action not in ('enable', 'restore'):
+        raise ValueError('Choose a valid Wake-on-LAN operation.')
+    adapter = next((row for row in wake_on_lan.inventory(HOME)['adapters'] if row['id'] == profile), None)
+    if not adapter or not adapter['canEnable' if action == 'enable' else 'canRestore']:
+        raise ValueError('This Wake-on-LAN setting is unavailable. Refresh the Ethernet connections and try again.')
+    result = terminal_action([sys.executable, str(LAN_WAKE_HELPER), action, profile],
+                             'Wake-on-LAN', track_completion=True)
+    return {**result, 'message': 'Complete any authorization prompts in Konsole.'}
 
 
 def decky_plugin_installed():
@@ -1689,6 +1706,7 @@ def selective_remove_start(components,choice,confirmed):
     helper.chmod(0o700)
     launcher=tmp/'run-selected-remove.sh'
     shutil.copy2(Path(__file__).with_name('release_manager.py'),tmp/'release_manager.py')
+    shutil.copy2(WAKE_HELPER,tmp/WAKE_HELPER.name)
     cleanup='rm -rf -- '+shlex.quote(str(tmp))
     command=shlex.join([sys.executable,str(helper),'--apply',
                          '--components',','.join(plan['components'])])
@@ -1720,6 +1738,8 @@ def reset_start(mode,confirmed):
     script.chmod(0o700)
     launcher=tmp/'run-reset.sh'
     shutil.copy2(Path(__file__).with_name('release_manager.py'),tmp/'release_manager.py')
+    shutil.copy2(WAKE_HELPER,tmp/WAKE_HELPER.name)
+    shutil.copy2(LAN_WAKE_HELPER,tmp/LAN_WAKE_HELPER.name)
     cleanup='rm -rf -- '+shlex.quote(str(tmp))
     operation='--uninstall' if mode=='uninstall' else '--reset'
     launcher.write_text('#!/usr/bin/env bash\nset -euo pipefail\n' +
@@ -1727,6 +1747,51 @@ def reset_start(mode,confirmed):
                         shlex.join([sys.executable,str(script),operation])+'\n',encoding='utf8')
     launcher.chmod(0o700)
     return terminal(launcher, 'Bazzite Shortcuts — Full Uninstall' if mode=='uninstall' else 'Bazzite Shortcuts — Reset Components',track_completion=True)
+
+
+def wake_inventory():
+    return wake_on_controller.inventory(wake_on_controller.Host(), HOME)
+
+
+def wake_change(key, action, confirmed=False):
+    if not isinstance(key, str) or not wake_on_controller.KEY.fullmatch(key):
+        raise ValueError('Choose a detected controller or receiver.')
+    if action not in ('enable', 'disable', 'restore'):
+        raise ValueError('Choose a valid wake operation.')
+    adapter = key.startswith('adapter-')
+    if adapter and (action == 'disable' or (action == 'enable' and confirmed is not True)):
+        raise ValueError('Confirm enabling wake on the selected Bluetooth adapter, or restore its previous setting.')
+    inventory = wake_inventory()
+    targets = inventory['adapters'] if adapter else inventory['devices']
+    row = next((device for device in targets if device['id'] == key), None)
+    if action == 'restore':
+        if not row or not row['canRestore']:
+            raise ValueError('No saved wake setting to restore for this device.')
+    elif not row or not row['canEnable' if adapter else 'canToggle']:
+        raise ValueError('This wake setting is unavailable. Refresh the devices and check the diagnostic.')
+    if adapter or key.startswith('usb-'):
+        mode = '--desktop-usb'
+    else:
+        try:
+            with release_manager.installation_lock():
+                message = wake_on_controller.change_bluetooth(wake_on_controller.Host(), HOME, key, action)
+            return {'message': message}
+        except wake_on_controller.PermissionNeeded:
+            mode = '--bluetooth'
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError('BlueZ did not respond. Refresh the devices before retrying.') from exc
+    return wake_terminal([sys.executable, str(WAKE_HELPER), mode, key, action])
+
+
+def wake_terminal(argv):
+    result = terminal_action(argv, 'Wake-on-Controller', track_completion=True)
+    return {**result, 'message': 'Complete any authorization prompts in Konsole.'}
+
+
+def wake_install_dependencies():
+    if not wake_inventory()['packages']:
+        return {'message': 'No additional Wake-on-Controller packages are needed.'}
+    return wake_terminal([sys.executable, str(CORE_INSTALLER), '--wake-dependencies'])
 
 
 def test_controller(which,sec):
@@ -2469,6 +2534,7 @@ class Handler(BaseHTTPRequestHandler):
                 token=parse_qs(path.query).get('token',[''])[0]
                 data=component_job_status(token)
             elif path.path=='/api/lan/info':data=lan_settings()
+            elif path.path=='/api/lan/wake':data=wake_on_lan.inventory(HOME)
             elif path.path=='/api/profile/export':
                 from urllib.parse import parse_qs
                 kind=parse_qs(path.query).get('section',[''])[0]
@@ -2477,6 +2543,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/screens/detect':data=detect_displays()
             elif path.path=='/api/screens/audio':data=screen_audio_outputs()
             elif path.path=='/api/controller/preference':data={'preferredController':preferred_controller(),'controllerOrder':controller_order()}
+            elif path.path=='/api/controller/wake':data=wake_inventory()
             elif path.path=='/api/controllers':
                 from urllib.parse import parse_qs
                 which=parse_qs(path.query).get('which',['steam'])[0]
@@ -2546,6 +2613,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/lan/credentials':out=lan_save_credentials(data.get('username'),data.get('password'))
             elif path=='/api/lan/credentials/reset':out=lan_reset_credentials()
             elif path=='/api/lan/toggle':out=toggle_lan(data.get('enabled'))
+            elif path=='/api/lan/wake':out=lan_wake_change(data.get('id'),data.get('action'))
             elif path=='/api/profile/import':out=import_portable_profile(data.get('section'),data.get('document'))
             elif path=='/api/screens/save':out=save_screens(data['doc'])
             elif path=='/api/screens/preview':out=screen_preview(data['name'],data.get('doc'))
@@ -2557,6 +2625,8 @@ class Handler(BaseHTTPRequestHandler):
                      if data.get('sync',True) and not data.get('newAction')
                      else save_controller(data['which'],data['bindings'],data.get('newAction')))
             elif path=='/api/controller/preference':out=set_preferred_controller(data.get('which'))
+            elif path=='/api/controller/wake':out=wake_change(data.get('id'),data.get('action'),data.get('confirmed'))
+            elif path=='/api/controller/wake/dependencies':out=wake_install_dependencies()
             elif path=='/api/controller/defaults':out=restore_default_controllers(data.get('confirmed'))
             elif path=='/api/controller/test':out=test_controller(data['which'],data.get('seconds',30))
             elif path=='/api/hotkeys/save':out=save_hotkeys(data['hotkeys'])
