@@ -214,6 +214,8 @@ def inspect_pyz(pyz):
                 raise ValueError('Missing BSM Remote automatic HTTPS setup module')
             if version_tuple(version)>=(1,4,6) and 'remote_tailscale.py' not in names:
                 raise ValueError('Missing BSM Remote Tailscale HTTPS module')
+            if channel==CHANNEL and version_tuple(version)>=(1,4,6) and 'wake_on_lan.py' not in names:
+                raise ValueError('Missing Wake-on-LAN helper')
             if version_tuple(version)>=(1,2,0) and 'assets/favicon.png' not in names:
                 raise ValueError('Missing Manager favicon')
             if version_tuple(version)>=(1,3,0) and 'host_dependencies.py' not in names:

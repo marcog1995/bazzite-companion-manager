@@ -978,7 +978,7 @@ class RemoteTests(unittest.TestCase):
         original.touch()
         with patch.object(reset,'admin_removals',return_value=[]), \
              patch.object(reset,'execute',return_value=True) as command, \
-             patch.object(reset.wake_on_controller,'cleanup'):
+             patch.object(reset.wake_on_controller,'cleanup'),patch.object(reset.wake_on_lan,'cleanup'):
             self.assertEqual(reset.apply('uninstall',home,'example'),0)
         command.assert_any_call('systemctl','--user','disable','--now',unit.name)
         for path in (data_dir,user_config,permanent,unit,home/'.cache/bazzite-shortcuts-manager'):

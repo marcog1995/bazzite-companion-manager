@@ -57,6 +57,10 @@ Focus the target text field on the PC. On the phone, copy text from the app you 
 
 **Send Text to PC** sends whatever you have typed or pasted into Remote’s text box. **Read PC Clipboard** fills the box from the PC, and **Copy to Phone Clipboard** copies the box to the phone. Both send buttons use the same insertion command as SSH. Desktop Mode pastes from the PC clipboard, and Game Mode types into the focused field. Game Mode text entry depends on the system keyboard layout and the focused app. Transfers need clipboard permission and a live connection. The app keeps clipboard text out of backups and its stored settings.
 
+## Wake-on-LAN (Ethernet)
+
+Web browsers cannot send raw UDP broadcast Magic Packets directly, so Wake-on-LAN is handled outside the browser web app. The Manager’s **BSM Remote → Wake-on-LAN (Ethernet)** panel shows each active wired Ethernet adapter’s **MAC address** (with one-click copy) and lets you enable Magic Packet Wake-on-LAN (or restore the previous setting) on its NetworkManager profile. Paste the MAC address into any Wake-on-LAN mobile app or your router to wake the PC, then use **BSM Remote** once it is online.
+
 ## Troubleshooting and removal
 
 - **Phone address fails to open.** Check the Wi-Fi network, the browser’s local network permission and the Manager’s HTTPS status. On the PC, `getent ahostsv4 my-bazzite.duckdns.org` can verify local DNS. Substitute your own hostname. The result should contain the PC’s private IPv4 address.

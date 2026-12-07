@@ -283,6 +283,13 @@
 <div id="remoteDevices" class="controls"></div>
 </div></details>
 </div>
+<div class="panel" id="lanWakePanel">
+ <div class="header-bar"><h3>Wake-on-LAN (Ethernet)</h3><button class="btn tiny" type="button" id="lanWakeRefresh">Refresh Adapters</button></div>
+ <p class="mini-note">View your wired Ethernet MAC address and enable Magic Packet wake. Use a dedicated Wake-on-LAN app or your router to wake this PC, then control it with BSM Remote once online.</p>
+ <div id="lanWakeDiagnostics" role="status"></div>
+ <div id="lanWakeAdapters" class="wake-devices" aria-live="polite"></div>
+ <p class="mini-note" id="lanWakeMessage" role="status" hidden></p>
+</div>
 </section>
 <section class="view" id="screens"><h2>Display profiles</h2><p class="lead">Create up to 10 display profiles, detect outputs and preview layouts before applying them.</p>
 <div class="panel"><div class="toolbar"><label>Profile <select id="screenSelect" class="select-inline"></select></label><button class="btn" id="screenNew">New profile</button><button class="btn" id="screenCapture">Capture current layout</button><button class="btn warning" id="screenRemove">Delete profile</button></div><div class="field compact"><label>Profile description</label><input id="screenDescription" placeholder="Describe this layout"><small id="screenAlias" class="mini-note">Profile aliases can be reviewed and edited under Action aliases.</small></div><div class="display-detail" id="screenAudioPanel" style="margin-top:12px"><div class="topline"><strong>Audio output (applied with layout)</strong><span class="chip" id="screenAudioStatusChip">Automatic</span></div><div class="grid2" style="margin-top:10px"><div class="field"><label for="screenAudioMode">Audio behavior</label><select id="screenAudioMode"><option value="auto">Automatic (captured output, fallback to display HDMI/DP)</option><option value="display">Follow enabled display audio (HDMI / DisplayPort)</option><option value="device">Selected audio device only</option><option value="keep">Keep current audio (do not switch)</option></select></div><div class="field"><label for="screenAudioDevice">Target audio output</label><select id="screenAudioDevice"><option value="">Auto-detect display HDMI/DP audio</option></select></div></div><div class="controls" style="margin:10px 0 6px"><button class="btn tiny" type="button" id="screenAudioCapture">Capture current audio</button><button class="btn tiny" type="button" id="screenAudioRefresh">Refresh audio outputs</button><button class="btn tiny" type="button" id="screenAudioTest">Test audio switch</button><label class="mini-note"><input type="checkbox" id="screenAudioMoveStreams" checked> Move active audio streams</label></div><div class="mini-note" id="screenAudioSummary">Automatic mode uses resilient hardware &amp; EDID matching when Linux renumbers sinks or card profiles. Also available via SSH: <code>display-profiles capture &lt;name&gt;</code>.</div></div><div id="screenOutputs"></div><div class="layout-preview"><div class="topline"><strong>Layout preview</strong><span class="mini-note">Live preview · does not modify displays</span></div><svg id="displayLayoutSvg" viewBox="0 0 740 300" role="group" aria-label="Arrange displays"></svg><label class="check"><input id="screenSnap" type="checkbox" checked> Snap to edges</label><div id="displayLayoutDetails" class="mini-note"></div></div><div class="controls"><label class="field">Available display <select id="screenOutputChoice" class="select-inline"><option value="">Detect displays first</option></select></label><button class="btn" id="screenAddOutput">Add selected display</button><button class="btn" id="screenArrangeH">Arrange side by side</button><button class="btn" id="screenArrangeV">Stack vertically</button><button class="btn primary" id="screenSave">Save profiles</button><button class="btn" id="screenExport">Export all profiles</button><button class="btn" id="screenImport">Import profiles</button><button class="btn" id="screenPreview">Preview commands</button><button class="btn warning" id="screenApply">Apply this layout</button></div><pre id="screenLog" hidden></pre></div>
@@ -472,6 +479,8 @@ function resetSection(which){
   $('remoteAgreement').checked=false;
   remoteDnsEdited=false;
   for(const id of ['remoteControl','remoteClipboard','remoteCustom'])$(id).checked=false;
+  $('lanWakeMessage').textContent='';
+  $('lanWakeMessage').hidden=true;
  }
  if(which==='reference')refSelected.clear();
  if(which==='screens'){curScreen='';$('screenSnap').checked=true;$('displayLayoutSvg').replaceChildren();$('displayLayoutDetails').textContent='';}
@@ -507,6 +516,7 @@ function tab(which){
  if(which==='bsm-remote'){
   $('remoteAutomatic').open=true;
   run(async()=>{await loadState();await refreshRemote();await watchRemoteSetup();});
+  run(refreshLanWake);
  }
  if(which==='custom')run(loadCustomActions);
  if(which==='reference')run(loadReference);
@@ -1036,6 +1046,58 @@ $('remoteInvite').onclick=()=>run(async()=>{
  }
  remoteInviteTimeout=setTimeout(clearRemoteInvite,300000);
 });
+let lanWakeBusy=false;
+async function refreshLanWake(){
+ const payload=await api('/api/lan/wake');
+ if(currentTab!=='bsm-remote')return;
+ $('lanWakeDiagnostics').innerHTML=(payload.diagnostics||[]).map(message=>'<p class="mini-note">'+esc(message)+'</p>').join('');
+ $('lanWakeAdapters').innerHTML=(payload.adapters||[]).map(adapter=>{
+  const copy='<button class="btn tiny" type="button" data-copy-mac="'+esc(adapter.mac)+'">Copy MAC</button>';
+  const enable=adapter.canEnable?'<button class="btn tiny primary" type="button" data-lan-wake-action="enable" data-profile="'+
+   esc(adapter.id)+'">Enable Wake-on-LAN</button>':'';
+  const restore=adapter.canRestore?'<button class="btn tiny" type="button" data-lan-wake-action="restore" data-profile="'+
+   esc(adapter.id)+'">Restore Previous Setting</button>':'';
+  return '<article class="wake-device"><div><strong>'+esc(adapter.interface)+'</strong><p class="mini-note">MAC address <code>'+
+   esc(adapter.mac)+'</code></p></div><div class="controls"><span class="chip">'+
+   esc(adapter.state)+'</span>'+copy+enable+restore+'</div></article>';
+ }).join('')||'<p class="mini-note">Connect Ethernet to a NetworkManager wired profile, then refresh.</p>';
+}
+$('lanWakeRefresh').onclick=()=>run(refreshLanWake);
+$('lanWakeAdapters').onclick=event=>{
+ const button=event.target.closest('button');
+ if(!button)return;
+ const {copyMac,lanWakeAction,profile}=button.dataset;
+ if(copyMac){
+  run(async()=>{
+   if(navigator.clipboard&&navigator.clipboard.writeText){
+    await navigator.clipboard.writeText(copyMac);
+   }else{
+    const area=document.createElement('textarea');
+    area.value=copyMac;area.style.position='fixed';area.style.opacity='0';
+    document.body.appendChild(area);area.select();
+    const copied=document.execCommand('copy');
+    area.remove();
+    if(!copied)throw Error('Clipboard is unavailable: select and copy the MAC address manually.');
+   }
+   notify('MAC address copied.');
+  });
+  return;
+ }
+ if(!lanWakeAction||lanWakeBusy)return;
+ run(async()=>{
+  lanWakeBusy=true;
+  const buttons=$('lanWakePanel').querySelectorAll('button');
+  buttons.forEach(item=>item.disabled=true);
+  try{
+   await reportWakeJob('/api/lan/wake',{id:profile,action:lanWakeAction},'lanWakeMessage');
+  }
+  finally{
+   lanWakeBusy=false;
+   buttons.forEach(item=>item.disabled=false);
+   await refreshLanWake();
+  }
+ });
+};
 $('refreshState').onclick=()=>run(loadState);
 $('restartManagedServices').onclick=()=>run(async()=>{if(!confirm('Restart installed Bazzite Shortcuts services?\n\nIntentionally disabled services will remain stopped. Controllers and BSM Remote may briefly disconnect. SSH, Steam and the display manager will not be restarted.'))return;const r=await api('/api/services/restart',{});notify(r.message+' Review the Konsole window for results.');});
 $('overviewReset').onclick=()=>{tab('install');$('resetPanel').scrollIntoView({behavior:'smooth'})};

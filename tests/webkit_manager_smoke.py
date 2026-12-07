@@ -12,6 +12,8 @@ FIXTURE = """
 <script>
 const requests = [];
 const wakeRequests = [];
+const lanWakeRequests = [];
+let lanWakeEnabled = false;
 let wakeGameMode = true;
 let wakeTest = null;
 let delayInvitation = false;
@@ -43,6 +45,20 @@ window.fetch = async (path, opts = {}) => {
   if (path === '/api/lan/remote/hostname') {
     if (failHostnamePreview) return Response.json({}, {status:500});
     return managerFetch(path, opts);
+  }
+  if (path === '/api/lan/wake') {
+    if (opts.method === 'POST') {
+      const body = JSON.parse(opts.body);
+      lanWakeRequests.push(body);
+      lanWakeEnabled = body.action === 'enable';
+      return Response.json({message:'Magic Packet wake is enabled on this Ethernet connection.'});
+    }
+    return Response.json({
+      adapters:[{id:'01234567-0000-0000-0000-0123456789ab',interface:'enp37s0',mac:'70:85:C2:B6:6C:E8',
+        state:lanWakeEnabled?'Enabled in profile':'System default',
+        canEnable:!lanWakeEnabled,canRestore:lanWakeEnabled}],
+      diagnostics:[]
+    });
   }
   if (operation === 'invite') {
     if (delayInvitation) await new Promise(resolve => setTimeout(resolve,300));
@@ -97,6 +113,11 @@ def exercise(html, origin, width):
     assert run("return document.querySelector('#remoteEnableHttp').disabled") == 'false'
     assert run("return document.querySelector('#remoteTailscaleUrl').textContent") == 'https://bazzite.tail1234.ts.net:8766/'
     assert run("return !document.querySelector('#remoteTailscaleEnable').hidden && !document.querySelector('#remoteTailscaleEnable').disabled") == 'true'
+    wait_for(lambda: '70:85:C2:B6:6C:E8' in run("return document.querySelector('#lanWakeAdapters').textContent"))
+    assert run("return document.querySelector('[data-copy-mac]')?.dataset.copyMac") == '70:85:C2:B6:6C:E8'
+    run("document.querySelector('[data-lan-wake-action=enable]').click();return true;")
+    wait_for(lambda: 'Enabled in profile' in run("return document.querySelector('#lanWakeAdapters').textContent"))
+    assert run("return lanWakeRequests.length === 1 && lanWakeRequests[0].action === 'enable'") == 'true'
     assert run("return document.querySelector('#remoteAutomatic').open") == 'true'
     assert run("return document.querySelector('#remoteDnsName').value") == 'fixture'
     wait_for(lambda: run("return document.querySelector('#remoteGeneratedUrl').textContent") == 'https://fixture.duckdns.org:8766')

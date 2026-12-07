@@ -1,6 +1,7 @@
 """Exercise resources used by the installed and portable Manager backends."""
 
 from pathlib import Path
+import json
 import subprocess
 import sys
 import tempfile
@@ -31,17 +32,51 @@ class BackendPackagingTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,error):
                     release_manager.inspect_pyz(candidate)
 
-    def test_release_requires_controller_wake_helper(self):
+    def test_release_requires_controller_and_lan_wake_helpers(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         archive = build_pyz(current_version(), directory)
-        candidate = directory / 'missing-wake-helper.pyz'
-        with ZipFile(archive) as source, ZipFile(candidate, 'w') as package:
-            self.assertNotIn('wake_on_lan.py', source.namelist())
+        with ZipFile(archive) as source:
+            self.assertIn('wake_on_controller.py', source.namelist())
+            self.assertIn('wake_on_lan.py', source.namelist())
+
+        missing_controller = directory / 'missing-wake-controller.pyz'
+        with ZipFile(archive) as source, ZipFile(missing_controller, 'w') as package:
             for member in source.infolist():
                 if member.filename != 'wake_on_controller.py':
                     package.writestr(member, source.read(member))
         with self.assertRaisesRegex(ValueError, 'Missing Wake-on-Controller'):
-            release_manager.inspect_pyz(candidate)
+            release_manager.inspect_pyz(missing_controller)
+
+        # Existing 1.4.5 releases from main lacked wake_on_lan.py and stay inspectable on upgrade,
+        # while 1.4.6+ releases enforce wake_on_lan.py.
+        legacy_145 = directory / 'legacy-145-no-wol.pyz'
+        with ZipFile(archive) as source, ZipFile(legacy_145, 'w') as package:
+            for member in source.infolist():
+                if member.filename != 'wake_on_lan.py':
+                    package.writestr(member, source.read(member))
+        self.assertEqual(release_manager.inspect_pyz(legacy_145)['version'], current_version())
+
+        future_146 = directory / 'missing-wake-lan-146.pyz'
+        with ZipFile(archive) as source, ZipFile(future_146, 'w') as package:
+            for member in source.infolist():
+                if member.filename == 'wake_on_lan.py':
+                    continue
+                data = source.read(member)
+                if member.filename == 'release.json':
+                    meta = json.loads(data)
+                    meta['version'] = '1.4.6'
+                    data = json.dumps(meta).encode('utf-8')
+                elif member.filename == 'Decky/BazziteShortcutsManager/package.json':
+                    pkg = json.loads(data)
+                    pkg['version'] = '1.4.6'
+                    data = json.dumps(pkg).encode('utf-8')
+                elif member.filename == 'BSM-Remote/sw.js':
+                    data = data.replace(f"const VERSION = '{current_version()}-".encode(), b"const VERSION = '1.4.6-")
+                elif member.filename == 'release_manager.py':
+                    data = data.replace(f"VERSION = '{current_version()}'".encode(), b"VERSION = '1.4.6'")
+                package.writestr(member, data)
+        with self.assertRaisesRegex(ValueError, 'Missing Wake-on-LAN'):
+            release_manager.inspect_pyz(future_146)
 
     def test_zip_launcher_uses_extracted_wake_helper(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -67,6 +102,7 @@ def exercise_manager(filename, *, run_name):
     wake = manager['wake_on_controller']
     assert wake.__file__.startswith(archive + '/')
     key = 'adapter-' + '0' * 32
+    profile = '01234567-0000-0000-0000-0123456789ab'
 
     def controller_terminal(args):
         assert Path(args[1]).is_file(), args
@@ -74,11 +110,22 @@ def exercise_manager(filename, *, run_name):
         subprocess.run([*args[:2], '--help'], check=True, capture_output=True)
         return {'jobToken': 'test'}
 
+    def ethernet_terminal(args, title, *, track_completion):
+        assert Path(args[1]).is_file(), args
+        assert args[2:] == ['enable', profile], args
+        assert title == 'Wake-on-LAN' and track_completion
+        subprocess.run([*args[:2], '--help'], check=True, capture_output=True)
+        return {'jobToken': 'test'}
+
     with patch.dict(manager['wake_change'].__globals__, {
         'wake_inventory': lambda: {'adapters': [{'id': key, 'canEnable': True}]},
         'wake_terminal': controller_terminal,
+        'terminal_action': ethernet_terminal,
+    }), patch.object(manager['wake_on_lan'], 'inventory', return_value={
+        'adapters': [{'id': profile, 'canEnable': True}],
     }):
         assert manager['wake_change'](key, 'enable', True) == {'jobToken': 'test'}
+        assert manager['lan_wake_change'](profile, 'enable')['jobToken'] == 'test'
 
 with patch.dict(os.environ, {'HOME': home}), patch.object(runpy, 'run_path', exercise_manager):
     bootstrap['launch'](Path(archive))
@@ -93,10 +140,12 @@ with patch.dict(os.environ, {'HOME': home}), patch.object(runpy, 'run_path', exe
         home = directory / 'home'
         home.mkdir()
         backend = home / '.local/share/bazzite-shortcuts-manager/backend'
-        legacy = backend / 'wake_on_lan.py'
-        legacy_cache = backend / '__pycache__/wake_on_lan.cpython-311.pyc'
+        legacy = backend / 'lan_auth.py'
+        legacy_mobile = backend / 'mobile.html'
+        legacy_cache = backend / '__pycache__/lan_auth.cpython-311.pyc'
         legacy_cache.parent.mkdir(parents=True)
         legacy.touch()
+        legacy_mobile.touch()
         legacy_cache.touch()
         installer = payload / 'Bazzite-Complete/Bazzite-Toolkit/install-components.py'
         subprocess.run([
@@ -109,10 +158,12 @@ with patch.dict(os.environ, {'HOME': home}), patch.object(runpy, 'run_path', exe
             str(installer), str(home),
         ], check=True)
         self.assertFalse(legacy.exists())
+        self.assertFalse(legacy_mobile.exists())
         self.assertFalse(legacy_cache.exists())
+        self.assertTrue((backend / 'wake_on_lan.py').is_file())
         subprocess.run([
             sys.executable, '-I', '-B', '-c',
-            'import sys; sys.path.insert(0, sys.argv[1]); import lan_server',
+            'import sys; sys.path.insert(0, sys.argv[1]); import lan_server, wake_on_lan',
             str(backend),
         ], check=True)
 
