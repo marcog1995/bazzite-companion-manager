@@ -1,0 +1,467 @@
+"""Desktop WebKitGTK integration smoke test with real IndexedDB and Service Worker."""
+from functools import partial
+from base64 import urlsafe_b64encode
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import tempfile
+import threading
+import time
+import sys
+
+import gi
+gi.require_version('Gtk', '4.0')
+gi.require_version('WebKit', '6.0')
+from gi.repository import GLib, Gtk, WebKit
+
+
+class StaticHandler(SimpleHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+
+def wait_for(predicate, seconds=17):
+    deadline = time.monotonic() + seconds
+    context = GLib.MainContext.default()
+    while time.monotonic() < deadline:
+        while context.pending():
+            context.iteration(False)
+        if predicate():
+            return
+        time.sleep(0.02)
+    raise AssertionError('Timed out waiting for browser state')
+
+
+def main():
+    directory = Path(__file__).resolve().parents[1] / 'dist/site'
+    assert directory.is_dir(), 'Run python3 build.py'
+    try:
+        http = ThreadingHTTPServer(('127.0.0.1', 0), partial(StaticHandler, directory=directory))
+    except PermissionError as error:
+        raise SystemExit('WebKitGTK smoke test requires permission to listen on loopback.') from error
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    url = f'http://127.0.0.1:{http.server_port}/'
+    with tempfile.TemporaryDirectory() as work:
+        Gtk.init()
+        session = WebKit.NetworkSession.new(str(Path(work)/'data'),str(Path(work)/'cache'))
+        view = WebKit.WebView(network_session=session)
+        page = Gtk.Window(default_width=390, default_height=760)
+        page.set_child(view)
+        page.present()
+
+        def run(script):
+            result = []
+            def complete(widget, reply):
+                try:
+                    value = widget.call_async_javascript_function_finish(reply)
+                    result.append(value.to_string())
+                except GLib.Error as error:
+                    result.append(error)
+            view.call_async_javascript_function(script, -1, None, None, None, None, complete)
+            wait_for(lambda: result)
+            if isinstance(result[0], Exception):
+                raise result[0]
+            return result[0]
+
+        def loaded():
+            wait_for(lambda: not view.is_loading())
+            wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Dashboard')
+
+        view.load_uri(url)
+        loaded()
+        assert run('await navigator.serviceWorker.ready; return "ready"') == 'ready'
+        wait_for(lambda: run('return !!navigator.serviceWorker.controller') == 'true')
+        root = Path(__file__).resolve().parents[2]
+        sys.path.insert(0,str(root/'sources'))
+        from remote_access import qr_matrix
+
+        payload = {'endpoint':'https://fixture.example.test:8766','name':'QR Fixture',
+                   'mac':'','code':'a'*43}
+        fragment = urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip('=')
+        matrix = qr_matrix(url + '#pair=' + fragment)
+        assert matrix, 'libqrencode is required for the camera fixture'
+        run("location.hash='#settings';return true;")
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Settings')
+        run('const matrix = ' + json.dumps(matrix) + '''
+          const camera = document.createElement('canvas');
+          const size = camera.width = camera.height = (matrix.length + 8) * 7;
+          const draw = camera.getContext('2d');
+          const frame = () => {
+            draw.fillStyle = '#fff';
+            draw.fillRect(0,0,size,size);
+            draw.fillStyle = '#000';
+            matrix.forEach((row,y) => row.forEach((bit,x) => {
+              if (bit) draw.fillRect((x+4)*7,(y+4)*7,7,7);
+            }));
+          };
+          frame();
+          const stream = camera.captureStream(12);
+          const timer = setInterval(() => stream.active ? frame() : clearInterval(timer), 90);
+          window.cameraFixture = stream;
+          Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async () => stream}});
+          [...document.querySelectorAll('button')].find(button => button.textContent === 'Scan QR code').click();
+          return true;
+        ''')
+        wait_for(lambda: 'Pair with QR Fixture' in run('return document.querySelector("main").innerText'))
+        assert run('return window.cameraFixture.active') == 'false'
+        assert 'Pairing code' not in run('return document.querySelector("main").innerText')
+        del payload['code']
+        manual = urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip('=')
+        run(f"location.hash={json.dumps('pair=' + manual)};return true;")
+        wait_for(lambda: 'Pairing code' in run('return document.querySelector("main").innerText'))
+        assert run('return location.hash') == '#settings'
+        run("location.hash='#dashboard';return true;")
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Dashboard')
+        seeded = '''
+          const store = await import('./storage.js');
+          const model = await import('./model.js');
+          const cfg = {preferred:'steam',controllerSync:false,
+              controllers:Object.fromEntries(model.KINDS.map(kind => [kind,{}])), keyboard:{}, displays:{}};
+          const snap = {manager:'fixture', glyphs:{}, defaults:cfg.controllers,
+            catalog:{selectable:['target:builtin:AudioCycle','target:builtin:VolumeUp'],
+              targets:[{target:'builtin:AudioCycle',label:'Cycle audio output'},
+                {target:'builtin:VolumeUp',label:'Volume up'}],groups:[]},
+            controllers:Object.fromEntries(model.KINDS.map(kind => [kind,{buttons:['VIEW','A']}]))};
+          await store.putPC({id:'alpha',name:'Alpha',endpoint:'https://alpha.example.test:8766',
+              base:cfg,draft:cfg,snapshot:snap,autoSync:false,favorites:[],scopes:['clipboard','control','configuration'],
+              displayInventory:[
+                {name:'DP-1',enabled:true,primary:true,position:'0,0',currentMode:'2560x1440@60',scale:1.5},
+                {name:'DP-2',enabled:true,position:'1707,0',currentMode:'1920x1080@60',scale:1,orientation:'left'},
+                {name:'DP-3',enabled:false,position:'0,0',currentMode:'1920x1080@60'}]});
+          await store.putPC({id:'beta',name:'Beta',endpoint:'https://beta.example.test:8766',
+              base:cfg,draft:cfg,snapshot:snap,autoSync:false,favorites:[],scopes:[]});
+          await store.putSetting('selected','alpha');
+          return 'seeded';
+        '''
+        assert run(seeded) == 'seeded'
+        # Stop the HTTP origin before opening the app again.
+        http.shutdown()
+        http.server_close()
+        view.load_uri(url)
+        loaded()
+        assert run("return document.querySelector('.hero h2')?.textContent") == 'Alpha'
+        assert run("return [...document.querySelectorAll('.quick a')].every(link=>link.getAttribute('aria-label') && !link.textContent)") == 'true'
+        run("document.querySelector('#mobile-menu summary').click();return true;")
+        assert run("return document.querySelector('#mobile-menu').open") == 'true'
+        run("document.querySelector('#navigation a[href=\"#displays\"]').click();return true;")
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Displays')
+        assert run("return !document.querySelector('#mobile-menu').open") == 'true'
+        assert run("return document.querySelector('#navigation [aria-current=page]').textContent") == 'Displays'
+        assert run("return document.documentElement.scrollWidth === innerWidth") == 'true'
+        run("[...document.querySelectorAll('button')].find(b=>b.textContent==='New profile').click();return true;")
+        assert run("return document.querySelectorAll('.layout-output').length") == '2'
+        run("""
+          const target = document.querySelector('[data-layout-output="DP-1"]');
+          target.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));
+          return true;
+        """)
+        assert run("return document.querySelector('[data-layout-output=DP-1]').getAttribute('aria-label').endsWith('-10, 0')") == 'true'
+        run("""
+          const target = document.querySelector('[data-layout-output="DP-1"]');
+          const stage = target.ownerSVGElement;
+          const before = target.getAttribute('aria-label');
+          stage.style.maxWidth = '75%';
+          if (target.getAttribute('aria-label') !== before) throw Error('Resizing changed the display position');
+          stage.style.maxWidth = '';
+          [...document.querySelectorAll('label.check')].find(label => label.textContent === 'Snap to edges')
+            .querySelector('input').checked = false;
+          const scale = target.querySelector('rect').getBoundingClientRect().width / 1707;
+          target.setPointerCapture = () => {};
+          const start = target.getBoundingClientRect();
+          const point = {pointerId:5,pointerType:'touch',clientX:start.x + 5,clientY:start.y + 5,button:0};
+          target.dispatchEvent(new PointerEvent('pointerdown',point));
+          target.dispatchEvent(new PointerEvent('pointermove',{...point,clientX:point.clientX - 100*scale}));
+          target.dispatchEvent(new PointerEvent('pointerup',point));
+          return true;
+        """)
+        drag_position = run("return document.querySelector('[data-layout-output=DP-1]').getAttribute('aria-label')").split('position ')[-1]
+        touch_x, touch_y = map(int,drag_position.split(','))
+        assert abs(touch_x + 110) <= 8 and abs(touch_y) <= 8, drag_position
+        run("""
+          window.clipboardRequests = [];
+          const original = window.fetch;
+          window.fetch = (url, opts) => {
+            if (!url.endsWith('/remote/v1/clipboard')) return original(url, opts);
+            const body = JSON.parse(opts.body);
+            window.clipboardRequests.push(body);
+            return Promise.resolve(new Response(JSON.stringify(body.operation === 'read' ?
+              {text:'PC text ✓'} : {message:'Text received.'})));
+          };
+          Object.defineProperty(navigator,'clipboard',{value:{
+            readText:() => {
+              window.clipboardReadStarted = true;
+              return new Promise(resolve => { window.allowPhoneClipboard = resolve; });
+            },
+            writeText:async text => { window.phoneClipboard = text; },
+          }});
+          location.hash = '#clipboard';
+          return true;
+        """)
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Clipboard')
+        assert run("return document.querySelector('#clipboard-text').value") == ''
+        assert run("return parseFloat(getComputedStyle(document.querySelector('#clipboard-text')).fontSize) >= 16") == 'true'
+        assert 'maximum-scale=1' in run("return document.querySelector('meta[name=viewport]').content")
+        run("""
+          const phone = [...document.querySelectorAll('button')].find(b => b.textContent === 'Send Phone Clipboard');
+          phone.click();
+          if (!window.clipboardReadStarted) throw Error('Clipboard API must start in the button gesture.');
+          if (phone.disabled || window.clipboardRequests.length) throw Error('Wait for native clipboard permission.');
+          window.allowPhoneClipboard('Phone text');
+          return true;
+        """)
+        wait_for(lambda: run("return window.clipboardRequests.at(-1)?.text") == 'Phone text')
+        assert run("return window.clipboardRequests.at(-1).operation") == 'insert'
+        assert run("return document.querySelector('#clipboard-text').value") == ''
+        run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Read PC Clipboard').click();return true;")
+        wait_for(lambda: run("return document.querySelector('#clipboard-text').value") == 'PC text ✓')
+        run("""
+          navigator.clipboard.readText = undefined;
+          navigator.clipboard.read = () => Promise.resolve([{
+            types:['text/plain'],
+            getType:() => Promise.resolve(new Blob(['Second phone clipboard ✓']))
+          }]);
+          [...document.querySelectorAll('button')].find(b => b.textContent === 'Send Phone Clipboard').click();
+          return true;
+        """)
+        wait_for(lambda: run("return window.clipboardRequests.at(-1)?.text") == 'Second phone clipboard ✓')
+        assert run("return document.querySelector('#clipboard-text').value") == 'PC text ✓'
+        run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Send Text to PC').click();return true;")
+        wait_for(lambda: run("return window.clipboardRequests.at(-1)?.text") == 'PC text ✓')
+        assert run("return window.clipboardRequests.at(-1).operation") == 'insert'
+        run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Copy to Phone Clipboard').click();return true;")
+        wait_for(lambda: run("return window.phoneClipboard") == 'PC text ✓')
+        run("""
+          navigator.clipboard.readText = () => Promise.reject(new DOMException('Denied','NotAllowedError'));
+          [...document.querySelectorAll('button')].find(b => b.textContent === 'Send Phone Clipboard').click();
+          return true;
+        """)
+        wait_for(lambda: 'Clipboard access was denied' in run('return document.querySelector("main output").textContent'))
+        assert run("return window.clipboardRequests.length.toString()") == '4'
+        assert 'Create iOS Shortcut' not in run('return document.querySelector("main").innerText')
+        run("location.hash='#settings'; return true;")
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Settings')
+        guide = run("return (await fetch(document.querySelector('main a[href=\"./guide.txt\"]').href)).text()")
+        assert 'Install on the phone' in guide
+        assert 'Send Phone Clipboard' in guide
+        run("location.hash='#controllers'; return true;")
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Controllers')
+        run('''
+            [...document.querySelectorAll('button')].find(b => b.textContent === 'Add shortcut').click();
+            const editor = document.querySelector('main details');
+            const action = editor.querySelector('select');
+            const name = editor.querySelector('input');
+            if (name.value !== 'Cycle audio output') throw Error('Missing suggested name');
+            action.selectedIndex = 1;
+            action.dispatchEvent(new Event('change'));
+            if (name.value !== 'Volume up') throw Error('Stale suggested name');
+            name.value = 'Offline mapping';
+            name.dispatchEvent(new Event('input'));
+            action.selectedIndex = 0;
+            action.dispatchEvent(new Event('change'));
+            if (name.value !== 'Offline mapping') throw Error('Custom name was overwritten');
+            const selects = editor.querySelectorAll('select');
+            selects[1].value = 'VIEW'; selects[2].value = 'A';
+            document.querySelector('#mobile-menu').open = true;
+            window.scrollTo(0,document.body.scrollHeight);
+            if (scrollY <= 0) throw Error('Expected to scroll down to the controller editor.');
+            [...editor.querySelectorAll('button')].find(b => b.textContent === 'Save locally').click();
+            return true;
+        ''')
+        wait_for(lambda: run("return document.querySelector('main summary')?.textContent") == 'Offline mapping')
+        assert run("return !document.querySelector('details[open]') && scrollY === 0") == 'true'
+        assert run("return document.querySelector('#banner').textContent") == 'Changes saved on this device.'
+        run("location.hash='#keyboard'; return true;")
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Keyboard')
+        run("""
+          [...document.querySelectorAll('button')].find(b => b.textContent === 'Add shortcut').click();
+          const editor = document.querySelector('main details');
+          editor.querySelector('input').value = 'Keyboard fixture';
+          window.scrollTo(0,document.body.scrollHeight);
+          [...editor.querySelectorAll('button')].find(b => b.textContent === 'Save locally').click();
+          return true;
+        """)
+        wait_for(lambda: run("return document.querySelector('main summary')?.textContent") == 'Keyboard fixture')
+        assert run("return !document.querySelector('details[open]') && scrollY === 0") == 'true'
+        run("""
+          const editor = document.querySelector('main details');
+          editor.open = true;
+          window.scrollTo(0,document.body.scrollHeight);
+          window.confirm = () => true;
+          [...editor.querySelectorAll('button')].find(b => b.textContent === 'Delete').click();
+          return true;
+        """)
+        wait_for(lambda: run("return !document.querySelector('main details')") == 'true')
+        assert run("return scrollY === 0 && document.querySelector('#banner').textContent === 'Changes saved on this device.'") == 'true'
+        run("location.hash='#dashboard';return true;")
+        view.load_uri(url)
+        loaded()
+        assert 'Pending Changes' in run("return document.body.innerText")
+        rows = run("""
+            const store = await import('./storage.js');
+            return JSON.stringify((await store.pcs()).map(pc => [pc.name,Object.keys(pc.draft.controllers.steam).length]));
+        """)
+        assert json.loads(rows) == [['Alpha', 1], ['Beta', 0]]
+        run("""
+          const store = await import('./storage.js');
+          const [pc] = await store.pcs();
+          let cfg = pc.base, rev = 'revision-before';
+          window.syncRequests = [];
+          const outputs = [
+            {id:'card0-DP-1',output:'DP-1',name:'DP-1',label:'Fixture monitor',enabled:true,primary:true,mode:'2560x1440@60'},
+            {id:'card0-DP-2',output:'DP-2',name:'DP-2',label:'Fixture TV',enabled:false,mode:'1920x1080@60'}];
+          const playback = {id:'fixture_sink',label:'Fixture speakers',available:true,
+                            target:{sink_name:'fixture_sink',label:'Fixture speakers'}};
+          const inventory = {available:true,outputs:[playback],current:playback,message:'Fixture output detected'};
+          const power = {id:'fixture-power',name:'Fixture power action',component:'power',runnable:true,confirm:'EXECUTE'};
+          const catalog = {...pc.snapshot.catalog,groups:[{id:'power',title:'Power',entries:[power]}]};
+          const original = window.fetch;
+          window.fetch = (url, opts) => {
+            if (!url.startsWith(pc.endpoint + '/remote/v1/')) return original(url, opts);
+            const route = url.split('/').at(-1);
+            window.syncRequests.push(route);
+            if (route === 'connected-displays') return Promise.resolve(Response.json({canSelect:true,connected:outputs}));
+            if (route === 'select-display') {
+              window.displaySelection = JSON.parse(opts.body).id;
+              for (const display of outputs) display.enabled = display.primary = display.id === window.displaySelection;
+              return Promise.resolve(Response.json({canSelect:true,connected:outputs}));
+            }
+            if (route === 'action') {
+              window.lastAction = JSON.parse(opts.body);
+              return Promise.resolve(Response.json({message:'Action accepted'}));
+            }
+            if (route === 'audio') return Promise.resolve(Response.json({inventory}));
+            if (route === 'audio-outputs') return Promise.resolve(Response.json(inventory));
+            if (route === 'select-audio-output') {
+              window.audioSelection = JSON.parse(opts.body).id;
+              return Promise.resolve(Response.json({message:'Live audio switched.'}));
+            }
+            if (route === 'apply-display') {
+              window.appliedDisplay = JSON.parse(opts.body);
+              if (window.rejectDisplayApply) {
+                return Promise.resolve(Response.json({error:'Fixture apply failed.'},{status:400}));
+              }
+              if (window.holdDisplayApply) {
+                return new Promise(resolve => {
+                  window.finishDisplayApply = () => resolve(Response.json({message:'Profile applied.'}));
+                });
+              }
+              return Promise.resolve(Response.json({message:'Profile applied.'}));
+            }
+            if (route === 'sync') {
+              cfg = JSON.parse(opts.body).configuration;
+              rev = 'revision-after';
+              window.syncedAudio = cfg.displays['Living Room']?.audio;
+              if (window.syncedAudio) {
+                window.profileSaves = (window.profileSaves || 0) + 1;
+                return new Promise(resolve => {
+                  window.finishProfileSync = () => resolve(Response.json({
+                    ...pc.snapshot,configuration:cfg,catalog,protocol:1,revision:rev,catalogStamp:'catalog'}));
+                });
+              }
+            }
+            const info = route === 'status' ? {} : {...pc.snapshot,configuration:cfg,catalog};
+            return Promise.resolve(new Response(JSON.stringify({...info,protocol:1,revision:rev,catalogStamp:'catalog'})));
+          };
+          const timer = window.setTimeout;
+          window.setTimeout = (fn, delay) => timer(fn, delay === 60_000 ? 300 : delay === 4000 ? 500 : delay);
+          location.hash = '#settings';
+          return true;
+        """)
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Settings')
+        run("""
+          [...document.querySelectorAll('label')].find(label => label.textContent.includes('Sync automatically')).querySelector('input').checked = true;
+          [...document.querySelectorAll('button')].find(button => button.textContent === 'Save PC settings').click();
+          return true;
+        """)
+        wait_for(lambda: run('return window.syncRequests.filter(route => route === "status").length >= 2') == 'true')
+        assert json.loads(run('return JSON.stringify(window.syncRequests.slice(0,4))')) == ['snapshot','sync','status','status']
+        run("location.hash='#audio'; return true;")
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Audio')
+        run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Scan audio outputs').click();return true;")
+        wait_for(lambda: run('return document.querySelector("main select option")?.textContent') == 'Fixture speakers')
+        run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Switch output').click();return true;")
+        wait_for(lambda: run('return window.audioSelection') == 'fixture_sink')
+        run("location.hash='#displays'; return true;")
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Displays')
+        wait_for(lambda: 'Fixture TV' in run('return document.querySelector("#connected-displays")?.innerText'))
+        run("""
+          window.confirm = window.prompt = window.alert = () => { throw Error('Actions must not open a confirmation'); };
+          [...document.querySelectorAll('#connected-displays button')].at(-1).click();
+          return true;
+        """)
+        wait_for(lambda: run('return window.displaySelection') == 'card0-DP-2')
+        wait_for(lambda: run('return document.querySelector("#connected-displays .item:last-child")?.innerText.includes("Primary")') == 'true')
+        run("""
+          [...document.querySelectorAll('button')].find(b => b.textContent === 'New profile').click();
+          const editor = document.querySelector('main details');
+          editor.querySelector('input').value = 'Living Room';
+          const sound = [...editor.querySelectorAll('details')].find(d => d.querySelector('summary').textContent === 'Audio output');
+          sound.open = true;
+          const [behavior,device] = sound.querySelectorAll('select');
+          behavior.value = 'device';
+          behavior.dispatchEvent(new Event('change'));
+          device.value = 'fixture_sink';
+          device.dispatchEvent(new Event('change'));
+          window.scrollTo(0,document.body.scrollHeight);
+          if (scrollY <= 0) throw Error('Expected to scroll down to the profile editor.');
+          [...editor.querySelectorAll('button')].find(b => b.textContent === 'Save profile').click();
+          return true;
+        """)
+        wait_for(lambda: run('return window.syncedAudio?.target.sink_name') == 'fixture_sink')
+        assert run("return window.profileSaves.toString()") == '1'
+        assert run("return !document.querySelector('main details[open]') && scrollY === 0") == 'true'
+        assert run("return document.querySelector('#banner').textContent") == 'Changes saved on this device.'
+        assert run("return document.querySelector('[data-apply-profile]').disabled") == 'true'
+        run("window.finishProfileSync();return true;")
+        wait_for(lambda: run("return document.querySelector('[data-apply-profile]').disabled") == 'false')
+        run("""
+          window.rejectDisplayApply = true;
+          const apply = document.querySelector('[data-apply-profile]');
+          const profile = apply.closest('details');
+          profile.open = true;
+          profile.querySelector('details').open = true;
+          window.scrollTo(0,document.body.scrollHeight);
+          apply.click();
+          return true;
+        """)
+        wait_for(lambda: run("return document.querySelector('#banner').textContent") == 'Fixture apply failed.')
+        assert run("return document.querySelectorAll('main details[open]').length === 2 && scrollY > 0") == 'true'
+        run("window.rejectDisplayApply = false;return true;")
+        run("document.querySelector('[data-apply-profile]').click();return true;")
+        wait_for(lambda: run("return window.appliedDisplay?.name") == 'Living Room')
+        wait_for(lambda: run("return document.querySelector('#banner').textContent") == 'Profile applied.')
+        assert run("return !document.querySelector('main details[open]') && scrollY === 0") == 'true'
+        wait_for(lambda: run("return document.querySelector('#banner').textContent") == '')
+        run("""
+          window.holdDisplayApply = true;
+          const apply = document.querySelector('[data-apply-profile]');
+          apply.closest('details').open = true;
+          apply.click();
+          return true;
+        """)
+        wait_for(lambda: run("return typeof window.finishDisplayApply === 'function'") == 'true')
+        run("location.hash='#system'; return true;")
+        wait_for(lambda: 'Fixture power action' in run('return document.querySelector("main").innerText'))
+        run("window.finishDisplayApply();return true;")
+        assert run("return document.querySelector('#banner').textContent") == ''
+        run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Run').click();return true;")
+        wait_for(lambda: run('return window.lastAction?.action') == 'fixture-power')
+        run("location.hash='#displays'; return true;")
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Displays')
+        run("""
+          window.confirm = () => true;
+          const profile = document.querySelector('[data-apply-profile]').closest('details');
+          profile.open = true;
+          profile.querySelector('details').open = true;
+          window.scrollTo(0,document.body.scrollHeight);
+          [...profile.querySelectorAll('button')].find(b => b.textContent === 'Delete').click();
+          return true;
+        """)
+        wait_for(lambda: run("return document.querySelector('#banner').textContent") == 'Changes saved on this device.')
+        assert run("return !document.querySelector('main details[open], [data-apply-profile]') && scrollY === 0") == 'true'
+        print('WebKitGTK verified display profile confirmations, in-app QR scanning, clipboard controls, direct display, action and audio selection, offline launch and independent drafts.')
+        page.destroy()
+
+
+if __name__ == '__main__':
+    main()

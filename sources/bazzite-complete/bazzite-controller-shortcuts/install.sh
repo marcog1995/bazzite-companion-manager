@@ -15,8 +15,8 @@ for arg in "$@"; do
     *) echo 'Usage: bash install.sh [--check|--dry-run|--upgrade]' >&2;exit 2 ;;
   esac
 done
-python3 "$SRC/src/steam_hid.py" --check --config "$SRC/src/steam.json"
-python3 "$SRC/src/bazzite-controller-gamepads.py" --check --config "$SRC/src/generic.json"
+python3 "$SRC/src/steam_hid.py" --check --summary --config "$SRC/src/steam.json"
+python3 "$SRC/src/bazzite-controller-gamepads.py" --check --summary --config "$SRC/src/generic.json"
 if ((CHECK || DRY));then echo 'PREVIEW ONLY: controller reader installation (shared scripts are not duplicated)';exit 0;fi
 [[ "$(id -u)" != 0 ]] || { echo 'ERROR: Do not use sudo to launch the installer.' >&2;exit 1; }
 CORE="$HOME/.config/bazzite-shortcuts-manager/version"
@@ -40,8 +40,8 @@ for name in ('steam.json','generic.json'):
         print('Created:',path)
     else:print('Keeping saved controller settings:',path)
 PYCODE
-python3 "$SRC/src/steam_hid.py" --check --config "$CONF/steam.json"
-python3 "$SRC/src/bazzite-controller-gamepads.py" --check --config "$CONF/generic.json"
+python3 "$SRC/src/steam_hid.py" --check --summary --config "$CONF/steam.json"
+python3 "$SRC/src/bazzite-controller-gamepads.py" --check --summary --config "$CONF/generic.json"
 install -m 0755 "$SRC/src/steam_hid.py" "$BIN/steam_hid.py"
 install -m 0755 "$SRC/src/bazzite-controller-gamepads.py" "$BIN/bazzite-controller-gamepads.py"
 SERVICES=(bazzite-controller-steam bazzite-controller-gamepads)

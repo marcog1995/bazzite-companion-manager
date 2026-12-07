@@ -92,6 +92,11 @@ def mapping_reference(manager):
 
 
 def apply(manager, request):
+    with manager.controller_config_lock():
+        return save_mappings(manager, request)
+
+
+def save_mappings(manager, request):
     which = request.get('which')
     if which not in KINDS:
         raise ValueError('Unsupported controller')
@@ -103,7 +108,7 @@ def apply(manager, request):
     incoming = request.get('bindings')
     if not isinstance(incoming, list) or len(incoming) > 80:
         raise ValueError('Invalid mapping list')
-    allowed = {'sync_id', 'name', 'buttons', 'action', 'hold_ms', 'cooldown_ms', 'enabled'}
+    allowed = {'remote_id', 'sync_id', 'name', 'buttons', 'action', 'hold_ms', 'cooldown_ms', 'enabled'}
     supported = set(manager.supported_actions())
     selectable = set(current["actions"])
     bindings = []
@@ -122,7 +127,8 @@ def apply(manager, request):
             for previous in current['bindings']):
             raise ValueError('Install the required feature before assigning this action')
         bindings.append({key: value for key, value in item.items() if key in allowed})
-    result = manager.save_controller_synchronized(which, bindings)
+    result = (manager.save_controller_synchronized(which, bindings)
+              if manager.controller_sync_preference() else manager.save_controller(which, bindings))
     return {'message': result['message'], 'state': snapshot(manager, which)}
 
 

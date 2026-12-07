@@ -15,7 +15,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 
 SOCKET = "/run/ydotool/socket"
 MAX_BYTES = 128 * 1024  # normalized plain-text limit
@@ -221,18 +220,28 @@ def mode():
     return 'plasma' if plasma_wayland() else 'game'
 
 
-def plasma_wayland():
-    rt = Path(f'/run/user/{os.getuid()}')
-    candidates = [os.environ.get('WAYLAND_DISPLAY','')]
+def session_environment():
+    env = os.environ.copy()
     systemctl = shutil.which('systemctl')
     if systemctl:
         try:
             r=run([systemctl,'--user','show-environment'], timeout=2)
             for line in r.stdout.decode(errors='replace').splitlines():
-                if line.startswith('WAYLAND_DISPLAY='):
-                    candidates.append(line.split('=',1)[1])
+                key, _, value = line.partition('=')
+                if key in {'DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'}:
+                    env[key] = value
         except (OSError, subprocess.TimeoutExpired):
             pass
+    runtime = f'/run/user/{os.getuid()}'
+    env.setdefault('XDG_RUNTIME_DIR', runtime)
+    env.setdefault('DBUS_SESSION_BUS_ADDRESS', f'unix:path={runtime}/bus')
+    return env
+
+
+def plasma_wayland(env=None):
+    env = session_environment() if env is None else env
+    rt = Path(env['XDG_RUNTIME_DIR'])
+    candidates = [env.get('WAYLAND_DISPLAY',''), os.environ.get('WAYLAND_DISPLAY','')]
     candidates.extend(p.name for p in sorted(rt.glob('wayland-*')) if p.is_socket())
     for name in dict.fromkeys(candidates):
         if not name or 'gamescope' in name:
@@ -267,54 +276,60 @@ def ydo(*args, input=None):
 
 
 def get_pc_clipboard():
-    attempts=[]
-    if mode() == 'game':
-        xclip=shutil.which('xclip')
-        if xclip:
-            for d in (':0',':1'):
-                env=os.environ.copy()
-                env['DISPLAY']=d
-                attempts.append(([xclip, '-selection','clipboard','-out'],env,'X11 '+d))
-    wl=shutil.which('wl-paste')
-    if wl:
-        disp=plasma_wayland()
+    session = mode()
+    env = session_environment()
+    attempts = []
+    wl = shutil.which('wl-paste')
+    if wl and session == 'plasma':
+        disp = plasma_wayland(env)
         if disp:
-            env=os.environ.copy()
-            env.update(XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}',
-                       WAYLAND_DISPLAY=disp, DBUS_SESSION_BUS_ADDRESS=f'unix:path=/run/user/{os.getuid()}/bus')
-            attempts.append(([wl,'--no-newline'],env,'Wayland'))
-    if mode() != 'game':
-        xclip=shutil.which('xclip')
-        if xclip:
-            env=os.environ.copy(); env['DISPLAY']=os.environ.get('DISPLAY',':0')
-            attempts.append(([xclip,'-selection','clipboard','-out'],env,'X11'))
+            attempts.append(([wl, '--no-newline', '--type', 'text'], {**env, 'WAYLAND_DISPLAY': disp}, 'Wayland'))
+    xclip = shutil.which('xclip')
+    if xclip:
+        displays = [env.get('DISPLAY'), ':0', ':1'] if session == 'game' else [env.get('DISPLAY') or ':0']
+        for display in filter(None, dict.fromkeys(displays)):
+            attempts.append(([xclip, '-selection', 'clipboard', '-out', '-target', 'UTF8_STRING'],
+                             {**env, 'DISPLAY': display}, 'X11 ' + display))
+    empty_source = ''
     for cmd,env,where in attempts:
         try:
             r=run(cmd,env=env,timeout=2)
-            if r.returncode == 0 and r.stdout:
+            if r.returncode == 0:
                 if len(r.stdout) > MAX_BYTES:
                     raise RuntimeError('Clipboard text is too long')
                 return r.stdout,where
+            if b'No selection' in r.stderr or b'target UTF8_STRING not available' in r.stderr:
+                empty_source = where
+                if where == 'Wayland':
+                    return b'', where
         except (OSError,subprocess.TimeoutExpired):
             continue
+    if empty_source:
+        return b'', empty_source
     raise RuntimeError('PC clipboard cannot be read from this session; '+
                        'there is no text to type. Copy some text in the active session first.')
 
 
 def write_plasma_clipboard(data):
     wl=shutil.which('wl-copy')
-    disp=plasma_wayland()
+    env=session_environment()
+    disp=plasma_wayland(env)
     if not wl or not disp:
         raise RuntimeError('Plasma requires wl-copy and a valid Wayland socket')
-    env=os.environ.copy()
-    env.update(XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}', WAYLAND_DISPLAY=disp,
-               DBUS_SESSION_BUS_ADDRESS=f'unix:path=/run/user/{os.getuid()}/bus')
+    env['WAYLAND_DISPLAY']=disp
     with tempfile.TemporaryFile() as file:
         file.write(data); file.seek(0)
         # The wl-copy process retains clipboard data after this function returns.
-        subprocess.Popen([wl,'--type','text/plain'],stdin=file,stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL,env=env,start_new_session=True)
-    time.sleep(.2)
+        copy = subprocess.Popen([wl,'--type','text/plain'],stdin=file,stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,env=env,start_new_session=True)
+    try:
+        result = copy.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        copy.kill()
+        copy.wait()
+        raise RuntimeError('Plasma did not accept the clipboard selection') from None
+    if result:
+        raise RuntimeError('Could not write the Plasma clipboard')
 
 
 def insert_text(data):
@@ -374,8 +389,6 @@ def main():
         except RuntimeError as exc:
             print('PC clipboard:',exc)
     elif args.read:
-        if not (os.environ.get('SSH_CONNECTION') or os.environ.get('SSH_CLIENT')):
-            raise RuntimeError('Clipboard output is available only over SSH')
         data,_=get_pc_clipboard()
         sys.stdout.buffer.write(data)
         sys.stdout.buffer.flush()
@@ -383,6 +396,8 @@ def main():
         copy_selected()
     elif args.paste:
         data,source=get_pc_clipboard()
+        if not data:
+            raise RuntimeError('The PC clipboard has no text to paste')
         print('Clipboard source:',source,'(contents hidden)')
         insert_text(normalize_received_text(data))
     elif args.text is not None:

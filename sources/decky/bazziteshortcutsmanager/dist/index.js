@@ -452,9 +452,7 @@ function MappingReferencePage() {
 }
 
 function PluginIcon() {
-  return h('svg', { viewBox: '0 0 24 24', width: 22, height: 22, fill: 'none', stroke: 'currentColor', strokeWidth: 1.9 },
-    h('rect', { x: 3, y: 7, width: 18, height: 12, rx: 5 }),
-    h('path', { d: 'M8 10v6M5 13h6M15 12h2M18 15h1' }));
+  return h('img', { src: '__BSM_DECKY_ICON__', alt: '', width: 22, height: 22 });
 }
 function PluginHome() {
   useEffect(() => {

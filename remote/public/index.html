@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#10121b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f3f4fa" media="(prefers-color-scheme: light)">
+  <meta name="referrer" content="no-referrer">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self' https:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>BSM Remote</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=__ICON_VERSION__">
+  <link rel="icon" href="icons/favicon.png?v=__ICON_VERSION__">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <a class="brand" href="#dashboard"><img src="icons/icon-192.png?v=__ICON_VERSION__" alt="" width="42" height="42"><span>BSM <strong>Remote</strong></span></a>
+    <div id="pc-picker"></div>
+    <details id="mobile-menu">
+      <summary aria-label="Main menu" title="Main menu">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </summary>
+      <nav id="navigation" aria-label="Main navigation"></nav>
+    </details>
+  </header>
+  <div class="shell">
+    <main id="content" tabindex="-1">
+      <div id="banner" aria-live="polite"></div>
+      <div id="view"><h1>BSM Remote</h1><p>Opening local storage…</p></div>
+    </main>
+  </div>
+  <noscript>BSM Remote needs JavaScript to store and synchronize configurations.</noscript>
+</body>
+</html>

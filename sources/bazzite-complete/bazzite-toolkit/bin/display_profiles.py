@@ -19,7 +19,7 @@ import time
 CONF = Path.home() / '.config/bazzite-shortcuts-manager/displays.json'
 KSCREEN = Path.home() / '.local/share/bazzite-shortcuts-manager/bin/display-ssh'
 OUTPUT = re.compile(r'^[A-Za-z0-9_-]+$')
-PROFILE = re.compile(r'^[a-z][a-z0-9_-]{0,40}$')
+PROFILE = re.compile(r'^[A-Za-z](?:[A-Za-z0-9 _-]{0,39}[A-Za-z0-9_-])?$')
 POSITION = re.compile(r'^-?\d+,-?\d+$')
 MODE = re.compile(r'^(?:\d+|\d{3,5}x\d{3,5}@\d+(?:\.\d+)?)$')
 ORIENTATIONS = ('normal', 'left', 'right', 'inverted')
@@ -87,8 +87,11 @@ def validate(doc):
         raise ValueError('The file must contain profiles')
     if len(doc['profiles']) > 10: raise ValueError('Maximum 10 display profiles')
     audio_mod=_display_audio()
+    names = set()
     for name, profile in doc['profiles'].items():
         if not PROFILE.fullmatch(name): raise ValueError(f'Invalid profile name: {name!r}')
+        if name.casefold() in names: raise ValueError(f'Duplicate profile name: {name!r}')
+        names.add(name.casefold())
         outs = profile.get('outputs') if isinstance(profile, dict) else None
         if not isinstance(outs, dict) or not outs: raise ValueError(f'{name}: no outputs configured')
         active = [x for x, settings in outs.items() if isinstance(settings, dict) and settings.get('enabled') is True]
@@ -170,7 +173,22 @@ def outputs_from_status(text):
     return re.findall(r'^\s*Output:\s*\d+\s+([A-Za-z0-9_-]+)\b', clean, re.M)
 
 
-def command(profile, resolved_modes=None):
+def output_positions(profile, live_positions=None):
+    """Translate the whole active layout only if KWin would reject its origin."""
+    outputs = profile['outputs']
+    live_positions = live_positions or {}
+    explicit = {name: tuple(map(int, opt['position'].split(',')))
+                for name, opt in outputs.items() if opt['enabled'] and opt.get('position')}
+    positions = {name: pos for name, pos in live_positions.items() if outputs.get(name, {}).get('enabled', True)}
+    positions.update(explicit)
+    dx = -min(0, *(pos[0] for pos in positions.values())) if positions else 0
+    dy = -min(0, *(pos[1] for pos in positions.values())) if positions else 0
+    if not (dx or dy):
+        return explicit
+    return {name: (x + dx, y + dy) for name, (x, y) in positions.items()}
+
+
+def command(profile, resolved_modes=None, live_positions=None):
     """Use mode IDs resolved for the currently connected KDE outputs, if provided.
 
     Emit enabled outputs before disabled outputs so KWin/KScreen activates target
@@ -179,6 +197,7 @@ def command(profile, resolved_modes=None):
     """
     resolved_modes = resolved_modes or {}
     argv=[str(KSCREEN)]
+    positions = output_positions(profile, live_positions)
     ordered = sorted(
         profile['outputs'].items(),
         key=lambda item: (0 if item[1].get('enabled') else 1, 0 if item[1].get('primary') else 1),
@@ -187,11 +206,17 @@ def command(profile, resolved_modes=None):
         if not settings['enabled']:
             argv.append(f'output.{output}.disable'); continue
         argv.append(f'output.{output}.enable')
-        for attr in ('mode','scale','orientation','position'):
+        for attr in ('mode','scale','orientation'):
             if attr in settings and str(settings[attr]):
                 argv.append(f'output.{output}.{attr}.{resolved_modes.get(output, canonical_mode(settings[attr])) if attr == "mode" else settings[attr]}')
+        if output in positions:
+            x, y = positions[output]
+            argv.append(f'output.{output}.position.{x},{y}')
         if settings.get('primary'): argv.append(f'output.{output}.primary')
         if 'hdr' in settings: argv.append(f'output.{output}.hdr.'+('enable' if settings['hdr'] else 'disable'))
+    for output, (x, y) in positions.items():
+        if output not in profile['outputs']:
+            argv.append(f'output.{output}.position.{x},{y}')
     return argv
 
 
@@ -424,11 +449,10 @@ def _discover_live_displays():
     raise RuntimeError('Could not detect KDE Plasma displays. Start Desktop Mode or check display-profiles status.')
 
 
-def _sanitize_profile_name(raw: str) -> str:
-    cleaned = re.sub(r'[^a-z0-9_-]+', '-', (raw or '').strip().lower()).strip('-')[:40]
-    if not PROFILE.fullmatch(cleaned):
-        raise ValueError(f'Invalid profile name "{raw}". Start with a letter and use lowercase letters, digits, - or _.')
-    return cleaned
+def _validate_profile_name(name: str) -> str:
+    if not PROFILE.fullmatch(name):
+        raise ValueError('Start the profile name with a letter. Use letters, digits, spaces, - or _.')
+    return name
 
 
 def _live_outputs_to_profile(displays):
@@ -452,8 +476,10 @@ def _live_outputs_to_profile(displays):
 
 
 def capture_profile(name, description='Captured from KDE Plasma', audio_mode='auto', move_streams=True, force=False):
-    clean_name = _sanitize_profile_name(name)
+    clean_name = _validate_profile_name(name)
     doc = load_or_init()
+    if any(saved.casefold() == clean_name.casefold() and saved != clean_name for saved in doc['profiles']):
+        raise ValueError('A profile already uses this name with different capitalization.')
     if clean_name not in doc['profiles'] and len(doc['profiles']) >= 10:
         raise ValueError('Maximum 10 display profiles reached. Delete an unused profile first.')
     if clean_name in doc['profiles'] and not force:
@@ -484,7 +510,7 @@ def capture_profile(name, description='Captured from KDE Plasma', audio_mode='au
     print(f'Captured profile "{clean_name}" (enabled displays: {", ".join(enabled_names) or "none"}).')
     if audio_mod is not None:
         print(audio_mod.preview_profile_audio(profile))
-    alias = ''.join(part[:1].upper() + part[1:] for part in re.split('[-_]+', clean_name) if part)
+    alias = ''.join(part[:1].upper() + part[1:] for part in re.split('[-_ ]+', clean_name) if part)
     print(f'SSH command alias: {alias}')
     return 0
 
@@ -535,7 +561,7 @@ def editor(doc):
             except (ValueError,RuntimeError) as exc:
                 print('Capture failed:',exc)
         elif n==5:
-            print('Example: ~/.local/share/bazzite-shortcuts-manager/bin/display-profiles living-room')
+            print('Example: ~/.local/share/bazzite-shortcuts-manager/bin/display-profiles apply living-room')
             print('Capture layout + audio: ~/.local/share/bazzite-shortcuts-manager/bin/display-profiles capture tele')
             print('Capture audio only: ~/.local/share/bazzite-shortcuts-manager/bin/display-profiles capture-audio tele')
             print('Preview without applying: ~/.local/share/bazzite-shortcuts-manager/bin/display-profiles preview living-room')
@@ -553,8 +579,8 @@ def editor(doc):
                 name=existing[choice('Edit which profile?',existing)]
                 profile=copy.deepcopy(doc['profiles'][name])
             else:
-                name=prompt('Profile name (e.g. living-room, tv, work)',required=True).lower().replace(' ','-')
-                if name in existing or not PROFILE.fullmatch(name):print('Invalid or duplicate name');continue
+                name=prompt('Profile name (e.g. Living Room)',required=True)
+                if any(name.casefold() == saved.casefold() for saved in existing) or not PROFILE.fullmatch(name):print('Invalid or duplicate name');continue
                 templates=['Start with a blank profile']+[f'Clone {x}' for x in existing]
                 idx=choice('Choose a starting point:',templates)
                 profile=copy.deepcopy(doc['profiles'][existing[idx-1]]) if idx else {'description':'','outputs':{},'audio':{'mode':'auto','move_streams':True}}
@@ -640,7 +666,7 @@ def main(args):
   configure                       interactive editor; does not apply settings
   show NAME                       profile details (including audio rule)
   preview NAME                    preview display and audio plan without applying changes
-  NAME                            apply display profile and its configured audio output
+  apply NAME                      apply display profile and its configured audio output
   hdr OUTPUT enable|disable       set HDR on a connected output
 
 Configuration file: ~/.config/bazzite-shortcuts-manager/displays.json
@@ -694,7 +720,7 @@ Configuration file: ~/.config/bazzite-shortcuts-manager/displays.json
         return 0
     if op=='status':
         result=status();sys.stdout.write(result.stdout);sys.stderr.write(result.stderr);return result.returncode
-    if op in ('preview','show'):
+    if op in ('apply','preview','show'):
         if len(args)!=2:raise ValueError(f'Usage: display-profiles {op} NAME')
         name=args[1]
     else:
@@ -734,7 +760,14 @@ Configuration file: ~/.config/bazzite-shortcuts-manager/displays.json
             resolved_modes[output_name]=mode_from_live_output(content,str(settings['mode']),output_name)
     if missing:raise RuntimeError('Display outputs unavailable/disconnected: '+', '.join(sorted(missing))+'; recapture this layout on the current computer')
     # Validate every output before applying anything; then use live mode IDs.
-    argv=command(p,resolved_modes)
+    # Include active outputs left unchanged by a partial profile when moving
+    # the origin. This preserves their position relative to the edited layout.
+    positions = {}
+    for output, content in live.items():
+        pos = re.search(r'Geometry:\s*(-?\d+),(-?\d+)', content)
+        if pos and re.search(r'^\s*enabled\s*$', content, re.M):
+            positions[output] = tuple(map(int, pos.groups()))
+    argv=command(p,resolved_modes,positions)
     print('Applying:',name,flush=True)
     rc=subprocess.call(argv)
     if rc==0:

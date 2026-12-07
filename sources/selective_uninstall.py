@@ -15,6 +15,7 @@ import pwd
 import shutil
 import subprocess
 import sys
+import wake_on_controller
 
 from release_manager import KEYBOARD_UNITS
 
@@ -26,7 +27,7 @@ USER_UNITS=HOME/'.config/systemd/user'
 SYS_UNITS=Path('/etc/systemd/system')
 APP_PLUGIN=HOME/'homebrew/plugins/BazziteShortcutsManager'
 FEATURES=('ssh','clipboard','audio','displays','session','steam','power','system',
-          'lan-web','keyboard','display-manager','decky','controllers')
+          'lan-web','bsm-remote','keyboard','display-manager','decky','controllers')
 SCRIPTS={
   'clipboard':('clipboard-ssh','clipboard_bridge.py'),
   'audio':('audio-control',),
@@ -104,10 +105,15 @@ def installed():
         if any(exists(SYS_UNITS/u) for u in units):found.add(feature)
     for comp in ('display-manager',):
         if comp in manifest_parts:found.add(comp)
-    from release_manager import managed_ssh_installed
+    from release_manager import lan_web_installed, managed_ssh_installed
+    if not lan_web_installed(HOME):found.discard('lan-web')
     if managed_ssh_installed():found.add('ssh')
     if (CONF/'display-manager-installed.json').is_file():found.add('display-manager')
     if owned_decky():found.add('decky')
+    import remote_access
+    if remote_access.addon_installed():found.add('bsm-remote')
+    if wake_on_controller.cleanup_pending(wake_on_controller.Host(), HOME, os.getuid()):
+        found.add('controllers')
     return found
 
 
@@ -145,7 +151,9 @@ def removal_plan(selection):
                 files.append(p)
     # Manager shared backend/dispatcher, other module files, user aliases,
     # stored controller profiles, custom actions and KDE launcher are preserved.
-    user_services=tuple(u for c in selection for u in USER_SERVICES.get(c,()))
+    user_services=tuple(u for c in selection if c!='lan-web' for u in USER_SERVICES.get(c,()))
+    if selection & {'lan-web','bsm-remote'} and not remains & {'lan-web','bsm-remote'}:
+        user_services+=USER_SERVICES['lan-web']
     sys_services=tuple(u for c in selection for u in SYSTEM_SERVICES.get(c,()))
     user_paths=[USER_UNITS/u for u in user_services if (USER_UNITS/u).exists() or (USER_UNITS/u).is_symlink()]
     admin_paths=[SYS_UNITS/u for u in sys_services if (SYS_UNITS/u).exists() or (SYS_UNITS/u).is_symlink()]
@@ -172,6 +180,20 @@ def removal_plan(selection):
                 not marker.is_file() or 'controller' not in marker.read_text(errors='replace').lower()):
                 raise ValueError('Unverified controller support directory: '+str(runtime))
             user_paths.append(runtime)
+    if 'bsm-remote' in selection:
+        import remote_access
+        import remote_sync
+        if not remote_access.addon_installed():
+            raise ValueError('Unverified BSM Remote installation directory')
+        remote_paths = (remote_access.app_directory(), remote_access.SETTINGS, remote_access.DEVICES,
+                        remote_access.INVITE, remote_access.ROOT/'remote-acme',
+                        remote_access.ROOT/'remote-tls/imported', remote_sync.RECEIPTS,
+                        remote_sync.BACKUP)
+        for path in remote_paths:
+            if path.is_symlink() or path.parent.is_symlink():
+                raise ValueError('Symbolic link not accepted: '+str(path))
+            if path.exists():
+                user_paths.append(path)
     user=pwd.getpwuid(os.getuid()).pw_name
     sudoers_paths=[]
     for c,suffix in (('power','power'),('display-manager','display-manager')):
@@ -204,6 +226,8 @@ def preview(plan):
         lines.append('Stop and disable: '+unit)
     if 'ssh' in plan['selected']:
         lines.append('Remove only the Manager Bash PATH integration (not OpenSSH itself).')
+    if 'controllers' in plan['selected']:
+        lines.append('Restore previous Wake-on-Controller settings and remove Manager USB wake rules.')
     lines += ['PRESERVED: controller mappings, keyboard settings, aliases, custom actions, LAN credentials, shared dependencies and KDE application.',
               'PRESERVED: system packages, SSH server, firewall, Decky Loader, Steam and unrelated files.',
               'This is a preview; no changes have been made.']
@@ -251,6 +275,51 @@ def remove_shell_integration():
     print('Removed Manager SSH PATH block',flush=True)
 
 
+def remove_web_interfaces(plan):
+    import remote_access
+    import release_manager
+
+    selected, remaining = set(plan['selected']), set(plan['remaining'])
+    marker = release_manager.lan_http_marker(HOME)
+    if not remaining & {'bsm-remote','lan-web'}:
+        marker.unlink(missing_ok=True)
+        return
+    config = remote_access.settings()
+    remove_lan = 'lan-web' in selected
+    remove_remote = 'bsm-remote' in selected
+    previous_marker = marker.read_bytes() if remove_lan and marker.is_file() else None
+    updated = config
+    if config.get('enabled') and remove_remote:
+        updated = {**config,'enabled':False}
+    elif config.get('enabled') and remove_lan and not config.get('remoteOnly'):
+        updated = {**config,'remoteOnly':True}
+
+    command = ['systemctl','--user']
+    unit = remote_access.UNIT
+    running = subprocess.run([*command,'is-active','--quiet',unit],
+                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode == 0
+    disable = (remove_remote and config.get('remoteOnly')) or (remove_lan and not config.get('enabled'))
+    try:
+        if remove_lan:
+            release_manager._atomic_bytes(marker,b'remote-only\n',0o600)
+        if updated != config:
+            remote_access.write(remote_access.SETTINGS,updated)
+        operation = ('disable','--now') if disable else ('restart',) if running else ()
+        if operation and not execute(*command,*operation,unit):
+            raise ValueError('Could not reload the remaining web interface.')
+    except Exception:
+        if remove_lan:
+            if previous_marker is None:
+                marker.unlink(missing_ok=True)
+            else:
+                release_manager._atomic_bytes(marker,previous_marker,0o600)
+        if updated != config:
+            remote_access.write(remote_access.SETTINGS,config)
+        if running:
+            execute(*command,'restart',unit)
+        raise
+
+
 def remove(plan):
     # Recompute plan immediately before any change; do not trust an old preview.
     plan=removal_plan(set(plan['selected']))
@@ -258,6 +327,11 @@ def remove(plan):
     admin=bool(plan['admin_paths'] or plan['system_services'] or plan['sudoers_paths'])
     if admin and not execute('sudo','-v'):
         raise ValueError('Administrator authorization failed; nothing removed')
+    if 'controllers' in plan['selected']:
+        try:
+            wake_on_controller.cleanup(HOME)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise ValueError(f'Wake-on-Controller cleanup failed. Removal stopped before deleting components: {exc}') from exc
     for unit in plan['user_services']:
         path=USER_UNITS/unit
         if path.is_file() and not path.is_symlink():
@@ -273,10 +347,13 @@ def remove(plan):
         # only unlink the exact managed entry, including a stale symlink.
         if not execute('sudo','rm','-f','--',str(path)):
             raise ValueError('Unable to remove '+str(path))
+    if set(plan['selected']) & {'bsm-remote','lan-web'}:
+        remove_web_interfaces(plan)
     for path in plan['files']:
         remove_owned(path)
     for path in plan['user_paths']:
-        remove_owned(path)
+        if path.exists() or path.is_symlink():
+            remove_owned(path)
     for path in plan['admin_paths']:
         if path.is_symlink():raise ValueError('Refusing administrator deletion of symlink: '+str(path))
         if not execute('sudo','rm','-rf','--',str(path)):

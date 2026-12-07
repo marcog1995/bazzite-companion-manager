@@ -9,12 +9,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import fcntl
+import importlib.util
 import json
 import logging
 import os
 from pathlib import Path
 import struct
 import sys
+import threading
 import time
 
 from steam_hid import schedule_action
@@ -313,6 +315,8 @@ class InputNode:
 async def run(args):
     actions,configs=load_config(args.config)
     loop=asyncio.get_running_loop(); opened={}; tasks=set(); lock=asyncio.Lock()
+    if args.run:
+        start_wake_switch()
     # BCS_SHARED_ACTION_DEDUP_V1
     # Physical controllers and Steam Input virtual controllers may mirror one press.
     # Apply one cooldown PER ACTION across ALL nodes, including in monitor mode.
@@ -380,6 +384,21 @@ async def run(args):
         if tasks:await asyncio.gather(*tasks,return_exceptions=True)
 
 
+def start_wake_switch():
+    home = Path.home()
+    path = home/'.local/share/bazzite-shortcuts-manager/backend/wake_on_controller.py'
+    def monitor():
+        try:
+            spec = importlib.util.spec_from_file_location('bsm_controller_wake', path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = module
+            spec.loader.exec_module(module)
+            module.run_wake_switch(home, LOG)
+        except Exception as error:
+            LOG.warning('Controller wake session monitor unavailable: %s', error)
+    threading.Thread(target=monitor, name='controller-wake-monitor', daemon=True).start()
+
+
 def self_test():
     assert identify('Sony Interactive Entertainment DualSense Wireless Controller',0x054c)=='dualsense'
     assert identify('Xbox Wireless Controller',0x045e)=='xbox'
@@ -414,6 +433,7 @@ def main():
     for arg in ('run','devices','check','self-test'):opts.add_argument('--'+arg,action='store_true')
     opts.add_argument('--monitor',type=int,metavar='SECONDI')
     opts.add_argument('--preview',type=int,metavar='SECONDI')
+    ap.add_argument('--summary',action='store_true',help='show only counts with --check')
     ap.add_argument('--config',type=Path,default=Path.home()/'.config/bazzite-shortcuts-manager/controllers/generic.json')
     args=ap.parse_args()
     logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
@@ -425,8 +445,9 @@ def main():
         elif args.check:
             _,p=load_config(args.config)
             print('CONFIG OK: '+', '.join(f'{k}={len(v)} shortcuts' for k,v in p.items()))
-            for k,v in p.items():
-                for b in v:print(f"{k}: {'+'.join(sorted(b['buttons']))} ({b['hold']}s) -> {b['action']}")
+            if not args.summary:
+                for k,v in p.items():
+                    for b in v:print(f"{k}: {'+'.join(sorted(b['buttons']))} ({b['hold']}s) -> {b['action']}")
         elif args.self_test:self_test()
         else:
             n=args.monitor or args.preview

@@ -1,6 +1,8 @@
 # Desktop Manager
 
-**Overview** shows the running application, installed modules and service states. Use **Refresh** after changing the installation in Konsole. **Install & updates** controls which editors and actions are available. The optional LAN service and controller readers can run after the desktop window closes.
+**Overview** shows whether the KDE application is installed. **Manager services** lists the components managed by the app. **System dependencies** lists services provided by Bazzite and by the desktop session. If a capability has an active provider, the Overview hides its inactive alternative. D-Bus appears once, with separate system and user statuses when they differ.
+
+Use **Refresh status** after changing the installation in Konsole. **Diagnostics & docs → Run checks** reports the status of each detected unit. **Install & updates** controls which editors and actions are available. The optional LAN service and controller readers can run after the desktop window closes.
 
 The Manager opens maximized. You can restore and resize the window with the usual Plasma controls.
 

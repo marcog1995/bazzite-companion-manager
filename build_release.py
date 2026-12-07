@@ -11,6 +11,8 @@ import sys
 import tempfile
 import zipfile
 
+from remote.build import icon, site_files
+
 HERE = Path(__file__).resolve().parent
 SRC_DIR = HERE / "sources"
 MAP_FILE = HERE / "canonical_pyz_paths.json"
@@ -60,7 +62,19 @@ def build_pyz(version: str, output_dir: Path = HERE) -> Path:
             info = zipfile.ZipInfo(arcname)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = (0o100755 if file_path.suffix in ("", ".sh", ".py") else 0o100644) << 16
-            zf.writestr(info, file_path.read_bytes())
+            data = file_path.read_bytes()
+            if arcname == 'Decky/BazziteShortcutsManager/dist/index.js':
+                from base64 import b64encode
+                data = data.replace(b'__BSM_DECKY_ICON__', b'data:image/png;base64,' + b64encode(icon(48)))
+            if arcname == 'assets/bsm-icon.png':
+                data = icon(256)
+            zf.writestr(info, data)
+        zf.writestr(zipfile.ZipInfo('assets/favicon.png'), icon(32), compress_type=zipfile.ZIP_DEFLATED)
+        for name, data in site_files(version).items():
+            info = zipfile.ZipInfo('BSM-Remote/' + name)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o100644 << 16
+            zf.writestr(info, data)
 
     pyz_bytes = SHEBANG + buf.getvalue()
     pyz_out = output_dir / f"bazzite-shortcuts-manager-{version}.pyz"
@@ -72,17 +86,22 @@ def build_pyz(version: str, output_dir: Path = HERE) -> Path:
 def build_release_zip(version: str, pyz_path: Path, output_dir: Path = HERE.parent) -> Path:
     parent_zip = output_dir / f"bsm-{version}.zip"
     with zipfile.ZipFile(parent_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.write(pyz_path, f"Bazzite-Shortcuts-Manager-{version}.pyz")
+        def add(source: Path, name: str, mode: int = 0o100644) -> None:
+            info = zipfile.ZipInfo(name)
+            info.external_attr = mode << 16
+            zf.writestr(info, source.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+
+        add(pyz_path, f"Bazzite-Shortcuts-Manager-{version}.pyz", 0o100755)
         for name in ("readme.md", "changelog.md"):
-            zf.write(HERE / name, name)
-        zf.write(HERE / "assets/bsm-icon.png", "assets/bsm-icon.png")
+            add(HERE / name, name)
+        # The executable already contains the official icon.
         for folder_name in ("documentation", "profiles"):
             folder = HERE / folder_name
             if folder.is_dir():
                 for item in sorted(folder.rglob("*")):
                     if item.is_file():
                         rel = item.relative_to(HERE).as_posix()
-                        zf.write(item, rel)
+                        add(item, rel)
     return parent_zip
 
 

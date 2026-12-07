@@ -9,7 +9,7 @@ import binascii
 import copy
 from itertools import combinations
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import importlib.util
 import hashlib
@@ -29,8 +29,12 @@ import uuid
 import webbrowser
 import lan_auth
 import release_manager
+import remote_acme
 from release_manager import KEYBOARD_UNIT, KEYBOARD_UNITS
+from service_maintenance import SYSTEM_UNITS as MANAGED_SYSTEM_UNITS, USER_UNITS as MANAGED_USER_UNITS
 import update_install
+import wake_on_controller
+import wake_on_lan
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -46,15 +50,18 @@ HOTKEY_DEFAULT = {'version':2, 'bindings':[
     {'id':'audio', 'name':'Audio cycle', 'key':'A','modifiers':['CTRL','ALT'],'action':'target:builtin:AudioCycle','enabled':True},
     {'id':'plasma','name':'Desktop mode','key':'P','modifiers':['CTRL','ALT'],'action':'target:builtin:PlasmaDesktop','enabled':True}
 ]}
-SERVICE_NAMES = [
-    'sshd.service', 'ydotool.service', 'bazzite-shortcuts-ydotoold.service',
-    *KEYBOARD_UNITS,
-    'bazzite-controller-steam.service',
-    'bazzite-controller-gamepads.service',
-    'bazzite-shortcuts-lan.service',
-]
-SYSTEM_UNITS = {'sshd.service','ydotool.service','bazzite-shortcuts-ydotoold.service',
-                *KEYBOARD_UNITS}
+HOST_SYSTEM_UNITS = (
+    'sshd.service', 'sshd.socket', 'ydotool.service', 'plugin_loader.service',
+    'display-manager.service', 'systemd-logind.service', 'firewalld.service',
+    'NetworkManager.service', 'bluetooth.service', 'systemd-udevd.service',
+    'dbus.service', 'steamos-manager.service',
+)
+HOST_USER_UNITS = (
+    'pipewire.service', 'pipewire-pulse.service', 'wireplumber.service',
+    'pulseaudio.service', 'plugin_loader.service', 'dbus.service',
+    'plasma-kwin_wayland.service', 'plasma-kwin_x11.service',
+)
+SYSTEM_UNITS = frozenset((*HOST_SYSTEM_UNITS, *MANAGED_SYSTEM_UNITS))
 BASE = Path(__file__).resolve().parent / 'Bazzite-Complete'
 
 
@@ -69,40 +76,53 @@ def script_check(args, timeout=12):
 
 _SERVICE_CACHE = {}
 _SERVICE_CACHE_LOCK = threading.Lock()
-
-def _fresh_status(unit):
-    scope = [] if unit in SYSTEM_UNITS else ['--user']
-    result = script_check(['systemctl',*scope,'show','--property=LoadState,ActiveState',unit],4)
-    states = dict(line.split('=',1) for line in result['output'].splitlines() if '=' in line)
-    if states.get('LoadState')=='not-found':return 'not-installed'
-    if result['code'] or not states.get('LoadState'):return 'unknown'
-    state=states.get('ActiveState')
-    return state if state in ('active','inactive','failed','activating','deactivating') else 'inactive'
+SERVICE_STATES = {
+    'active', 'inactive', 'failed', 'activating', 'deactivating',
+    'reloading', 'maintenance', 'refreshing',
+}
 
 
-def status(unit):
+def _fresh_status(unit, *, user):
+    scope = ['--user'] if user else []
+    result = script_check(['systemctl', *scope, 'show', '--property=LoadState,ActiveState', unit], 4)
+    states = dict(line.split('=', 1) for line in result['output'].splitlines() if '=' in line)
+    if states.get('LoadState') == 'not-found':
+        return 'not-installed'
+    if result['code'] or not states.get('LoadState'):
+        return 'unknown'
+    state = states.get('ActiveState')
+    return state if state in SERVICE_STATES else 'unknown'
+
+
+def status(unit, *, user=None):
     # Reuse recent service states across UI requests.
-    if unit not in SERVICE_NAMES:
-        return _fresh_status(unit)
+    if user is None:
+        user = unit not in SYSTEM_UNITS
+    key = unit, user
     with _SERVICE_CACHE_LOCK:
-        record=_SERVICE_CACHE.get(unit)
+        record=_SERVICE_CACHE.get(key)
         if record is not None and time.monotonic()-record[0]<2.0:
             return record[1]
-    result=_fresh_status(unit)
+    result=_fresh_status(unit, user=user)
     with _SERVICE_CACHE_LOCK:
-        _SERVICE_CACHE[unit]=(time.monotonic(),result)
+        _SERVICE_CACHE[key]=(time.monotonic(),result)
     return result
 
 
 def visible_services():
-    found={u:v for u in SERVICE_NAMES if (v:=status(u))!='not-installed'}
-    # Only show the active implementation when alternative backends are installed.
-    if found.get('ydotool.service')=='active':
-        if found.get('bazzite-shortcuts-ydotoold.service')!='active':
-            found.pop('bazzite-shortcuts-ydotoold.service',None)
-    if found.get('bazzite-shortcuts-ydotoold.service')=='active':
-        if found.get('ydotool.service')!='active':found.pop('ydotool.service',None)
-    return found
+    groups = {}
+    for group, system_units, user_units in (
+        ('dependencies', HOST_SYSTEM_UNITS, (*HOST_USER_UNITS, *STEAM_ACTIONS.gamescope_services())),
+        ('managed', MANAGED_SYSTEM_UNITS, MANAGED_USER_UNITS),
+    ):
+        services = []
+        for scope, units in (('system', system_units), ('user', user_units)):
+            for unit in units:
+                state = status(unit, user=scope == 'user')
+                if state != 'not-installed':
+                    services.append({'unit':unit, 'scope':scope, 'state':state})
+        groups[group] = services
+    return groups
 
 
 def installed_core():
@@ -124,13 +144,15 @@ def installed_universal():
             (UNIVERSAL_CONF/'generic.json').is_file())
 
 
-COMPONENTS = ('ssh','clipboard','audio','displays','session','steam','power','system','lan-web','keyboard','display-manager','decky')
+COMPONENTS = ('ssh','clipboard','audio','displays','session','steam','power','system','lan-web','bsm-remote','keyboard','display-manager','decky')
 AUDIO_ACTIONS = ('cycle-output','volume-up','volume-down','volume-mute','microphone-cycle','microphone-mute','media-play-pause','media-next','media-previous')
 OPTIONAL_ACTIONS = tuple('audio:'+a for a in AUDIO_ACTIONS)
 CORE_INSTALLER = BASE/'Bazzite-Toolkit/install-components.py'
 DECKY_INSTALLER = Path(__file__).resolve().parent/'decky_installer.py'
 SELECTIVE_UNINSTALLER = Path(__file__).resolve().parent/'selective_uninstall.py'
 SERVICE_MAINTENANCE = Path(__file__).resolve().parent/'service_maintenance.py'
+WAKE_HELPER = Path(__file__).resolve().with_name('wake_on_controller.py')
+LAN_WAKE_HELPER = Path(__file__).resolve().with_name('wake_on_lan.py')
 DECKY_PATH = HOME/'homebrew/plugins/BazziteShortcutsManager'
 
 def display_manager_installed():
@@ -154,8 +176,16 @@ def _detect_lan_ip():
 
 
 def lan_settings():
-    is_active=status('bazzite-shortcuts-lan.service')=='active'
+    import remote_access
+    try:
+        config=remote_access.settings()
+    except (ValueError,OSError):
+        config={}
+    installed=release_manager.lan_web_installed(HOME)
     configured=lan_auth.configured()
+    is_active=(installed and configured and not config.get('remoteOnly')
+               and status('bazzite-shortcuts-lan.service')=='active'
+               and listener_is_open('127.0.0.1',8765))
     username=''
     if configured:
         try:username=lan_auth.read_credentials()['username']
@@ -163,10 +193,171 @@ def lan_settings():
     host=_detect_lan_ip()
     url=f'http://{host}:8765' if not host.startswith('(') else 'http://<PC-LAN-IP>:8765'
     return {'active':is_active,
-            'installed':(HOME/'.config/systemd/user/bazzite-shortcuts-lan.service').is_file(),
+            'installed':installed,
             'configured':configured,'username':username,'port':8765,
             'host':host,'url':url,
             'note':'Use a strong password and a trusted local network. Do not expose port 8765 to the Internet.'}
+
+
+def listener_is_open(host, port):
+    import socket
+    try:
+        with socket.create_connection((host, port), timeout=.25):
+            return True
+    except (OSError,ValueError,TypeError):
+        return False
+
+
+def interface_states():
+    import remote_access
+    from urllib.parse import urlsplit
+    unit = status(remote_access.UNIT)
+    lan = release_manager.lan_web_installed(HOME)
+    remote = remote_access.addon_installed()
+    try:
+        config = remote_access.settings()
+        configured = lan_auth.configured() and not config.get('remoteOnly')
+        port = (urlsplit(config['endpoint']).port or 443) if config.get('enabled') else None
+    except (OSError,ValueError,KeyError,TypeError):
+        return {'lan-web':'Error' if lan else 'Not installed', 'bsm-remote':'Error' if remote else 'Not installed'}
+
+    def report(installed, enabled, host, port):
+        if not installed:
+            return 'Not installed'
+        if not enabled:
+            return 'Disabled'
+        if unit == 'active':
+            return 'Running' if listener_is_open(host,port) else 'Error'
+        if unit in ('failed','unknown','not-installed'):
+            return 'Error'
+        if unit == 'activating':
+            return 'Starting'
+        return 'Enabled' if script_check(['systemctl','--user','is-enabled','--quiet',remote_access.UNIT],2)['code']==0 else 'Disabled'
+
+    return {'lan-web':report(lan,configured,'127.0.0.1',8765),
+            'bsm-remote':report(remote,bool(port),config.get('bind'),port)}
+
+
+def change_remote_https(data, *, enabled, acme_provider=None):
+    """Apply one Remote listener configuration, preserving any legacy LAN session."""
+    import remote_access
+    if not (HOME/'.config/systemd/user'/remote_access.UNIT).is_file():
+        raise ValueError('Install BSM Remote under Optional interfaces first.')
+    old=remote_access.settings()
+    unit=remote_access.UNIT
+    running=_fresh_status(unit,user=True)=='active'
+    keep_lan=(running and release_manager.lan_web_installed(HOME)
+              and not old.get('remoteOnly') and lan_auth.configured())
+    config=({**remote_access.configure(data),'remoteOnly':not keep_lan}
+            if enabled else {**old,'enabled':False})
+    if acme_provider:
+        config['acmeProvider']=acme_provider
+    elif enabled and old.get('acmeProvider') and all(config[key]==old.get(key) for key in ('certificate','key','endpoint')):
+        config['acmeProvider']=old['acmeProvider']
+    command=['systemctl','--user']
+    installed_state=script_check([*command,'is-enabled',unit],5)['output'].strip()
+    remote_access.write(remote_access.SETTINGS,config)
+    try:
+        if enabled:
+            result=script_check([*command,'enable','--now',unit],12)
+            if not result['code'] and running:
+                result=script_check([*command,'restart',unit],12)
+        elif keep_lan:
+            result=script_check([*command,'restart',unit],12)
+        else:
+            result=script_check([*command,'disable','--now',unit],12)
+        if result['code']:
+            raise ValueError('Could not apply the HTTPS configuration to the LAN user service.')
+        if acme_provider:
+            verify_remote_https(config)
+    except Exception:
+        remote_access.write(remote_access.SETTINGS,old)
+        if installed_state not in ('enabled','enabled-runtime'):
+            script_check([*command,'disable',unit],12)
+        if running:
+            script_check([*command,'restart',unit],12)
+        else:
+            script_check([*command,'stop',unit],12)
+        if installed_state in ('enabled','enabled-runtime'):
+            options=['--runtime'] if installed_state=='enabled-runtime' else []
+            script_check([*command,*options,'enable',unit],12)
+        raise
+    remote_access.clear_invite()
+    return config
+
+
+def verify_remote_https(config):
+    import socket
+    import ssl
+    from urllib.parse import urlsplit
+    endpoint=urlsplit(config['endpoint'])
+    context=ssl.create_default_context()
+    for _ in range(8):
+        try:
+            with socket.create_connection((config['bind'],endpoint.port),timeout=1) as sock:
+                with context.wrap_socket(sock,server_hostname=endpoint.hostname):
+                    return
+        except OSError:
+            time.sleep(.25)
+    raise ValueError('The certificate was obtained, but the HTTPS listener did not start. Check the LAN port and try again.')
+
+
+_REMOTE_SETUP_LOCK = threading.Lock()
+_REMOTE_SETUP = {}
+
+
+def remote_setup_status():
+    with _REMOTE_SETUP_LOCK:
+        return dict(_REMOTE_SETUP)
+
+
+def enable_remote_certificate(provider, hostname, bind, certificate):
+    """Enable the LAN listener for a certificate already obtained by the Manager."""
+    import remote_access
+
+    defaults, _ = remote_access.setup_defaults(bind)
+    endpoint = f'https://{hostname}:{remote_access.DEFAULT_PORT}'
+    fields = {'name':remote_access.settings().get('name') or defaults['name'],
+              'bind':bind,'endpoint':endpoint,'app':endpoint+'/',
+              'staticDirectory':str(remote_access.app_directory()),
+              'certificate':str(certificate),'key':str(certificate)}
+    return change_remote_https(fields,enabled=True,acme_provider=provider)
+
+
+def start_remote_setup(data):
+    import remote_access
+    provider, hostname, token=remote_acme.request(data)
+    if not remote_access.addon_installed():
+        raise ValueError('Install BSM Remote under Optional interfaces first.')
+    support=remote_acme.status()
+    if not support['available']:
+        raise ValueError(support['message'])
+    with _REMOTE_SETUP_LOCK:
+        if _REMOTE_SETUP.get('running'):
+            raise ValueError('HTTPS setup is already running.')
+        _REMOTE_SETUP.update(running=True,success=False,message='Checking the local DNS address…')
+
+    def complete():
+        def progress(message):
+            with _REMOTE_SETUP_LOCK:
+                _REMOTE_SETUP['message']=message
+        try:
+            with release_manager.installation_lock():
+                bind=remote_acme.local_address(hostname)
+                progress('Requesting a trusted certificate. DNS verification may take a few minutes…')
+                pem=remote_acme.provision(provider,hostname,token)
+                progress('Enabling HTTPS and checking the connection…')
+                enable_remote_certificate(provider,hostname,bind,pem)
+            result={'success':True,'message':'HTTPS is ready. Open the phone address on your Wi-Fi and create a pairing code.'}
+        except ValueError as exc:
+            result={'success':False,'message':str(exc)}
+        except Exception:
+            result={'success':False,'message':'HTTPS setup could not finish. Check the local certificate files and LAN service, then retry.'}
+        with _REMOTE_SETUP_LOCK:
+            _REMOTE_SETUP.update(running=False,**result)
+
+    threading.Thread(target=complete,daemon=True).start()
+    return remote_setup_status()
 
 
 def lan_save_credentials(username,password):
@@ -178,6 +369,11 @@ def lan_save_credentials(username,password):
 def lan_reset_credentials():
     """Revoke all web sessions and stop the optional LAN service if installed."""
     lan_auth.reset_credentials()
+    import remote_access
+    if not release_manager.lan_web_installed(HOME):
+        return {'message':'LAN Web credentials cleared.',**lan_settings()}
+    if remote_access.settings().get('enabled'):
+        return {'message':'LAN Web credentials cleared.',**toggle_lan(False)}
     service=HOME/'.config/systemd/user/bazzite-shortcuts-lan.service'
     if service.is_file():
         result=script_check(['systemctl','--user','disable','--now','bazzite-shortcuts-lan.service'],12)
@@ -191,15 +387,42 @@ def toggle_lan(enabled):
     """Enable/disable the optional user service without invoking a shell."""
     if type(enabled) is not bool:
         raise ValueError('Specify whether to enable LAN Web')
-    if not (HOME/'.config/systemd/user/bazzite-shortcuts-lan.service').is_file():
+    if not release_manager.lan_web_installed(HOME):
         raise ValueError('Install LAN Web from Install before enabling it')
     if enabled and not lan_auth.configured():
         raise ValueError('Set a LAN username and password before enabling the web service')
-    args=['systemctl','--user','enable' if enabled else 'disable','--now','bazzite-shortcuts-lan.service']
-    result=script_check(args,12)
+    import remote_access
+    config=remote_access.settings()
+    active_remote=config.get('enabled',False)
+    desired={**config,'remoteOnly':not enabled and active_remote} if config else {}
+    if desired!=config:
+        remote_access.write(remote_access.SETTINGS,desired)
+    if active_remote:
+        command=['systemctl','--user','enable',remote_access.UNIT]
+        result=script_check(command,12)
+        if not result['code']:
+            result=script_check(['systemctl','--user','restart',remote_access.UNIT],12)
+    else:
+        command=['systemctl','--user','enable' if enabled else 'disable','--now',remote_access.UNIT]
+        result=script_check(command,12)
     if result['code']:
+        if desired!=config:
+            remote_access.write(remote_access.SETTINGS,config)
         raise ValueError('LAN Web service operation failed: '+result['output'])
     return lan_settings()
+
+
+def lan_wake_change(profile, action):
+    if not isinstance(profile, str) or not wake_on_lan.UUID.fullmatch(profile):
+        raise ValueError('Choose an active Ethernet profile.')
+    if action not in ('enable', 'restore'):
+        raise ValueError('Choose a valid Wake-on-LAN operation.')
+    adapter = next((row for row in wake_on_lan.inventory(HOME)['adapters'] if row['id'] == profile), None)
+    if not adapter or not adapter['canEnable' if action == 'enable' else 'canRestore']:
+        raise ValueError('This Wake-on-LAN setting is unavailable. Refresh the Ethernet connections and try again.')
+    result = terminal_action([sys.executable, str(LAN_WAKE_HELPER), action, profile],
+                             'Wake-on-LAN', track_completion=True)
+    return {**result, 'message': 'Complete any authorization prompts in Konsole.'}
 
 
 def decky_plugin_installed():
@@ -217,6 +440,7 @@ def decky_plugin_installed():
 
 
 def installed_components():
+    import remote_access
     return {
       # A valid owned shell block repairs a stale manifest after earlier upgrades.
       'ssh': release_manager.managed_ssh_installed(),
@@ -229,8 +453,9 @@ def installed_components():
       'keyboard': any(status(unit) not in ('unknown','not-installed') for unit in KEYBOARD_UNITS),
       'display-manager': display_manager_installed(),
       'system': (BIN/'system-control').is_file(),
-      'lan-web': (HOME/'.config/systemd/user/bazzite-shortcuts-lan.service').is_file(),
+      'lan-web': release_manager.lan_web_installed(HOME),
       'decky': decky_plugin_installed(),
+      'bsm-remote': remote_access.addon_installed(),
     }
 
 
@@ -276,6 +501,7 @@ def response_state():
             'preferredController':preferred_controller(),
             'controllerOrder':controller_order(),
             'services':visible_services(),
+            'interfaces':interface_states(),
             'dependencies':{x:bool(shutil.which(x) or (x=='sshd' and Path('/usr/sbin/sshd').exists())) for x in ['python3','systemctl','systemd-run','loginctl','konsole','sudo','visudo','kscreen-doctor','pactl','playerctl','wl-copy','wl-paste','ydotool','ydotoold','xclip','xprop','sshd','bluetoothctl','nmcli','rpm-ostree']},
             'hotkeysReady':hotkey_ready,
             'session': script_check([str(BIN/'session-switch'),'status'],4)['output'].strip()
@@ -295,14 +521,40 @@ SCREENS = load_py('bazzite_screen_profiles', 'display_profiles.py')
 DISPLAY_AUDIO = load_py('bazzite_display_audio', 'display_audio.py')
 ALIASES = load_py('bazzite_action_registry', 'bsm_action_registry.py')
 CONTROLLER = load_py('bazzite_controller_configurator','controller_configurator.py')
+STEAM_ACTIONS = load_py('bazzite_steam_actions', 'steam-actions.py')
 
 
-def detect_displays():
+def display_backend():
     module=Path(__file__).resolve().parent/'display_discovery.py'
     spec=importlib.util.spec_from_file_location('bazzite_display_discovery',str(module))
     discovery=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(discovery)
-    return discovery.discover()
+    return discovery
+
+
+def detect_displays():
+    return display_backend().discover()
+
+
+def connected_displays():
+    discovery = display_backend()
+    game = STEAM_ACTIONS.gamescope_active()
+    physical = discovery.physical_displays(parse_edid=DISPLAY_AUDIO._parse_edid)
+    result = discovery.connected_displays(physical, {} if game else discovery.discover(), game=game)
+    if result['canSelect'] and not (BIN/'display-ssh').is_file():
+        result.update(canSelect=False,message='Install Display Profiles in the Manager to switch outputs.')
+    return result
+
+
+def select_display(device_id):
+    display = BIN/'display-ssh'
+    if not display.is_file():
+        raise ValueError('Install Display Profiles in the Manager.')
+    def apply(args):
+        result = script_check([str(display),*args], 8)
+        if result['code']:
+            raise ValueError('KDE rejected the layout change.')
+    return display_backend().select_display(device_id, connected_displays, apply)
 
 
 def recover_legacy_display_modes(document, live_displays):
@@ -327,6 +579,31 @@ def recover_legacy_display_modes(document, live_displays):
     return converted,changes
 
 
+@contextmanager
+def controller_config_lock():
+    """Serialize shared settings writes from desktop, LAN and Decky."""
+    with _CONTROLLER_LOCK:
+        if getattr(_CONTROLLER_LOCK_STATE,'held',False):
+            yield
+            return
+        runtime=release_manager.runtime_dir()
+        with (runtime/'bsm-controller.lock').open('a') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            _CONTROLLER_LOCK_STATE.held=True
+            try:
+                if (CONF/'remote-transaction.json').is_file():
+                    import remote_sync
+                    remote_sync.recover()
+                yield
+            finally:
+                _CONTROLLER_LOCK_STATE.held=False
+
+
+_CONTROLLER_LOCK = threading.RLock()
+_CONTROLLER_LOCK_STATE = threading.local()
+
+
+@controller_config_lock()
 def get_screens():
     f=CONF/'displays.json'
     from_default=not f.exists()
@@ -370,12 +647,15 @@ def backup_atomic(path, obj):
     finally:tmp.unlink(missing_ok=True)
     return ''
 
-def save_screens(data):
+@controller_config_lock()
+def save_screens(data, baseline=None):
+    if baseline is not None and baseline != get_screens()['doc']:
+        raise ValueError('The saved display profiles changed. Keep this editor open to review your edits before reloading.')
     data=SCREENS.canonical_document(data)
     ALIASES.validate_aliases(profiles=data)
     backup=backup_atomic(CONF/'displays.json',data)
     aliases=ALIASES.sync_aliases(profiles=data)
-    return {'message':'Screen profiles saved. No display settings were applied. '+aliases['message'],'backup':backup}
+    return {'message':'Screen profiles saved. No display settings were applied. '+aliases['message'],'backup':backup,'doc':data}
 
 
 # Desktop configuration archives contain only settings, never executable paths,
@@ -408,6 +688,7 @@ def controller_order():
     return [selected,*[kind for kind in CONTROLLER_KINDS if kind!=selected]]
 
 
+@controller_config_lock()
 def set_preferred_controller(kind):
     if kind not in CONTROLLER_KINDS or not isinstance(kind,str):
         raise ValueError('Choose a supported preferred controller')
@@ -447,6 +728,7 @@ def export_portable_profile(kind):
             'section': kind, 'data': copy.deepcopy(payload)}
 
 
+@controller_config_lock()
 def import_portable_profile(kind, document):
     """Replace one section with validated content and rollback partial writes.
 
@@ -562,6 +844,7 @@ def get_aliases():
     return result
 
 
+@controller_config_lock()
 def save_alias_settings(doc):
     if not isinstance(doc,dict) or set(doc)-{'version','overrides','extra'} or doc.get('version')!=1:
         raise ValueError('Invalid alias configuration')
@@ -610,9 +893,9 @@ def screen_test_audio(name, doc=None):
 def apply_screen(name, confirmed):
     if not confirmed:raise ValueError('Confirmation required to apply display settings')
     if not (BIN/'display-profiles').is_file():raise ValueError('Toolkit not installed: install the core component first')
-    if not re.fullmatch(r'[a-z][a-z0-9_-]{0,40}',name):raise ValueError('Invalid profile name')
+    if not isinstance(name,str) or not SCREENS.PROFILE.fullmatch(name):raise ValueError('Invalid profile name')
     if name not in get_screens()['doc']['profiles']:raise ValueError('Screen profile does not exist')
-    out=script_check([str(BIN/'display-profiles'),name],20)
+    out=script_check([str(BIN/'display-profiles'),'apply',name],20)
     return {'message':out['output'], 'exit':out['code']}
 
 
@@ -698,6 +981,7 @@ def custom_script_command(action):
     return [str(valid_custom_script(name)),*args]
 
 
+@controller_config_lock()
 def register_custom_action(slug,filename,args=None,category='custom'):
     if not isinstance(slug,str) or not re.fullmatch(r'[a-z][a-z0-9-]{1,40}',slug):
         raise ValueError('Action name must use 2–41 lowercase letters, numbers or hyphens')
@@ -719,6 +1003,7 @@ def register_custom_action(slug,filename,args=None,category='custom'):
             'backup':backup,'actions':data['actions']}
 
 
+@controller_config_lock()
 def import_custom_action(slug,filename,content_b64,args=None,category='custom'):
     """Import via the desktop browser file picker; no user-provided paths are followed."""
     if not isinstance(filename,str) or not re.fullmatch(CUSTOM_FILE_RE,filename) or filename.startswith('.'):
@@ -781,6 +1066,7 @@ def import_custom_action(slug,filename,content_b64,args=None,category='custom'):
     result['script']=filename
     return result
 
+@controller_config_lock()
 def delete_custom_action(action):
     doc=load_custom_actions()
     if action not in doc['actions']:raise ValueError('Unknown custom action')
@@ -870,11 +1156,11 @@ def action_command(name):
         return [str(BIN/'session-switch'), 'plasma' if name=='session-plasma' else 'game']
     if name.startswith('steam:') and name[6:] in ('refresh-ui','restart-steam','restart-gamescope','force-quit-game','screen-lock'):
         return [str(BIN/'steam-ssh'),name[6:]]
-    if re.fullmatch(r'screen:[a-z][a-z0-9_-]{0,40}',name):
+    if name.startswith('screen:') and SCREENS.PROFILE.fullmatch(name[7:]):
         profile=name.split(':',1)[1]
         if profile not in get_screens()['doc']['profiles']:
             raise ValueError('Screen profile not found')
-        return [str(BIN/'display-profiles'),profile]
+        return [str(BIN/'display-profiles'),'apply',profile]
     return None
 
 
@@ -887,32 +1173,26 @@ def controller_bindings(which):
     return bindings
 
 
+def controller_sync_preference():
+    import remote_access
+    try:
+        return remote_access.read(CONF/'remote-controller-preference.json',{}).get('sync') is not False
+    except (ValueError,OSError):
+        return True
+
+
+def save_controller_sync_preference(enabled):
+    import remote_access
+    path = CONF/'remote-controller-preference.json'
+    if remote_access.settings().get('enabled') or path.is_file():
+        remote_access.write(path,{'sync':enabled})
+
+
 def get_controller(which):
     path,_,service,reader=controller_path(which)
     return {'which':which,'bindings':controller_bindings(which),'buttons':(list(CONTROLLER.STEAM_BUTTONS) if which=='steam' else list(CONTROLLER.GENERIC_BUTTONS)),
-            'actions':selectable_actions(),
+            'actions':selectable_actions(),'syncControllers':controller_sync_preference(),
             'installed':path.exists(),'reader':reader.is_file(),'service':service}
-
-
-@contextmanager
-def controller_config_lock():
-    """Serialize controller writes from the desktop, LAN and Decky backends."""
-    with _CONTROLLER_LOCK:
-        if getattr(_CONTROLLER_LOCK_STATE,'held',False):
-            yield
-            return
-        runtime=release_manager.runtime_dir()
-        with (runtime/'bsm-controller.lock').open('a') as lock:
-            fcntl.flock(lock,fcntl.LOCK_EX)
-            _CONTROLLER_LOCK_STATE.held=True
-            try:
-                yield
-            finally:
-                _CONTROLLER_LOCK_STATE.held=False
-
-
-_CONTROLLER_LOCK = threading.RLock()
-_CONTROLLER_LOCK_STATE = threading.local()
 
 
 @controller_config_lock()
@@ -945,6 +1225,7 @@ def save_controller(which,bindings,new_action=None,sync=False,restart_reader=Tru
         if cmd is None:raise ValueError('Action not available: '+act)
         # Only exact whitelisted scripts, never a shell command from input.
         doc['actions'][act]=cmd
+    bindings=retain_remote_controller_ids(which, bindings)
     if which=='steam':doc['bindings']=bindings
     else:doc['profiles'][which]=bindings
     CONTROLLER.validate_basic(doc,which)
@@ -1027,7 +1308,7 @@ def _translate_chord(buttons, source, target):
     return result
 
 
-def _match_source_rows(before, after):
+def _match_source_rows(before, after, kind):
     """Associate edited bindings before comparing actions or button counts.
 
     Stable sync_id is preferred. Fresh configurations also work using
@@ -1035,14 +1316,15 @@ def _match_source_rows(before, after):
     """
     assigned = {}
     old_free = set(range(len(before)))
-    for matches in (
+    for heuristic, matches in enumerate((
+        lambda new,old: new.get('remote_id') and new['remote_id'] == remote_controller_id(kind,old),
         lambda new,old: new.get('sync_id') and new.get('sync_id') == old.get('sync_id'),
         lambda new,old: new['action'] == old['action'] and _chord(new)==_chord(old),
         lambda new,old: new['action'] == old['action'],
         lambda new,old: _chord(new)==_chord(old),
-    ):
+    )):
         for index,row in enumerate(after):
-            if index in assigned:continue
+            if index in assigned or (heuristic >= 2 and row.get('remote_id')):continue
             selected = next((j for j in sorted(old_free) if matches(row,before[j])),None)
             if selected is not None:
                 assigned[index]=selected
@@ -1051,10 +1333,44 @@ def _match_source_rows(before, after):
     # existing row if its position has not been repurposed.
     if len(after)==len(before):
         for index in range(len(after)):
-            if index not in assigned and index in old_free:
+            if index not in assigned and index in old_free and not after[index].get('remote_id'):
                 assigned[index]=index
                 old_free.remove(index)
     return assigned, old_free
+
+
+def remote_controller_id(kind, row):
+    identity = row.get('remote_id') or row.get('sync_id')
+    if isinstance(identity, str) and re.fullmatch(r'[0-9a-f]{32}', identity):
+        return identity
+    return hashlib.sha256((kind + ':' + '+'.join(sorted(row['buttons']))).encode()).hexdigest()[:32]
+
+
+def retain_remote_controller_ids(kind, rows):
+    """Preserve Remote identities when older editors submit mapping fields only."""
+    import remote_access
+    try:
+        remote_enabled = remote_access.settings().get('enabled')
+    except (OSError,ValueError):
+        remote_enabled = False
+    if not remote_enabled and not any('remote_id' in row for row in rows):
+        return rows
+    previous = controller_bindings(kind)
+    matches, _ = _match_source_rows(previous, rows, kind)
+    retained = []
+    ids = [row['remote_id'] for row in rows if 'remote_id' in row]
+    if any(not isinstance(key,str) or not re.fullmatch(r'[0-9a-f]{32}',key) for key in ids) or len(set(ids))!=len(ids):
+        raise ValueError('Invalid or duplicate Remote controller identity')
+    used = set(ids)
+    for index, row in enumerate(rows):
+        if 'remote_id' not in row:
+            key = remote_controller_id(kind, previous[matches[index]]) if index in matches else uuid.uuid4().hex
+            if key in used:
+                key = uuid.uuid4().hex
+            used.add(key)
+            row = {**row, 'remote_id': key}
+        retained.append(row)
+    return retained
 
 
 def _controller_doc_with_bindings(kind, rows):
@@ -1118,7 +1434,7 @@ def sync_controller_plan(which, bindings):
     previous=controller_bindings(which)
     # Validate BEFORE planning or touching installed JSON files.
     _controller_doc_with_bindings(which,bindings)
-    match,deleted=_match_source_rows(previous,bindings)
+    match,deleted=_match_source_rows(previous,bindings,which)
     new_source=copy.deepcopy(bindings)
     used_ids=set()
     for new_index,row in enumerate(new_source):
@@ -1206,7 +1522,7 @@ def refresh_changed_controller_readers(kinds, strict=True):
         if unit not in services:services.append(unit)
     for unit in services:
         # Always use fresh status; a recent cache entry could obscure a crash.
-        if _fresh_status(unit)!='active':continue
+        if _fresh_status(unit, user=True)!='active':continue
         result=script_check(['systemctl','--user','restart',unit],15)
         if result['code'] and strict:
             raise ValueError('Reader restart failed for '+unit+': '+result['output'])
@@ -1351,6 +1667,7 @@ def validate_hotkeys(h):
         seen.add(combo)
 
 
+@controller_config_lock()
 def save_hotkeys(h):
     validate_hotkeys(h)
     aliases=aliased_target_ids()
@@ -1418,79 +1735,110 @@ def plan_install(components,choice):
     # A mapped action does not imply that its feature must remain installed.
     # Users can install and remove features independently; dormant bindings
     # remain stored for when the feature is installed again.
-    if 'decky' in selected:
-        selected.add('controller-runtime')
     return sorted(selected),choice
 
 
 _COMPONENT_JOBS = {}
 _COMPONENT_JOB_LOCK = threading.Lock()
 
-def component_job_status(token):
+
+def _prune_component_jobs(now):
+    for token, (path, created) in list(_COMPONENT_JOBS.items()):
+        if now - created > 3600:
+            del _COMPONENT_JOBS[token]
+            shutil.rmtree(path.parent, ignore_errors=True)
+
+
+def _job_output(path):
+    try:
+        with path.with_name('output').open('rb') as log:
+            log.seek(max(0, os.fstat(log.fileno()).st_size - 24000))
+            return log.read().decode('utf-8',errors='replace')
+    except OSError:
+        return ''
+
+
+def component_job_status(token, *, peek=False, process_exit=None):
     if not isinstance(token,str) or not re.fullmatch(r'[0-9a-f]{32}',token):
         raise ValueError('Invalid installation job token')
     with _COMPONENT_JOB_LOCK:
-        now=time.monotonic()
-        for old,(path,when) in list(_COMPONENT_JOBS.items()):
-            if now-when>3600:
-                _COMPONENT_JOBS.pop(old,None)
-                shutil.rmtree(path.parent,ignore_errors=True)
+        _prune_component_jobs(time.monotonic())
         job=_COMPONENT_JOBS.get(token)
         if job is None:
             raise ValueError('Installation job not found or expired')
-        path,when=job
-        if not path.exists():
+        path,_=job
+        if peek:
+            return {'finished':False,'output':_job_output(path)}
+        if path.exists():
+            try:
+                code=int(path.read_text(encoding='ascii').strip())
+            except (OSError,ValueError):
+                raise ValueError('Invalid job completion status')
+        elif process_exit is not None:
+            code=process_exit or 1
+        else:
             return {'finished':False}
-        try:
-            code=int(path.read_text(encoding='ascii').strip())
-        except (OSError,ValueError):
-            raise ValueError('Invalid job completion status')
+        output=_job_output(path)
         _COMPONENT_JOBS.pop(token,None)
         shutil.rmtree(path.parent,ignore_errors=True)
     with _SERVICE_CACHE_LOCK:
         _SERVICE_CACHE.clear()
-    return {'finished':True,'success':code==0,'exitCode':code}
+    return {'finished':True,'success':code==0,'exitCode':code,'output':output}
 
 
-def terminal(cmd, title, track_completion=False):
+def terminal(script, title, *, track_completion=False, on_completion=None):
     konsole=shutil.which('konsole')
     if not konsole:raise ValueError('Konsole is required to display authentication prompts. Open KDE Plasma.')
     token=None
     jobdir=None
-    lines=['set -e']
-    if track_completion:
+    options=['--hold']
+    command=['bash',str(script)]
+    if track_completion or on_completion is not None:
         token=secrets.token_hex(16)
         jobdir=Path(tempfile.mkdtemp(prefix='bsm-component-job-'))
         jobdir.chmod(0o700)
         status_path=jobdir/'exit-status'
-        # The status is written only after Konsole's command has finished,
-        # including failures. It is not based on when the terminal opens.
-        lines.append('trap '+shlex.quote('code=$?; printf "%s\n" "$code" > '+shlex.quote(str(status_path)))+' EXIT')
-    lines += ['bash '+shlex.quote(str(p)) for p in cmd]
-    lines += ['echo "Installation command finished."']
-    body='\n'.join(lines)
+        options=['--separate'] if on_completion is not None else []
+        # Keep terminal input for confirmation and sudo. Publish the status
+        # atomically after tee has drained the installer's output.
+        body = r'''
+trap 'code=$?; printf "%s\n" "$code" > "$2/.exit-status" && mv -- "$2/.exit-status" "$2/exit-status"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+PYTHONUNBUFFERED=1 bash "$1" 2>&1 | tee "$2/output"
+exit "${PIPESTATUS[0]}"
+'''
+        command=['bash','-c',body,'bash',str(script),str(jobdir)]
     try:
-        subprocess.Popen([konsole,'--hold','-p','tabtitle='+title,'-e','bash','-c',body],
-                         stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+        process=subprocess.Popen([konsole,*options,'-p','tabtitle='+title,'-e',*command],
+                                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
     except Exception:
         if jobdir:shutil.rmtree(jobdir,ignore_errors=True)
         raise
     if token:
         with _COMPONENT_JOB_LOCK:
             now=time.monotonic()
-            expired=[key for key,(path,created) in _COMPONENT_JOBS.items()
-                     if now-created>3600]
-            for key in expired:
-                path,_=_COMPONENT_JOBS.pop(key)
-                shutil.rmtree(path.parent,ignore_errors=True)
+            _prune_component_jobs(now)
             # Keep request bookkeeping bounded if a client never polls status.
             while len(_COMPONENT_JOBS)>=48:
                 oldest=min(_COMPONENT_JOBS,key=lambda key:_COMPONENT_JOBS[key][1])
                 path,_=_COMPONENT_JOBS.pop(oldest)
                 shutil.rmtree(path.parent,ignore_errors=True)
             _COMPONENT_JOBS[token]=(status_path,now)
-    return {'message':'Konsole opened. Follow the prompts in that window; check for errors before closing it.',
+    if on_completion is not None:
+        def finish():
+            exit_code=process.wait()
+            try:
+                result=component_job_status(token,process_exit=exit_code)
+            except ValueError as exc:
+                result={'finished':True,'success':False,'exitCode':exit_code or 1,'output':str(exc)}
+            on_completion(result)
+        threading.Thread(target=finish,daemon=True).start()
+    message = ('Konsole opened for any prompts. The result will appear in Install & updates.'
+               if token else 'Konsole opened. Follow the prompts and review the result there.')
+    return {'message':message,
             **({'jobToken':token} if token else {})}
 
 
@@ -1545,6 +1893,63 @@ def install_kde_launcher():
         return release_manager.install_launcher(source)
 
 
+UPDATE_LOG_LIFETIME = 300
+
+
+def manager_update_status(http):
+    with http.update_lock:
+        if http.update_job_token:
+            try:
+                progress = component_job_status(http.update_job_token, peek=True)
+            except ValueError:
+                progress = {}
+            return {'running': True, 'output': progress.get('output', '')}
+        report = http.update_report
+        if report and report['expires'] > time.time():
+            return {**report, 'restarting':http.restart_after_shutdown}
+        http.update_report = None
+        return {}
+
+
+def finish_manager_update(http, status):
+    with http.update_lock:
+        http.update_job_token = None
+        http.update_report = {**status, 'expires': time.time() + UPDATE_LOG_LIFETIME}
+        restart = status['success'] and release_manager.APP_FILE.is_file() and not http.stop_requested
+        if restart:
+            http.restart_after_shutdown = True
+            http.stop_requested = True
+    if restart:
+        http.shutdown()
+
+
+def launch_manager_update(http, package, plan):
+    if http.update_job_token:
+        raise ValueError('A Manager update is already running')
+    jobdir = Path(tempfile.mkdtemp(prefix='bsm-update-job-'))
+    jobdir.chmod(0o700)
+    try:
+        staged = jobdir / ('release.pyz' if plan['kind'] == 'pyz' else 'release.zip')
+        shutil.copyfile(package, staged)
+        for script in ('update_install.py','release_manager.py','install_selected.py','decky_installer.py'):
+            shutil.copy2(Path(__file__).parent / script, jobdir / script)
+        launcher = jobdir / 'run-update.sh'
+        command = shlex.join([sys.executable,str(jobdir / 'update_install.py'),
+                             '--apply',str(staged),'--mode',plan['scope']])
+        launcher.write_text('#!/usr/bin/env bash\nset -euo pipefail\n'
+            + 'trap ' + shlex.quote('rm -rf -- ' + shlex.quote(str(jobdir))) + ' EXIT\n'
+            + command + '\n', encoding='utf-8')
+        launcher.chmod(0o700)
+        result = terminal(launcher, 'Bazzite Shortcuts Manager — update',
+                          on_completion=lambda status: finish_manager_update(http,status))
+    except Exception:
+        shutil.rmtree(jobdir,ignore_errors=True)
+        raise
+    http.update_report = None
+    http.update_job_token = result['jobToken']
+    return {**result, 'plan': plan}
+
+
 def start_self_update(http,confirmed):
     """One-click full update directly from the currently running Manager PYZ."""
     if confirmed is not True:
@@ -1555,29 +1960,7 @@ def start_self_update(http,confirmed):
     package=Path(source).resolve()
     plan=update_install.preview(package,'manager')
     with http.update_lock:
-        jobdir=Path(tempfile.mkdtemp(prefix='bsm-update-job-'))
-        jobdir.chmod(0o700)
-        try:
-            shutil.copyfile(package,jobdir/'release.pyz')
-            for script in ('update_install.py','release_manager.py','install_selected.py','decky_installer.py'):
-                shutil.copy2(Path(__file__).parent/script,jobdir/script)
-            launcher=jobdir/'run-update.sh'
-            http.update_restart_token=secrets.token_urlsafe(32)
-            command=shlex.join([sys.executable,str(jobdir/'update_install.py'),
-                                 '--apply',str(jobdir/'release.pyz'),
-                                 '--mode','manager',
-                                 '--restart-port',str(http.server_port),
-                                 '--restart-secret',http.secret,
-                                 '--restart-token',http.update_restart_token])
-            launcher.write_text('#!/usr/bin/env bash\nset -euo pipefail\n'
-                + "trap "+shlex.quote("rm -rf -- "+shlex.quote(str(jobdir)))+" EXIT\n"
-                + command+'\n',encoding='utf-8')
-            launcher.chmod(0o700)
-            result=terminal([launcher],'Bazzite Shortcuts Manager — 1-click update')
-        except Exception:
-            shutil.rmtree(jobdir,ignore_errors=True)
-            raise
-    return {**result,'plan':plan}
+        return launch_manager_update(http, package, plan)
 
 
 def remove_decky_plugin(confirmed):
@@ -1597,31 +1980,10 @@ def start_release_update(http,token,confirmed):
         # Verify the staged package immediately before use; do not use paths
         # received from the browser as executable commands.
         plan=update_install.preview(package,record['scope'])
-        jobdir=Path(tempfile.mkdtemp(prefix='bsm-update-job-'))
-        jobdir.chmod(0o700)
-        try:
-            shutil.copyfile(package,jobdir/'release.zip')
-            for script in ('update_install.py','release_manager.py','install_selected.py','decky_installer.py'):
-                shutil.copy2(Path(__file__).parent/script,jobdir/script)
-            launcher=jobdir/'run-update.sh'
-            http.update_restart_token=secrets.token_urlsafe(32)
-            command=shlex.join([sys.executable,str(jobdir/'update_install.py'),
-                                 '--apply',str(jobdir/'release.zip'),
-                                 '--mode',record['scope'],
-                                 '--restart-port',str(http.server_port),
-                                 '--restart-secret',http.secret,
-                                 '--restart-token',http.update_restart_token])
-            launcher.write_text('#!/usr/bin/env bash\nset -euo pipefail\n'
-                + "trap "+shlex.quote("rm -rf -- "+shlex.quote(str(jobdir)))+" EXIT\n"
-                + command+'\n',encoding='utf-8')
-            launcher.chmod(0o700)
-            result=terminal([launcher],'Bazzite Shortcuts Manager — update')
-        except Exception:
-            shutil.rmtree(jobdir,ignore_errors=True)
-            raise
+        result=launch_manager_update(http,package,plan)
         http.pending_update=None
         package.unlink(missing_ok=True)
-    return {**result,'plan':plan}
+        return result
 
 
 def restart_all_managed_services():
@@ -1658,26 +2020,29 @@ def selective_remove_start(components,choice,confirmed):
     helper.chmod(0o700)
     launcher=tmp/'run-selected-remove.sh'
     shutil.copy2(Path(__file__).with_name('release_manager.py'),tmp/'release_manager.py')
+    shutil.copy2(WAKE_HELPER,tmp/WAKE_HELPER.name)
+    shutil.copy2(Path(__file__).with_name('remote_access.py'),tmp/'remote_access.py')
     cleanup='rm -rf -- '+shlex.quote(str(tmp))
     command=shlex.join([sys.executable,str(helper),'--apply',
                          '--components',','.join(plan['components'])])
     launcher.write_text('#!/usr/bin/env bash\nset -euo pipefail\ntrap '+shlex.quote(cleanup)+' EXIT\n'+command+'\n',encoding='utf-8')
     launcher.chmod(0o700)
-    return {**terminal([launcher],'Uninstall selected Bazzite components',track_completion=True),
+    return {**terminal(launcher,'Uninstall selected Bazzite components',track_completion=True),
             'components':plan['components']}
 
 
-def reset_preview(mode):
-    if mode not in ('reset','uninstall'):
+def reset_preview(mode,remove_dependencies=False):
+    if mode not in ('reset','uninstall') or (remove_dependencies and mode!='uninstall'):
         raise ValueError('Choose a valid cleanup mode')
     helper=Path(__file__).parent/'reset_tool.py'
-    result=script_check([sys.executable,str(helper),'--preview','--mode',mode],15)
+    result=script_check([sys.executable,str(helper),'--preview','--mode',mode,
+                         *(['--remove-dependencies'] if remove_dependencies else [])],25)
     if result['code']:raise ValueError(result['output'] or 'Cleanup preview failed')
     return {'output':result['output'],'mode':mode}
 
 
-def reset_start(mode,confirmed):
-    if confirmed is not True or mode not in ('reset','uninstall'):
+def reset_start(mode,confirmed,remove_dependencies=False):
+    if confirmed is not True or mode not in ('reset','uninstall') or (remove_dependencies and mode!='uninstall'):
         raise ValueError('Explicit confirmation and valid cleanup mode required')
     # The helper is copied outside the installation directories: it must keep
     # running even when a complete uninstall deletes the permanent KDE app.
@@ -1689,16 +2054,143 @@ def reset_start(mode,confirmed):
     script.chmod(0o700)
     launcher=tmp/'run-reset.sh'
     shutil.copy2(Path(__file__).with_name('release_manager.py'),tmp/'release_manager.py')
+    shutil.copy2(Path(__file__).with_name('host_dependencies.py'),tmp/'host_dependencies.py')
+    shutil.copy2(WAKE_HELPER,tmp/WAKE_HELPER.name)
+    shutil.copy2(LAN_WAKE_HELPER,tmp/LAN_WAKE_HELPER.name)
     cleanup='rm -rf -- '+shlex.quote(str(tmp))
     operation='--uninstall' if mode=='uninstall' else '--reset'
-    launcher.write_text('#!/usr/bin/env bash\nset -u\n' +
+    launcher.write_text('#!/usr/bin/env bash\nset -euo pipefail\n' +
                         'trap '+shlex.quote(cleanup)+' EXIT\n' +
-                        'python3 '+shlex.quote(str(script))+' '+operation+'\n'
-                        'result=$?\necho\n'
-                        'echo "Cleanup finished. Review the results above."\n'
-                        'exit "$result"\n',encoding='utf8')
+                        shlex.join([sys.executable,str(script),operation,
+                                    *(['--remove-dependencies'] if remove_dependencies else [])])+'\n',encoding='utf8')
     launcher.chmod(0o700)
-    return terminal([launcher], 'Bazzite Shortcuts — Full Uninstall' if mode=='uninstall' else 'Bazzite Shortcuts — Reset Components',track_completion=(mode=='reset'))
+    return terminal(launcher, 'Bazzite Shortcuts — Full Uninstall' if mode=='uninstall' else 'Bazzite Shortcuts — Reset Components',track_completion=True)
+
+
+def wake_inventory():
+    inventory = wake_on_controller.inventory(wake_on_controller.Host(), HOME)
+    path = wake_on_controller.switch_on_wake_path(HOME)
+    status_path = wake_on_controller.switch_diagnostic(HOME)
+    last = ''
+    if status_path.is_file() and not status_path.is_symlink():
+        try:
+            with status_path.open(encoding='utf-8',errors='replace') as status_file:
+                last = status_file.read(450).strip()
+        except OSError:
+            pass
+    inventory['sessionSwitch'] = {'enabled':path.is_file(), 'available':wake_switch_available(),
+                                  'canTest':wake_reader_available(), 'last':last}
+    return inventory
+
+
+def wake_reader_available():
+    from importlib.util import find_spec
+    return installed_universal() and find_spec('gi') is not None
+
+
+def wake_switch_available():
+    return ((BIN/'session-switch').is_file() and wake_reader_available()
+            and (Path('/sys/power/pm_wakeup_irq').is_file() or Path('/sys/class/wakeup').is_dir())
+            and (shutil.which('steamosctl') or shutil.which('steamos-session-select')) is not None)
+
+
+def set_wake_switch(enabled, confirmed):
+    if type(enabled) is not bool or (enabled and confirmed is not True):
+        raise ValueError('Confirm switching to Game Mode after a controller wake.')
+    if enabled and not wake_switch_available():
+        raise ValueError('Install Controller support and Desktop / Game Mode Switch and check kernel support.')
+    unit = 'bazzite-controller-gamepads.service'
+    path = wake_on_controller.switch_on_wake_path(HOME)
+    with release_manager.installation_lock():
+        before = path.is_file()
+        if enabled:
+            release_manager._atomic_bytes(path,b'enabled\n',0o600)
+        else:
+            path.unlink(missing_ok=True)
+        if _fresh_status(unit,user=True)=='active':
+            result = script_check(['systemctl','--user','restart',unit],8)
+            if result['code']:
+                if before:
+                    release_manager._atomic_bytes(path,b'enabled\n',0o600)
+                else:
+                    path.unlink(missing_ok=True)
+                raise ValueError('Could not reload the controller reader.')
+    return {'enabled':enabled}
+
+
+def wake_device_action(key, action, enabled=None):
+    row = next((row for row in wake_inventory()['devices'] if row['id'] == key and row['present']), None)
+    if row is None:
+        raise ValueError('Choose a detected controller or receiver.')
+    if action == 'session':
+        if type(enabled) is not bool or not wake_switch_available():
+            raise ValueError('Game Mode switching is unavailable for this controller.')
+        with wake_on_controller.edit_wake_monitor(HOME) as state:
+            excluded = set(state.get('excluded', []))
+            if enabled:
+                excluded.discard(key)
+            else:
+                excluded.add(key)
+            state['excluded'] = sorted(excluded)
+        return {'message':'Game Mode preference saved for this controller.'}
+    if action != 'test' or not row['canTest'] or not wake_reader_available():
+        raise ValueError('Enable a supported wake path and install controller support to verify this device.')
+    unit = 'bazzite-controller-gamepads.service'
+    if _fresh_status(unit,user=True) != 'active':
+        raise ValueError('Start the controller reader before verifying wake.')
+    test = {'id':key, 'status':'pending', 'started':time.time_ns(),
+            'device':{field:row[field] for field in ('name','connection','names')}}
+    with release_manager.installation_lock():
+        with wake_on_controller.edit_wake_monitor(HOME) as settings:
+            previous = settings.get('test')
+            settings['test'] = test
+        if script_check(['systemctl','--user','restart',unit],8)['code']:
+            with wake_on_controller.edit_wake_monitor(HOME) as settings:
+                if settings.get('test') == test:
+                    settings['test'] = previous
+            raise ValueError('Could not reload the controller reader for the wake test.')
+    return {'message':'Wake test ready. Save your work, suspend the PC, and turn on this controller. Refresh Devices after resuming.'}
+
+
+def wake_change(key, action, confirmed=False):
+    if not isinstance(key, str) or not wake_on_controller.KEY.fullmatch(key):
+        raise ValueError('Choose a detected controller or receiver.')
+    if action not in ('enable', 'disable', 'restore'):
+        raise ValueError('Choose a valid wake operation.')
+    adapter = key.startswith(('adapter-', 'hub-'))
+    if adapter and (action == 'disable' or (action == 'enable' and confirmed is not True)):
+        raise ValueError('Confirm enabling wake on the selected shared device, or restore its previous setting.')
+    inventory = wake_inventory()
+    targets = inventory['adapters'] if adapter else inventory['devices']
+    row = next((device for device in targets if device['id'] == key), None)
+    if action == 'restore':
+        if not row or not row['canRestore']:
+            raise ValueError('No saved wake setting to restore for this device.')
+    elif not row or not row['canEnable' if adapter else 'canToggle']:
+        raise ValueError('This wake setting is unavailable. Refresh the devices and check the diagnostic.')
+    if adapter or key.startswith('usb-'):
+        mode = '--desktop-usb'
+    else:
+        try:
+            with release_manager.installation_lock():
+                message = wake_on_controller.change_bluetooth(wake_on_controller.Host(), HOME, key, action)
+            return {'message': message}
+        except wake_on_controller.PermissionNeeded:
+            mode = '--bluetooth'
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError('BlueZ did not respond. Refresh the devices before retrying.') from exc
+    return wake_terminal([sys.executable, str(WAKE_HELPER), mode, key, action])
+
+
+def wake_terminal(argv):
+    result = terminal_action(argv, 'Wake-on-Controller', track_completion=True)
+    return {**result, 'message': 'Complete any authorization prompts in Konsole.'}
+
+
+def wake_install_dependencies():
+    if not wake_inventory()['packages']:
+        return {'message': 'No additional Wake-on-Controller packages are needed.'}
+    return wake_terminal([sys.executable, str(CORE_INSTALLER), '--wake-dependencies'])
 
 
 def test_controller(which,sec):
@@ -1723,7 +2215,11 @@ def terminal_action(args, title, track_completion=False):
         runner.chmod(0o700)
         # Cleanup the short-lived script after Konsole has finished.
         # Keep it separate from the completion marker used by the UI.
-        return terminal([runner],title,track_completion=True)
+        try:
+            return terminal(runner,title,track_completion=True)
+        except Exception:
+            shutil.rmtree(tmp,ignore_errors=True)
+            raise
     konsole=shutil.which('konsole')
     if not konsole:raise ValueError('Konsole is required to run actions in a visible terminal.')
     subprocess.Popen([konsole,'--hold','-p','tabtitle='+title,'-e',*args],
@@ -1735,7 +2231,6 @@ def terminal_action(args, title, track_completion=False):
 def diagnose():
     commands = [
         ('Desktop session', [str(BIN/'session-switch'),'status']) if (BIN/'session-switch').is_file() else ('Desktop session', ['bash','-c','echo Toolkit is not installed']),
-        ('SSH server', ['systemctl','is-active','sshd.service']),
         ('ydotool socket', ['bash','-c','test -S /run/ydotool/socket && echo SOCKET OK || echo SOCKET MISSING']),
     ]
     keyboard = [unit for unit in KEYBOARD_UNITS if status(unit) not in ('unknown','not-installed')]
@@ -1753,7 +2248,8 @@ def diagnose():
             if not installed.get(group):continue
             for command,package in requires.items():
                 checks.append(f'{group}: {command} -> {"AVAILABLE" if mod.command_available(command) else "MISSING ("+package+")"}')
-        checks.extend(f'{unit}: {state}' for unit,state in visible_services().items())
+        for group, services in visible_services().items():
+            checks.extend(f'{group}: {row["unit"]} ({row["scope"]}) → {row["state"]}' for row in services)
         summary='\n'.join(checks) if checks else 'No installed module dependencies to check'
     except (OSError,ValueError,TypeError) as exc:
         summary=str(exc)
@@ -1770,6 +2266,7 @@ def open_document(key):
     allowed={'iphone':BASE/'Bazzite-Toolkit/docs/IOS_SSH_GUIDE.txt',
              'android':BASE/'Bazzite-Toolkit/docs/ANDROID_SSH_GUIDE.txt',
              'controllers':BASE/'Bazzite-Controller-Shortcuts/docs/CONTROLLER_GUIDE.txt',
+             'remote':BASE/'Bazzite-Toolkit/docs/BSM_REMOTE_GUIDE.txt',
              'start':BASE/'QUICK_START.txt'}
     if key not in allowed:raise ValueError('Unknown guide')
     return {'text':allowed[key].read_text(encoding='utf-8')}
@@ -1815,9 +2312,9 @@ def ssh_command_catalog():
     ]
     for name,desc in sorted(get_screens()['doc']['profiles'].items()):
         display.extend([
-            item('Apply: '+name,'~/.local/share/bazzite-shortcuts-manager/bin/display-profiles '+name,'Activate saved display layout. '+str(desc.get('description','')).strip()+' Requires KDE Plasma and connected outputs.','displays','', 'Changes monitor configuration'),
-            item('Preview: '+name,'~/.local/share/bazzite-shortcuts-manager/bin/display-profiles preview '+name,'Dry run: show the KScreen operation without changing outputs.','displays'),
-            item('Show: '+name,'~/.local/share/bazzite-shortcuts-manager/bin/display-profiles show '+name,'Read this layout configuration.','displays'),
+            item('Apply: '+name,'~/.local/share/bazzite-shortcuts-manager/bin/display-profiles apply '+shlex.quote(name),'Activate saved display layout. '+str(desc.get('description','')).strip()+' Requires KDE Plasma and connected outputs.','displays','', 'Changes monitor configuration'),
+            item('Preview: '+name,'~/.local/share/bazzite-shortcuts-manager/bin/display-profiles preview '+shlex.quote(name),'Dry run: show the KScreen operation without changing outputs.','displays'),
+            item('Show: '+name,'~/.local/share/bazzite-shortcuts-manager/bin/display-profiles show '+shlex.quote(name),'Read this layout configuration.','displays'),
         ])
     for output in installed_display_names():
         for operation in ('enable','disable'):
@@ -1888,7 +2385,7 @@ def ssh_command_catalog():
     def full_for_target(target):
         desc=ALIASES.target_descriptor(target)
         if desc[0]=='builtin':return ['~/.local/share/bazzite-shortcuts-manager/bin/'+desc[1],*desc[2:]]
-        if desc[0]=='profile':return ['~/.local/share/bazzite-shortcuts-manager/bin/display-profiles',desc[1]]
+        if desc[0]=='profile':return ['~/.local/share/bazzite-shortcuts-manager/bin/display-profiles','apply',desc[1]]
         if desc[0]=='profile-preview':return ['~/.local/share/bazzite-shortcuts-manager/bin/display-profiles','preview',desc[1]]
         if desc[0]=='profile-show':return ['~/.local/share/bazzite-shortcuts-manager/bin/display-profiles','show',desc[1]]
         if desc[0]=='hdr':return ['~/.local/share/bazzite-shortcuts-manager/bin/display-profiles','hdr',desc[1],desc[2]]
@@ -1945,9 +2442,9 @@ def is_display_manager_action(item):
                for a in ALIASES.alias_listing()['aliases'])
 
 
-def actions_test_catalog():
+def actions_test_catalog(source=None):
     groups=[]
-    for group in ssh_command_catalog()['groups']:
+    for group in ssh_command_catalog()['groups'] if source is None else source:
         entries=[]
         for item in group['entries']:
             if ((item['component']=='clipboard' and item['name']=='Read PC clipboard over SSH') or
@@ -2208,7 +2705,12 @@ def controller_glyphs():
 
 
 def render_web_page(name):
-    template=Path(__file__).with_name(name).read_text(encoding='utf-8')
+    root=Path(__file__).parent
+    template=(root/name).read_text(encoding='utf-8')
+    if '__DISPLAY_LAYOUT__' in template:
+        layout=next(path for path in (root/'display-layout.js',root/'BSM-Remote/display-layout.js',
+                    root.parent/'remote/public/display-layout.js') if path.is_file())
+        template=template.replace('__DISPLAY_LAYOUT__',layout.read_text(encoding='utf-8'))
     glyphs=json.dumps(controller_glyphs(),separators=(',',':')).replace('<',r'\u003c')
     return template.replace('__CONTROLLER_GLYPHS__',glyphs)
 
@@ -2407,6 +2909,16 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def send_icon(self, path):
+        name = 'bsm-icon.png' if path == '/icon.png' else 'favicon.png'
+        data = (Path(__file__).parent/'assets'/name).read_bytes()
+        self.send_response(200)
+        self.send_header('Content-Type','image/png')
+        self.send_header('Content-Length',str(len(data)))
+        self.send_header('Cache-Control','no-cache')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.end_headers();self.wfile.write(data)
+
     def do_GET(self):
         path=urlparse(self.path)
         if path.path=='/' and path.query=='token='+self.server.secret:
@@ -2420,15 +2932,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
             self.send_header('Referrer-Policy','no-referrer')
             self.end_headers();self.wfile.write(data);return
-        if path.path=='/icon.png':
-            image_path=Path(__file__).parent/'assets/bsm-icon.png'
-            data=image_path.read_bytes()
-            self.send_response(200)
-            self.send_header('Content-Type','image/png')
-            self.send_header('Content-Length',str(len(data)))
-            self.send_header('Cache-Control','public, max-age=86400')
-            self.send_header('X-Content-Type-Options','nosniff')
-            self.end_headers();self.wfile.write(data);return
+        if path.path in ('/icon.png','/favicon.png'):
+            return self.send_icon(path.path)
         if not self._authorized():return self._json(403,{'error':'Unauthorized session'})
         try:
             if path.path=='/api/state':data=response_state()
@@ -2436,7 +2941,14 @@ class Handler(BaseHTTPRequestHandler):
                 from urllib.parse import parse_qs
                 token=parse_qs(path.query).get('token',[''])[0]
                 data=component_job_status(token)
+            elif path.path=='/api/update/log':data=manager_update_status(self.server)
             elif path.path=='/api/lan/info':data=lan_settings()
+            elif path.path=='/api/lan/wake':data=wake_on_lan.inventory(HOME)
+            elif path.path=='/api/lan/remote':
+                import remote_access
+                data={**remote_access.public_settings(lan_ip=_detect_lan_ip()),
+                      'automaticSetup':remote_acme.status()}
+            elif path.path=='/api/lan/remote/setup':data=remote_setup_status()
             elif path.path=='/api/profile/export':
                 from urllib.parse import parse_qs
                 kind=parse_qs(path.query).get('section',[''])[0]
@@ -2445,6 +2957,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/screens/detect':data=detect_displays()
             elif path.path=='/api/screens/audio':data=screen_audio_outputs()
             elif path.path=='/api/controller/preference':data={'preferredController':preferred_controller(),'controllerOrder':controller_order()}
+            elif path.path=='/api/controller/wake':data=wake_inventory()
             elif path.path=='/api/controllers':
                 from urllib.parse import parse_qs
                 which=parse_qs(path.query).get('which',['steam'])[0]
@@ -2512,19 +3025,50 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data,dict):raise ValueError('Invalid request data')
             path=urlparse(self.path).path
             if path=='/api/lan/credentials':out=lan_save_credentials(data.get('username'),data.get('password'))
-            elif path=='/api/lan/credentials/reset':out=lan_reset_credentials()
-            elif path=='/api/lan/toggle':out=toggle_lan(data.get('enabled'))
+            elif path in ('/api/lan/credentials/reset','/api/lan/toggle'):
+                with release_manager.installation_lock():
+                    out=lan_reset_credentials() if path.endswith('/reset') else toggle_lan(data.get('enabled'))
+            elif path=='/api/lan/remote':
+                import remote_access
+                operation=data.get('operation')
+                if operation in ('enable','disable'):
+                    with release_manager.installation_lock():
+                        change_remote_https(data, enabled=operation=='enable')
+                    out=remote_access.public_settings()
+                elif operation=='provision':
+                    out=start_remote_setup(data)
+                elif operation=='invite':
+                    with self.server.invite_lock:
+                        if self.server.closing:
+                            raise ValueError('The Manager is closing.')
+                        out=remote_access.invite(data,owner=self.server.secret)
+                        self.server.created_invite=True
+                elif operation=='cancel-invite':
+                    remote_access.cancel_invite(data.get('code'))
+                    out={}
+                elif operation=='revoke':
+                    remote_access.revoke(data.get('id'))
+                    out=remote_access.public_settings()
+                else: raise ValueError('Unknown BSM Remote operation')
+            elif path=='/api/lan/wake':out=lan_wake_change(data.get('id'),data.get('action'))
             elif path=='/api/profile/import':out=import_portable_profile(data.get('section'),data.get('document'))
-            elif path=='/api/screens/save':out=save_screens(data['doc'])
+            elif path=='/api/screens/save':out=save_screens(data['doc'], data.get('baseline'))
             elif path=='/api/screens/preview':out=screen_preview(data['name'],data.get('doc'))
             elif path=='/api/screens/audio/test':out=screen_test_audio(data['name'],data.get('doc'))
             elif path=='/api/screens/apply':out=apply_screen(data['name'],data.get('confirmed'))
             elif path=='/api/screens/status':out={'output':script_check([str(BIN/'display-ssh'),'-o'],15)['output']} if (BIN/'display-ssh').exists() else {'output':'Toolkit is not installed'}
             elif path=='/api/controller/save':
-                out=(save_controller_synchronized(data['which'],data['bindings'])
-                     if data.get('sync',True) and not data.get('newAction')
-                     else save_controller(data['which'],data['bindings'],data.get('newAction')))
+                sync = data.get('sync',controller_sync_preference()) is True
+                with controller_config_lock():
+                    out=(save_controller_synchronized(data['which'],data['bindings'])
+                         if sync and not data.get('newAction')
+                         else save_controller(data['which'],data['bindings'],data.get('newAction')))
+                    save_controller_sync_preference(sync)
             elif path=='/api/controller/preference':out=set_preferred_controller(data.get('which'))
+            elif path=='/api/controller/wake':out=wake_change(data.get('id'),data.get('action'),data.get('confirmed'))
+            elif path=='/api/controller/wake/dependencies':out=wake_install_dependencies()
+            elif path=='/api/controller/wake/session':out=set_wake_switch(data.get('enabled'),data.get('confirmed'))
+            elif path=='/api/controller/wake/device':out=wake_device_action(data.get('id'),data.get('action'),data.get('enabled'))
             elif path=='/api/controller/defaults':out=restore_default_controllers(data.get('confirmed'))
             elif path=='/api/controller/test':out=test_controller(data['which'],data.get('seconds',30))
             elif path=='/api/hotkeys/save':out=save_hotkeys(data['hotkeys'])
@@ -2567,14 +3111,6 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/decky/uninstall':out=remove_decky_plugin(data.get('confirmed'))
             elif path=='/api/update/self':out=start_self_update(self.server,data.get('confirmed'))
             elif path=='/api/update/start':out=start_release_update(self.server,data.get('token'),data.get('confirmed'))
-            elif path=='/api/update/complete':
-                if not getattr(self.server,'update_restart_token',None) or data.get('token')!=self.server.update_restart_token:
-                    raise ValueError('No matching completed update was started by this Manager')
-                if not release_manager.APP_FILE.is_file():
-                    raise ValueError('Updated KDE application is not installed')
-                self.server.update_restart_token=None
-                self.server.restart_after_shutdown=True
-                out={'message':'Update completed. Restarting the installed Manager.'}
             elif path=='/api/diagnose':out=diagnose()
             elif path=='/api/actions-test/preview':out=preview_test_action(data['action'],data.get('text',''))
             elif path=='/api/actions-test/run':out=run_test_action(data['action'],data.get('text',''),data.get('confirmed'),data.get('confirmation'))
@@ -2582,29 +3118,38 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/actions-test/command/run':out=run_typed_action(data.get('command',''),data.get('confirmed'),data.get('confirmation'))
             elif path=='/api/reset/preview':
                 mode=data.get('mode','reset')
-                out=reset_preview(mode)
+                remove_dependencies=data.get('removeDependencies') is True
+                out=reset_preview(mode,remove_dependencies)
                 self.server.reset_token=secrets.token_urlsafe(24)
                 self.server.reset_mode=mode
+                self.server.reset_dependencies=remove_dependencies
                 self.server.reset_created=time.monotonic()
                 out['resetToken']=self.server.reset_token
             elif path=='/api/reset/start':
                 mode=data.get('mode')
+                remove_dependencies=data.get('removeDependencies') is True
                 if (data.get('resetToken') != getattr(self.server,'reset_token',None) or
                     not getattr(self.server,'reset_token',None) or
                     mode!=getattr(self.server,'reset_mode',None) or
+                    remove_dependencies!=getattr(self.server,'reset_dependencies',False) or
                     time.monotonic()-getattr(self.server,'reset_created',0)>600):
                     raise ValueError('Start with a fresh preview for the selected cleanup mode')
                 required='UNINSTALL' if mode=='uninstall' else 'RESET'
                 if data.get('confirmation')!=required or data.get('confirmed') is not True:
                     raise ValueError('Type '+required+' and confirm irreversible cleanup')
                 self.server.reset_token=None
-                out=reset_start(mode,True)
+                out=reset_start(mode,True,remove_dependencies)
             elif path=='/api/document':out=open_document(data['key'])
+            elif path=='/api/lan/remote/hostname':out=remote_acme.preview(data)
+            elif path=='/api/lan/remote/agreement':
+                if not webbrowser.open(remote_acme.AGREEMENT_URL,new=2):
+                    raise ValueError('Could not open your browser. Copy the agreement link and open it there.')
+                out={}
             elif path=='/api/stop':
                 out={'message':'Manager shutting down.'}
             else:return self._json(404,{'error':'Unknown operation'})
             self._json(200,out)
-            if path in ('/api/reset/start','/api/stop','/api/update/complete'):
+            if path in ('/api/reset/start','/api/stop'):
                 self.server.stop_requested=True
                 threading.Thread(target=self.server.shutdown,daemon=True).start()
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, json.JSONDecodeError) as e:
@@ -2621,6 +3166,9 @@ class LocalServer(ThreadingHTTPServer):
 
     def __init__(self, *args, **kwargs):
         self._slots = threading.BoundedSemaphore(12)
+        self.invite_lock = threading.Lock()
+        self.closing = False
+        self.created_invite = False
         super().__init__(*args, **kwargs)
 
     def process_request(self, request, client_address):
@@ -2862,6 +3410,44 @@ def _launch_dedicated_window(http, url):
     return False
 
 
+def inherit_update_report():
+    descriptor = os.environ.pop('BSM_UPDATE_REPORT_FD', '')
+    if not descriptor.isdecimal():
+        return None
+    try:
+        with os.fdopen(int(descriptor), 'rb') as report:
+            result = json.loads(report.read(200_000))
+        if isinstance(result,dict) and result.get('expires',0) > time.time():
+            return result
+    except (OSError,ValueError,TypeError):
+        pass
+    return None
+
+
+def restart_installed_manager(http,dedicated_window):
+    command=[sys.executable,str(release_manager.APP_FILE)]
+    environment=os.environ.copy()
+    descriptors=[]
+    with ExitStack() as stack:
+        if http.update_report:
+            report=stack.enter_context(tempfile.TemporaryFile())
+            report.write(json.dumps(http.update_report,ensure_ascii=False).encode())
+            report.seek(0)
+            environment['BSM_UPDATE_REPORT_FD']=str(report.fileno())
+            descriptors.append(report.fileno())
+        if not dedicated_window:
+            # Keep the existing browser tab connected to the same loopback origin.
+            read_fd,write_fd=os.pipe()
+            stack.callback(os.close,read_fd)
+            with os.fdopen(write_fd,'wb') as stream:
+                stream.write(http.secret.encode('ascii'))
+            descriptors.append(read_fd)
+            command.extend(['--no-browser','--port',str(http.server_port),'--restart-fd',str(read_fd)])
+        subprocess.Popen(command,pass_fds=descriptors,env=environment,
+                         stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+
+
 def serve(no_browser=False, port=0, restart_fd=-1, force_browser=False):
     addr=('127.0.0.1', port)
     http=LocalServer(addr,Handler)
@@ -2878,7 +3464,8 @@ def serve(no_browser=False, port=0, restart_fd=-1, force_browser=False):
         http.secret=inherited
     http.update_lock=threading.Lock()
     http.pending_update=None
-    http.update_restart_token=None
+    http.update_job_token=None
+    http.update_report=inherit_update_report()
     http.restart_after_shutdown=False
     http.stop_requested=False
     cache=HOME/'.cache/bazzite-shortcuts-manager'
@@ -2898,30 +3485,17 @@ def serve(no_browser=False, port=0, restart_fd=-1, force_browser=False):
     except KeyboardInterrupt:pass
     finally:
         http.server_close()
+        with http.invite_lock:
+            http.closing=True
+            if http.created_invite:
+                import remote_access
+                try:
+                    remote_access.clear_invite('owner',http.secret)
+                except (OSError,ValueError):
+                    pass
         shutil.rmtree(http.update_dir,ignore_errors=True)
         if http.restart_after_shutdown and release_manager.APP_FILE.is_file():
-            if dedicated_window:
-                subprocess.Popen([sys.executable,str(release_manager.APP_FILE)],
-                                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL,start_new_session=True)
-            else:
-                # Reuse the loopback port and session token. The original browser
-                # tab polls /api/state and reloads itself once the new process is up.
-                # The original HTTP process is completely closed before binding.
-                read_fd,write_fd=os.pipe()
-                try:
-                    os.write(write_fd,http.secret.encode('ascii'))
-                    os.close(write_fd)
-                    write_fd=-1
-                    subprocess.Popen([sys.executable,str(release_manager.APP_FILE),
-                                      '--no-browser','--port',str(http.server_port),
-                                      '--restart-fd',str(read_fd)],
-                                     pass_fds=(read_fd,),stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                                     start_new_session=True)
-                finally:
-                    os.close(read_fd)
-                    if write_fd>=0:os.close(write_fd)
+            restart_installed_manager(http,dedicated_window)
 
 
 if __name__=='__main__':

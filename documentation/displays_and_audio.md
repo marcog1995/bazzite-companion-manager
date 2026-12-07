@@ -1,8 +1,8 @@
 # Display profiles and audio
 
-In **Display profiles**, select **New profile** and **Capture current layout**. Review the displays and audio output, then select **Save profiles**. Use **Preview commands** to check the layout and **Apply this layout** to activate it.
+In **Display profiles**, select **New profile** or **Capture current layout**. Profile names can include capital letters and internal spaces. Review the displays and audio output, then select **Save profiles**. Use **Preview commands** to check the layout and **Apply this layout** to activate it.
 
-Each profile can switch the audio output together with the display layout.
+Each profile can switch the audio output together with the display layout. In BSM Remote, open **Audio output** within the profile to scan for and select a device. Use **Audio → Scan audio outputs** to switch live playback independently of a profile.
 
 | Audio mode | Behavior |
 | --- | --- |
@@ -13,4 +13,4 @@ Each profile can switch the audio output together with the display layout.
 
 Use **Capture current audio** to save the active device or **Test audio switch** to try the selected output. Enable **Move active audio streams** to move playback to the selected device.
 
-From a terminal, use `display-profiles capture NAME` to capture a profile, `display-profiles capture-audio NAME` to update its audio and `display-profiles audio-list` to list live outputs. Use `display-profiles preview NAME` to review the saved layout and audio commands.
+From a terminal, use `display-profiles capture NAME` to capture a profile, `display-profiles capture-audio NAME` to update its audio and `display-profiles audio-list` to list live outputs. Use `display-profiles preview NAME` to review the commands and `display-profiles apply NAME` to apply the layout. Put names containing spaces in quotes, for example `display-profiles apply "Living Room"`.

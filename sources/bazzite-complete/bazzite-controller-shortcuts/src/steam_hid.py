@@ -565,6 +565,7 @@ def main():
     group.add_argument("--devices", action="store_true", help="list supported Steam Controller HID devices")
     group.add_argument("--check", action="store_true", help="validate the shortcut configuration")
     group.add_argument("--self-test", action="store_true", help="run a software self-test without hardware")
+    parser.add_argument("--summary", action="store_true", help="show only counts with --check")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -578,9 +579,10 @@ def main():
     elif args.check:
         actions, bindings = load_config(args.config)
         print(f"CONFIG OK: {len(actions)} actions, {len(bindings)} active combinations")
-        for b in bindings:
-            print(" + ".join(sorted(b["buttons"])), "->", b["action"],
-                  f"(hold {b.get('hold',0):.2f}s)")
+        if not args.summary:
+            for b in bindings:
+                print(" + ".join(sorted(b["buttons"])), "->", b["action"],
+                      f"(hold {b.get('hold',0):.2f}s)")
     elif args.self_test:
         self_test()
     else:

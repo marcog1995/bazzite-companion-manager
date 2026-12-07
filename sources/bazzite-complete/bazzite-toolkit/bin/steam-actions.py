@@ -35,20 +35,25 @@ def cmd(name):
     return path
 
 
-def gamescope_service():
-    """Discover the active Gamescope user unit, never assume an instance name."""
+def gamescope_services():
+    """List active Gamescope user units without assuming an instance name."""
     try:
         result=call([cmd('systemctl'),'--user','list-units','--type=service',
                      '--state=active','--no-legend','--plain'],check=False,timeout=4)
-        if result.returncode:return None
+        if result.returncode:return []
         matches=[]
         for line in result.stdout.decode(errors='replace').splitlines():
             unit=line.split()[0] if line.split() else ''
             if re.fullmatch(r'gamescope-session(?:-plus)?@[A-Za-z0-9_.-]+\.service',unit):
                 matches.append(unit)
-        if len(matches)==1:return matches[0]
-    except (OSError,subprocess.TimeoutExpired,subprocess.CalledProcessError,RuntimeError):pass
-    return None
+        return matches
+    except (OSError,subprocess.TimeoutExpired,subprocess.CalledProcessError,RuntimeError):
+        return []
+
+
+def gamescope_service():
+    matches = gamescope_services()
+    return matches[0] if len(matches) == 1 else None
 
 
 def gamescope_active():

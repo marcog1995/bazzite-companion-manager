@@ -18,7 +18,7 @@ CONF = HOME/'.config/bazzite-shortcuts-manager'
 DISPATCHER = BIN/'bsm-action'
 MANIFEST = CONF/'ssh-aliases.json'
 PREFERENCES = CONF/'action-aliases.json'
-SAFE_PROFILE = re.compile(r'[a-z][a-z0-9_-]{0,40}\Z')
+SAFE_PROFILE = re.compile(r'[A-Za-z](?:[A-Za-z0-9 _-]{0,39}[A-Za-z0-9_-])?\Z')
 SAFE_CUSTOM = re.compile(r'user-[a-z][a-z0-9-]{1,40}\Z')
 SAFE_FILE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,100}\Z')
 SAFE_ALIAS = re.compile(r'[A-Za-z][A-Za-z0-9]{0,70}\Z')
@@ -105,8 +105,8 @@ DEFAULT_BUILTIN_ALIASES = {
 
 def short_name(value):
     if not isinstance(value,str) or not SAFE_PROFILE.fullmatch(value):
-        raise ValueError('Names must start with a letter and contain letters, digits, - or _')
-    alias=''.join(part[:1].upper()+part[1:] for part in re.split('[-_]+',value) if part)
+        raise ValueError('Names must start with a letter and contain letters, digits, spaces, - or _')
+    alias=''.join(part[:1].upper()+part[1:] for part in re.split('[-_ ]+',value) if part)
     if not SAFE_ALIAS.fullmatch(alias):raise ValueError('Cannot create a shell-safe action name')
     return alias
 
@@ -322,7 +322,7 @@ def sync_aliases(profiles=None,actions=None,preferences=None):
 def resolve_target(target):
     desc=target_descriptor(target)
     if desc[0]=='builtin':return [str(BIN/desc[1]),*desc[2:]]
-    if desc[0]=='profile':return [str(BIN/'display-profiles'),desc[1]]
+    if desc[0]=='profile':return [str(BIN/'display-profiles'),'apply',desc[1]]
     if desc[0]=='profile-preview':return [str(BIN/'display-profiles'),'preview',desc[1]]
     if desc[0]=='profile-show':return [str(BIN/'display-profiles'),'show',desc[1]]
     if desc[0]=='hdr':return [str(BIN/'display-profiles'),'hdr',desc[1],desc[2]]
