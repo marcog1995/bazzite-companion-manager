@@ -1,49 +1,56 @@
-# Experimental Implementation Plan — Zero-Friction BSM Remote & Unified LAN UX
+# Experimental Implementation Plan — Unified `BSM Remote` (Instant LAN HTTP + Tailscale HTTPS + Auto-DNS HTTPS)
 
-> **Status:** Planned on `experimental` (baseline: `v1.4.5`, commit `3e5571f`)  
+> **Status:** In progress on `experimental` (baseline: `v1.4.5`, commit `3e5571f`)  
 > **Owner:** Alberto (`AlbiB97`) in coordination with Mugo (`marcog1995`)  
-> **Goal:** Make BSM's mobile experience effortless for **100% of public Bazzite users** (both iOS and Android, across any home ISP router) through three progressive tiers — without requiring manual router DNS records or paid app stores.
+> **Goal:** Replace the legacy split `LAN Web` (username/password) + `BSM Remote` (HTTPS-only) setup with **one unified, responsive `BSM Remote` web app** for both **desktop browsers and smartphones**, authenticated **exclusively via pairing links/QR/codes and device tokens** (no username/password), across three progressive transport tiers — without requiring manual router DNS records or paid app stores.
 
 ---
 
-## Background & Problem Statement
+## Background & Architectural Decision (Agreed with Mugo)
 
 In `v1.4.5`:
-1. **Split Mobile Experience:** Port `:8765` (`lan_server.py`) serves a login page (`mobile.html`) followed by the desktop responsive `ui.html`, whereas the purpose-built mobile web app (`BSM Remote` in `remote/public/`, served by `remote_server.py` on `:8766`) is **TLS-only**. Users opening `:8765` do not see the modern `BSM Remote` UI.
-2. **Router DNS Barrier for HTTPS:** Mobile browsers require a trusted HTTPS context (`window.isSecureContext === true`) to enable **Service Worker offline mode**, **camera QR scanning** (`getUserMedia`), and **1-tap phone clipboard reading** (`navigator.clipboard.readText`). Currently, `remote_acme.py` requires users to:
+1. **Duplicate Remote Interfaces & Password Login:** `LAN Web` (`:8765`, `lan_auth.py`, `mobile.html`) served a separate username/password-protected copy of the desktop `ui.html`, whereas `BSM Remote` (`:8766`, `remote/public/`) was HTTPS-only. Maintaining two separate remote UIs and authentication systems added complexity and split the user experience.
+2. **Router DNS Barrier for HTTPS:** Mobile browsers require a trusted HTTPS context (`window.isSecureContext === true`) to enable **Service Worker offline mode**, **in-app camera QR scanning** (`getUserMedia`), and **1-tap phone clipboard reading** (`navigator.clipboard.readText`). Currently, `remote_acme.py` requires users to:
    * Layer `lego` via `rpm-ostree` (requiring a system reboot on Bazzite), **and**
    * Manually configure a local DNS `A` record on their router pointing `<subdomain>.duckdns.org` to the PC's LAN IPv4 — a feature blocked on many consumer ISP routers.
 
-### Solution: Three Progressive Tiers for All Users
+### Solution: One Unified `BSM Remote` App (Desktop + Mobile) Across Three Progressive Tiers
+
+* **Single Interface:** Retire `LAN Web` (`lan-web`, `lan_auth.py`, `mobile.html`, username/password login). `BSM Remote` becomes the sole remote web interface, with responsive desktop sidebar + mobile menu layouts and token/pairing-link authentication only.
+* **Three Progressive Transport Tiers (all on port `:8766` via `bazzite-shortcuts-lan.service`):**
 
 | Tier | Setup Effort | Requirements | Capabilities |
 | :--- | :--- | :--- | :--- |
-| **Tier 1 — Instant LAN (HTTP)** | **0 seconds** (works out of the box on home Wi-Fi) | None (`http://<LAN-IP>:8765`) | Full modern **BSM Remote** UI for live control, display/audio switching, mapping edits while PC is online, and text-box clipboard send. |
-| **Tier 2 — 1-Click Tailscale HTTPS *(Recommended)*** | **~1 minute** (no router, no DNS token, no Bazzite reboot) | Preinstalled `/usr/bin/tailscale` (`*.ts.net` Let's Encrypt cert) | **100% Full PWA:** Home Screen app, **offline editing**, **camera QR pairing**, **1-tap phone clipboard**, works on **home Wi-Fi and away from home**. |
+| **Tier 1 — Instant LAN (HTTP)** | **0 seconds** (works out of the box on home Wi-Fi) | None (`http://<LAN-IP>:8766/`) | Full responsive **BSM Remote** UI (desktop & phone), live control, display/audio switching, mapping edits while PC is online, native Camera QR or link/code pairing, and text-box clipboard send. |
+| **Tier 2 — 1-Click Tailscale HTTPS *(Recommended)*** | **~1 minute** (no router, no DNS token, no Bazzite reboot) | Preinstalled `/usr/bin/tailscale` (`*.ts.net` Let's Encrypt cert) | **100% Full PWA:** Home Screen app, **offline editing**, **in-app camera QR pairing**, **1-tap phone clipboard**, works on **home Wi-Fi and away from home**. |
 | **Tier 3 — Auto-IP DNS-01 HTTPS *(No VPN needed)*** | **~2 minutes** (no router setup on ~80% of routers) | Free DuckDNS / deSEC / Cloudflare / DigitalOcean token | **100% Full PWA** on local Wi-Fi without installing Tailscale on the phone; BSM publishes the private LAN IPv4 automatically via DNS API and diagnoses router *DNS Rebinding Protection* automatically. |
 
 ---
 
-## Phase 1 — Instant LAN HTTP Mode & Unified `BSM Remote` Mobile UI
+## Phase 1 — Unified `BSM Remote` (Desktop + Mobile), Instant LAN HTTP Mode & Legacy `LAN Web` Retirement
 
 ### Objectives
-* Let users open `BSM Remote` immediately over local HTTP on trusted private LANs without TLS setup, while preserving full PWA offline/camera/clipboard upgrades when opened over HTTPS.
-* Begin unifying `LAN Web` (`:8765`) and `BSM Remote` so mobile users always get the modern `BSM Remote` interface.
+* Retire the legacy `LAN Web` username/password interface (`lan-web`, `lan_auth.py`, `mobile.html`) so all remote access goes exclusively through `BSM Remote` with one-time pairing links/codes/QR and device tokens.
+* Let users enable and open `BSM Remote` immediately over private-LAN HTTP (`http://<LAN-IP>:8766/`) without TLS setup, while preserving full PWA offline/camera/clipboard upgrades over HTTPS.
+* Ensure `BSM Remote` delivers a first-class responsive layout on both **desktop browsers** (persistent navigation sidebar) and **smartphones** (compact mobile menu).
 
 ### Implementation Steps
-- [ ] **1.1 Graceful Non-Secure Context Handling in `remote/public/` (`app.js`, `ui.js`, `scanner.js`):**
-  * Detect `const SECURE_CONTEXT = window.isSecureContext === true;` at startup.
-  * **Service Worker:** Register `sw.js` only when `SECURE_CONTEXT && 'serviceWorker' in navigator`; in HTTP mode, skip SW registration cleanly without console errors and mark offline sync cache as *"Online-only (HTTP)"*.
-  * **Pairing:** When `!SECURE_CONTEXT` (or `navigator.mediaDevices?.getUserMedia` is unavailable), hide/disable the *Scan QR with Camera* button with a clear inline hint and default directly to **Pairing Link / Code** (or automatic same-origin LAN session bootstrap when opened from an authenticated LAN session).
-  * **Clipboard:** When `navigator.clipboard?.readText` is unavailable in HTTP mode, highlight the **Send Text to PC** box (paste & send in one tap) and explain that 1-tap automatic clipboard reading requires HTTPS.
-  * **Settings Banner:** Show a clean, non-intrusive card in `Settings` when running over HTTP: *"Running in Instant LAN (HTTP) mode. Enable Tailscale HTTPS or DNS HTTPS on your PC to unlock offline editing, camera QR pairing, and 1-tap clipboard."*
-- [ ] **1.2 Serve `BSM Remote` & `/remote/v1/*` Cleanly on Private LAN HTTP (`sources/lan_server.py`, `sources/remote_server.py`, `sources/remote_access.py`):**
-  * Extract the HTTP request/route handling of `RemoteHandler` in `sources/remote_server.py` so it is transport-agnostic (usable over both TLS `RemoteServer` on `:8766` and private-LAN HTTP on `:8765/remote/` — or directly at `:8765/` for mobile clients with a switch link to the full desktop Manager view if desired).
-  * Maintain strict security invariants:
-    * Require private LAN client & server IPv4 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), strict `Host` and `Origin` header validation, pairing/token authentication (or authenticated LAN session exchange), and rate limiting.
-    * Update `canonical_pyz_paths.json` / `build_release.py` only if any new file is added, and ensure `BSM-Remote` assets are staged whenever `lan-web` or `bsm-remote` is installed.
-- [ ] **1.3 Tests for Phase 1:**
-  * Add unit tests in `tests/test_remote.py` and `remote/tests/model.test.js` verifying HTTP vs HTTPS capability flags, Origin/Host checks on HTTP, and clean fallback when `isSecureContext` is `false`.
+- [x] **1.1 Graceful Non-Secure Context Handling & Responsive Desktop/Mobile Layout in `remote/public/` (`model.js`, `app.js`, `ui.js`, `scanner.js`, `index.html`, `styles.css`):**
+  * Add `privateIpv4()`, `endpointAddress()`, and non-secure-context `randomUuid()` fallback in `model.js` allowing same-origin private-LAN `http://<RFC1918-IP>:<port>` endpoints when running in Instant LAN HTTP mode while keeping `httpsAddress()` strict and forbidding HTTPS→HTTP downgrades or cross-origin HTTP.
+  * Detect `const SECURE_CONTEXT = globalThis.isSecureContext === true;` at startup in `app.js`.
+  * **Service Worker:** Register `sw.js` only when `SECURE_CONTEXT && 'serviceWorker' in navigator`; in HTTP mode, skip SW registration cleanly without console errors and show sync cache status as *"Online-only (HTTP)"*.
+  * **Pairing:** When `!SECURE_CONTEXT`, disable in-browser camera scanning with a clear inline hint (*point your phone's native Camera app at the Manager's QR code, or paste the pairing link and code below*) and show the **Pairing link / code** form open by default.
+  * **Clipboard:** When direct phone clipboard reading is unavailable in HTTP mode, disable *Send Phone Clipboard*, highlight the **Send Text to PC** box (paste & send in one tap), and explain that automatic 1-tap clipboard reading requires HTTPS.
+  * **Settings Banner:** Show a clean, non-intrusive card in `Settings` when running over HTTP: *"Running in Instant LAN (HTTP) mode. Enable Tailscale HTTPS or DNS HTTPS in the desktop Manager to unlock offline editing, in-app camera QR pairing, and 1-tap clipboard."*
+  * **Desktop + Smartphone Navigation:** Add a persistent desktop sidebar on wide viewports (`>= 1024px`) while preserving the mobile menu on phone/tablet viewports (`< 1024px`).
+- [x] **1.2 Transport-Agnostic `RemoteServer` (HTTP + HTTPS) & Legacy `LAN Web` Retirement (`sources/remote_access.py`, `sources/remote_server.py`, `sources/lan_server.py`, `sources/manager.py`, `sources/ui.html`, installer/updater/uninstaller):**
+  * Extend `remote_access.py` (`http_url()`, `configure()`, `public_settings()`) to support `transport: 'http'` (private RFC1918 IPv4 on `:8766`, no TLS cert required) alongside `transport: 'https'`.
+  * Make `RemoteServer` and `RemoteHandler` in `sources/remote_server.py` transport-agnostic (TLS wrap for `https`, plain TCP for `http`) while enforcing strict private-LAN IPv4 client & server checks, exact `Host` and `Origin` headers, `X-BSM-Remote: 1`, pairing/token auth, and rate limiting.
+  * Retire `lan_auth.py`, `mobile.html`, `documentation/lan_web.md`, the `lan-web` component/tab, and all username/password endpoints; simplify `lan_server.py` into the clean runner for `bazzite-shortcuts-lan.service` (migrating legacy `lan-web` installations seamlessly to `bsm-remote` on upgrade).
+  * Add a 1-click **Instant LAN (HTTP)** enable card in the Desktop Manager's **BSM Remote** tab so users can start `BSM Remote` immediately and pair via QR/link/code.
+- [x] **1.3 Tests, Build & Documentation for Phase 1:**
+  * Update `tests/test_remote.py`, `tests/webkit_manager_smoke.py`, `remote/tests/webkit_smoke.py`, and `remote/tests/model.test.js` to cover Instant LAN HTTP serving, private-IP/Host/Origin/token security invariants, Manager HTTP toggle & upgrade migration, desktop sidebar navigation, and JS `endpointAddress()` / non-secure-context behavior.
+  * Update `documentation/bsm_remote.md`, `documentation/readme.md`, `documentation/maintenance.md`, and `readme.md` in English.
 
 ---
 
@@ -109,7 +116,8 @@ In `v1.4.5`:
 
 | Date | Contributor | Branch / Commit | Summary & Next Step |
 | :--- | :--- | :--- | :--- |
-| 2026-12-07 | Alberto (`AlbiB97`) | `experimental` (from `v1.4.5` `3e5571f`) | Initialized `experimental` branch with `AGENTS.md`, `PLAN.md`, and `.agents/rules/bsm-experimental.md`. Ready to push `experimental` to `origin` and start **Phase 1 (Instant LAN HTTP Mode & Unified BSM Remote UI)**. |
+| 2026-12-07 | Alberto (`AlbiB97`) | `experimental` (from `v1.4.5` `3e5571f`) | Initialized `experimental` branch with `AGENTS.md`, `PLAN.md`, and `.agents/rules/bsm-experimental.md`. |
+| 2026-12-07 | Alberto (`AlbiB97`) | `experimental` (`18cd6bc`, local pending push) | Completed **Phase 1**: retired legacy username/password `LAN Web` (`lan_auth.py`, `mobile.html`, `lan-web`), unified desktop + mobile remote access into token-only `BSM Remote`, added 1-click Instant LAN (HTTP) mode on `:8766` with private RFC1918/Host/Origin enforcement, graceful non-secure-context UI fallbacks & desktop sidebar. All 80 Python tests, 12 JSC model tests, and both WebKitGTK smoke suites pass. **Next:** Phase 2 (1-Click Tailscale HTTPS in `sources/remote_tailscale.py`). |
 
 ---
 
@@ -119,5 +127,5 @@ In `v1.4.5`:
 - [ ] `python3 remote/build.py` and `python3 build_release.py` succeed cleanly on Linux ext4/btrfs with zero working-tree drift.
 - [ ] Verify that neither `AGENTS.md`, `PLAN.md`, nor `.agents/` is included in the `.pyz`, release `.zip`, or the PR/cherry-pick targeting `main`.
 - [ ] Live end-to-end test completed on real hardware (KDE Desktop + Phone browser on Android/iOS).
-- [ ] Documentation (`documentation/bsm_remote.md`, `documentation/lan_web.md`, `changelog.md`) updated in clear English.
+- [ ] Documentation (`documentation/bsm_remote.md`, `changelog.md`) updated in clear English.
 - [ ] Merge/cherry-pick only product commits into `main` **without** `AGENTS.md`, `PLAN.md`, or `.agents/` so `main` stays 100% clean for public end users.
