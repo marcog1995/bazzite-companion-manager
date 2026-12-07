@@ -24,7 +24,7 @@ To avoid merge conflicts while both contributors work in parallel:
 
 | Contributor | Active Scope | Primary Files / Modules |
 | :--- | :--- | :--- |
-| **Alberto (`AlbiB97`)** | **Unified `BSM Remote` (HTTP + Tailscale HTTPS + Auto-DNS HTTPS)** (see `PLAN.md`):<br>1. Retire legacy username/password `LAN Web` and unify remote access into one responsive `BSM Remote` web app (desktop + phone) using token/pairing-link auth only, with Zero-setup Instant LAN (HTTP) mode<br>2. 1-Click Tailscale HTTPS provisioning (`tailscale cert` / `*.ts.net`)<br>3. Automatic private-IP DNS record publishing + DNS Rebinding Protection detector for DuckDNS/deSEC/Cloudflare/DigitalOcean | `sources/remote_tailscale.py` *(new)*,<br>`sources/remote_acme.py`,<br>`sources/remote_access.py`,<br>`sources/remote_server.py`,<br>`sources/lan_server.py`,<br>`remote/public/*`,<br>`tests/test_remote_tailscale.py` *(new)* |
+| **Alberto (`AlbiB97`)** | **Unified `BSM Remote` (HTTP + Tailscale HTTPS + Auto-DNS HTTPS) & Ethernet Wake-on-LAN Panel** *(Phases 1–3 & WoL complete on `experimental`, see `PLAN.md`)*:<br>1. Retired legacy username/password `LAN Web` and unified remote access into one responsive `BSM Remote` web app (desktop + phone) using token/pairing-link auth only, with Zero-setup Instant LAN (HTTP) mode<br>2. 1-Click Tailscale HTTPS provisioning (`tailscale cert` / `*.ts.net`) & guided activation/install<br>3. Automatic private-IP DNS `A` publishing + DNS Rebinding Protection detector + DHCP IP drift sync for DuckDNS/deSEC/Cloudflare/DigitalOcean<br>4. Ethernet Wake-on-LAN MAC display + Copy MAC + enable/restore under Desktop Manager's `BSM Remote` tab | `sources/remote_tailscale.py` *(new)*,<br>`sources/remote_acme.py`,<br>`sources/remote_access.py`,<br>`sources/remote_server.py`,<br>`sources/lan_server.py`,<br>`sources/wake_on_lan.py`,<br>`remote/public/*`,<br>`tests/test_remote_tailscale.py` *(new)*,<br>`tests/test_wake_on_lan.py` |
 | **Mugo (`marcog1995`)** | **Core Architecture, Wake-on-Controller & New Heavy Features** (e.g. Remote Desktop / streaming exploration & stable release curation) | Dedicated new modules + core Manager orchestration |
 
 **Anti-Conflict Rule:** Prefer adding new self-contained modules (such as `sources/remote_tailscale.py`) with minimal, well-isolated hooks in `sources/manager.py` and `sources/ui.html`. Always run `git pull --rebase origin experimental` (and rebase/merge latest `origin/main` when needed) before starting new edits.
@@ -58,6 +58,9 @@ python3 remote/build.py
 # 2. Rebuild and verify the portable .pyz and parent release .zip
 python3 build_release.py
 
-# 3. Run the full unit and packaging test suite (all tests must pass)
+# 3. Run the full JS model, Python unit/packaging, and WebKitGTK smoke suites (all must pass)
+python3 remote/tests/jsc_model.py
 python3 -m unittest discover -s tests -v
+python3 remote/tests/webkit_smoke.py
+python3 tests/webkit_manager_smoke.py
 ```

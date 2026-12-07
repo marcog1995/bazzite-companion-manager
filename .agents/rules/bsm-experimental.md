@@ -11,7 +11,7 @@ description: Automatic AI collaboration workflow for Bazzite Shortcuts Manager o
 
 2. **Read & Continuously Update `PLAN.md` and `AGENTS.md`:**
    * At the start of every task, read **`AGENTS.md`** and **`PLAN.md`**.
-   * **Mandatory Living Plan:** As you complete sub-tasks, discover architectural details, or commit changes on `experimental`, **update the checkboxes, status log, and notes in `PLAN.md`** in the same commit so both Alberto's AI and Mugo's AI always see the exact live state of the project.
+   * **Mandatory Living Plan:** As you complete sub-tasks, discover architectural details, or commit changes on `experimental`, **update the checkboxes, status log, and notes in `PLAN.md`** in a dedicated coordination commit right after each product commit (so product commits stay 100% clean for cherry-picking into `main` while both Alberto's AI and Mugo's AI always see the exact live state of the project).
 
 3. **Strict Separation from Public `main`:**
    * **`main` is the public end-user release branch.**

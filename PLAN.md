@@ -1,6 +1,6 @@
 # Experimental Implementation Plan — Unified `BSM Remote` (Instant LAN HTTP + Tailscale HTTPS + Auto-DNS HTTPS)
 
-> **Status:** In progress on `experimental` (baseline: `v1.4.5`, commit `3e5571f`)  
+> **Status:** Phases 1–3 & Ethernet Wake-on-LAN complete on `experimental` — ready for review & hardware testing (baseline: `v1.4.5`, commit `3e5571f`)  
 > **Owner:** Alberto (`AlbiB97`) in coordination with Mugo (`marcog1995`)  
 > **Goal:** Replace the legacy split `LAN Web` (username/password) + `BSM Remote` (HTTPS-only) setup with **one unified, responsive `BSM Remote` web app** for both **desktop browsers and smartphones**, authenticated **exclusively via pairing links/QR/codes and device tokens** (no username/password), across three progressive transport tiers — without requiring manual router DNS records or paid app stores.
 
@@ -94,25 +94,23 @@ In `v1.4.5`:
 * Keep DuckDNS, deSEC, Cloudflare, and DigitalOcean for users who prefer no Tailscale app on their phone, while **removing the manual router DNS step** for ~80% of home routers and clearly diagnosing *DNS Rebinding Protection* on the remaining ~20% (e.g. Fritz!Box, OpenWrt, pfSense).
 
 ### Implementation Steps
-- [ ] **3.1 Automatic Private-IPv4 DNS `A` Record Publisher (`sources/remote_acme.py`):**
-  * Add `publish_private_ipv4(provider, hostname, token, ipv4)` using Python stdlib `urllib.request` over HTTPS (strict TLS verification, 10s timeout, never logging tokens):
-    * **DuckDNS:** `GET https://www.duckdns.org/update?domains=<label>&token=<token>&ip=<ipv4>` (verify `OK` response).
-    * **deSEC:** `PUT/PATCH https://desec.io/api/v1/domains/<zone>/rrsets/` setting `A` record (`ttl: 60`, `records: [ipv4]`).
-    * **Cloudflare:** Lookup zone & existing `A` record via `https://api.cloudflare.com/client/v4/zones`, create/update `A` record (`proxied: false`, `content: ipv4`, `ttl: 60`).
-    * **DigitalOcean:** Lookup domain & `A` record via `https://api.digitalocean.com/v2/domains`, create/update `A` record (`data: ipv4`, `ttl: 60`).
-  * Call `publish_private_ipv4()` automatically during **Set up HTTPS** (unless the user unchecks *"Automatically point DNS A record to this PC's LAN IP"*) and wait briefly (polling up to ~10s) before verifying resolution.
-- [ ] **3.2 Deterministic DNS Rebinding Protection Detector (`sources/remote_acme.py`):**
-  * If system resolver `local_address(hostname)` fails after publishing `ipv4`:
-    * Query a public DNS resolver directly (e.g. Cloudflare `https://cloudflare-dns.com/dns-query?name=<hostname>&type=A` with `Accept: application/dns-json`, or direct UDP `:53` to `1.1.1.1` / `8.8.8.8`).
-    * **Case A — Public DNS already returns `<ipv4>`, but local resolver returns empty/NXDOMAIN/refused:**
-      * Raise a specific, friendly `SetupError`:
-        *"Your DNS record (`<hostname>` → `<ipv4>`) was configured automatically, but your router is blocking private LAN addresses in public DNS responses (DNS Rebinding Protection, common on Fritz!Box / OpenWrt / pfSense). Add `<hostname>` to your router's DNS Rebinding exceptions (or add a local DNS entry on your router), or use Tailscale HTTPS instead."*
-    * **Case B — Public DNS does not return `<ipv4>` yet:**
-      * Retry briefly for propagation, then report clear DNS propagation / token scope guidance.
-- [ ] **3.3 Automatic LAN IP Drift Sync:**
-  * During `remote_acme` startup/periodic check in `lan_server.py`, if the PC's private LAN IPv4 changed via DHCP and an `acmeProvider` token is stored, automatically update the provider's `A` record and rebind cleanly.
-- [ ] **3.4 Tests for Phase 3:**
-  * Extend `tests/test_remote.py` with mocked provider API responses (DuckDNS, deSEC, Cloudflare, DigitalOcean) and verify both happy-path zero-router setup and exact *DNS Rebinding Protection* detection.
+- [x] **3.1 Automatic Private-IPv4 DNS `A` Record Publisher (`sources/remote_acme.py`):**
+  * Added `publish_private_ipv4(provider, hostname, token, ipv4)` using Python stdlib `urllib.request` over strict-TLS HTTPS (10s timeout, redirects blocked so API tokens can never leak cross-host, local interface ownership verified via `socket.bind`, tokens never logged or exposed in error messages):
+    * **DuckDNS:** `GET https://www.duckdns.org/update?domains=<label>&token=<token>&ip=<ipv4>` (verifies `OK` response).
+    * **deSEC:** Looks up the managed zone & `minimum_ttl` via `GET https://desec.io/api/v1/domains/` and upserts the `A` RRset via `PUT https://desec.io/api/v1/domains/<zone>/rrsets/` (`ttl: max(60, minimum_ttl)`, `records: [ipv4]`).
+    * **Cloudflare:** Looks up zone & existing `A` record via `https://api.cloudflare.com/client/v4/zones`, creates (`POST`) or updates (`PUT`) the single `A` record (`proxied: false`, `content: ipv4`, `ttl: 60`), and refuses to overwrite multiple existing `A` records.
+    * **DigitalOcean:** Looks up domain & `A` record via `https://api.digitalocean.com/v2/domains`, creates (`POST`) or updates (`PUT`) the single `A` record (`data: ipv4`, `ttl: 60`).
+  * Wired into `start_remote_setup()` in `sources/manager.py` and the default-checked *"Automatically point DNS A record to this PC's LAN IP"* checkbox (`#remoteAutoDns`) in `sources/ui.html`, automatically publishing whenever local resolution is not yet pointing to this PC and polling briefly before verifying resolution.
+- [x] **3.2 Deterministic DNS Rebinding Protection Detector (`sources/remote_acme.py`):**
+  * Added `public_ipv4_records(hostname)` (strict-TLS DoH query to `https://cloudflare-dns.com/dns-query` with `https://dns.google/resolve` fallback) and `resolve_or_diagnose(...)`.
+  * **Case A — Public DNS already returns `<ipv4>`, while system resolver fails/mismatches:** Raises an actionable `SetupError` identifying **DNS Rebinding Protection** (Fritz!Box / OpenWrt / pfSense), explaining how to allow `<hostname>` in the router or switch to **Tailscale HTTPS**.
+  * **Case B — Public DNS does not return `<ipv4>` yet (or DoH unreachable):** Reports clear DNS propagation / local DNS guidance.
+- [x] **3.3 Automatic LAN IP Drift Sync (`sources/remote_acme.py`, `sources/remote_server.py`, `sources/lan_server.py`):**
+  * Added `sync_private_ipv4(config, current_ip)` (runs only when `acmeAutoDns` is `True`, `acmeProvider` is configured, and the private LAN IPv4 changed via DHCP; validates private `0o600` stored `dns-token` and guards updates with `installation_lock()`).
+  * Runs at `remote_server.start()` startup and periodically in a background monitor thread (`DNS_SYNC_INTERVAL = 300s`), requesting a clean listener rebind handled seamlessly by the `lan_server.py` loop.
+- [x] **3.4 Tests & Documentation for Phase 3:**
+  * Added 4 comprehensive tests in `tests/test_remote.py` covering all four DNS providers (create/update/error/security guards), all DNS Rebinding Protection & propagation diagnosis cases (including DoH fallback), Manager zero-router setup + rebinding error surfacing, and startup/periodic LAN IP drift sync + server rebind.
+  * Updated `tests/webkit_manager_smoke.py` (`#remoteAutoDns` default-checked verification) and `documentation/bsm_remote.md`.
 
 ---
 
@@ -124,15 +122,20 @@ In `v1.4.5`:
 | 2026-12-07 | Alberto (`AlbiB97`) | `experimental` (`18cd6bc`) | Completed **Phase 1**: retired legacy username/password `LAN Web` (`lan_auth.py`, `mobile.html`, `lan-web`), unified desktop + mobile remote access into token-only `BSM Remote`, added 1-click Instant LAN (HTTP) mode on `:8766` with private RFC1918/Host/Origin enforcement, graceful non-secure-context UI fallbacks & desktop sidebar. All 80 Python tests, 12 JSC model tests, and both WebKitGTK smoke suites pass. |
 | 2026-12-07 | Alberto (`AlbiB97`) | `experimental` (`8b93c9a`) | Completed **Phase 2**: added `sources/remote_tailscale.py` for 1-click Tailscale HTTPS (`*.ts.net` cert provisioning, 30-day unattended auto-renewal, guided Konsole service activation/sign-in & optional `rpm-ostree` Tailscale install), local CGNAT `100.64.0.0/10` bind verification, on-demand `lego` DNS-01 support, Desktop Manager UI card, docs, and `tests/test_remote_tailscale.py`. All 84 Python tests, 12 JSC model tests, and both WebKitGTK smoke suites pass. |
 | 2026-12-07 | Alberto (`AlbiB97`) | `experimental` (`a7621e1`, `5bd1672`) | Fixed two live-upgrade edge cases: gated `remote_tailscale.py` check in `release_manager.inspect_pyz()` at `>= (1, 4, 6)` so installed `v1.4.5` releases upgrade smoothly, and improved `_detect_lan_ip()` in `sources/manager.py` to prefer physical Ethernet/Wi-Fi interfaces over VPN/virtual tunnels (e.g., `proton0`). Verified live Instant LAN HTTP pairing on phone. |
-| 2026-12-07 | Alberto (`AlbiB97`) | `experimental` (`566f7c0`) | **Wake-on-LAN (Ethernet) in Desktop Manager (agreed with Mugo):** Because web browsers cannot send raw UDP broadcast Magic Packets, kept `remote/public/*` clean (no browser WoL button or relay) and added a compact **Wake-on-LAN (Ethernet)** panel inside the Desktop Manager's **BSM Remote** tab (`sources/wake_on_lan.py`, `/api/lan/wake`, `reset_tool.py` cleanup). Displays each active physical Ethernet adapter's **MAC address** with 1-click **Copy MAC** and lets users enable Magic Packet Wake-on-LAN or restore previous NetworkManager/driver settings. All 93 Python tests, 12 JSC model tests, and both WebKitGTK smoke suites pass. **Next:** Phase 3 (Auto-IP DNS-01 publishing & DNS Rebinding Protection detector in `sources/remote_acme.py`). |
+| 2026-12-07 | Alberto (`AlbiB97`) | `experimental` (`566f7c0`) | **Wake-on-LAN (Ethernet) in Desktop Manager (agreed with Mugo):** Because web browsers cannot send raw UDP broadcast Magic Packets, kept `remote/public/*` clean (no browser WoL button or relay) and added a compact **Wake-on-LAN (Ethernet)** panel inside the Desktop Manager's **BSM Remote** tab (`sources/wake_on_lan.py`, `/api/lan/wake`, `reset_tool.py` cleanup). Displays each active physical Ethernet adapter's **MAC address** with 1-click **Copy MAC** and lets users enable Magic Packet Wake-on-LAN or restore previous NetworkManager/driver settings. All 93 Python tests, 12 JSC model tests, and both WebKitGTK smoke suites pass. |
+| 2026-12-07 | Alberto (`AlbiB97`) | `experimental` (`b35b979`) | Completed **Phase 3**: added stdlib HTTPS private-IPv4 DNS `A` record publishing (`DuckDNS`, `deSEC`, `Cloudflare`, `DigitalOcean`), deterministic **DNS Rebinding Protection** detector via Cloudflare/Google DoH, startup + periodic DHCP LAN IP drift sync with clean `lan_server.py` rebind, `#remoteAutoDns` Manager checkbox, docs, and unit/smoke tests. **All 97 Python tests, 12 JSC model tests, and both WebKitGTK smoke suites pass.** Ready for Mugo's review & live hardware testing across Instant LAN HTTP, Tailscale HTTPS, Auto-DNS HTTPS, and Ethernet Wake-on-LAN! |
 
 ---
 
 ## Promotion to `main` Checklist (When Ready for Public Release)
 
-- [ ] All unit tests (`python3 -m unittest discover -s tests -v`) and JS model tests (`remote/tests/`) pass 100%.
-- [ ] `python3 remote/build.py` and `python3 build_release.py` succeed cleanly on Linux ext4/btrfs with zero working-tree drift.
-- [ ] Verify that neither `AGENTS.md`, `PLAN.md`, nor `.agents/` is included in the `.pyz`, release `.zip`, or the PR/cherry-pick targeting `main`.
-- [ ] Live end-to-end test completed on real hardware (KDE Desktop + Phone browser on Android/iOS).
-- [ ] Documentation (`documentation/bsm_remote.md`, `changelog.md`) updated in clear English.
+> **Clean Cherry-Pick Set (Product Commits Only — Zero AI Coordination Files):**  
+> All product changes were deliberately committed separately from `AGENTS.md`, `PLAN.md`, and `.agents/` so `main` stays 100% clean:
+> `18cd6bc` (Phase 1) → `8b93c9a` (Phase 2) → `a7621e1` (1.4.5 upgrade inspectability) → `5bd1672` (VPN-safe LAN IPv4) → `566f7c0` (Ethernet Wake-on-LAN panel) → `b35b979` (Phase 3).
+
+- [x] All unit tests (`python3 -m unittest discover -s tests -v`: 97/97), JS model tests (`python3 remote/tests/jsc_model.py`: 12/12), and WebKitGTK smoke suites (`remote/tests/webkit_smoke.py` + `tests/webkit_manager_smoke.py`) pass 100%.
+- [x] `python3 remote/build.py` and `python3 build_release.py` succeed cleanly on Linux ext4/btrfs with zero working-tree drift.
+- [x] Verified that neither `AGENTS.md`, `PLAN.md`, nor `.agents/` is included in the `.pyz` or release `.zip`.
+- [ ] Live end-to-end verification completed across all modes on real hardware (Instant LAN HTTP verified on Android; Tailscale HTTPS + Auto-DNS HTTPS pending live sign-in/domain test and Mugo's review).
+- [ ] Bump release version (e.g. `1.4.6`) and update `changelog.md` in clear English before promoting to `main`.
 - [ ] Merge/cherry-pick only product commits into `main` **without** `AGENTS.md`, `PLAN.md`, or `.agents/` so `main` stays 100% clean for public end users.
