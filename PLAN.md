@@ -61,30 +61,30 @@ In `v1.4.5`:
 * Also make `lego` strictly on-demand for DNS-01 HTTPS (Phase 3) instead of requiring it on initial `bsm-remote` installation, so Instant LAN (HTTP) and Tailscale HTTPS require zero `rpm-ostree` layering or reboots.
 
 ### Implementation Steps
-- [ ] **2.1 Create Isolated Module `sources/remote_tailscale.py`:**
+- [x] **2.1 Create Isolated Module `sources/remote_tailscale.py`:**
   * `status()` (read-only, fast, stdlib-only):
     * Locate `/usr/bin/tailscale` (`shutil.which('tailscale')`) and check `systemctl is-active tailscaled.service`.
     * Run `tailscale status --json` (with 4s timeout, `stdin=DEVNULL`).
     * Parse `BackendState` (`Running`, `NeedsLogin`, `Stopped`), `Self.DNSName` (strip trailing dot, e.g. `bazzite.tail1234.ts.net`), `TailscaleIPs` (extract `100.x.y.z` IPv4 in `100.64.0.0/10`), and `CertDomains`.
-    * Return structured readiness state (`ready`, `needs_login`, `stopped`, `https_disabled`, `missing`) with clear, actionable English guidance.
+    * Return structured readiness state (`ready`, `needs_login`, `stopped`, `https_disabled`, `missing`, `restart`) with clear, actionable English guidance.
   * **Guided Tailscale Install / Activation & Login (if user selects Tailscale HTTPS):**
     * If `tailscaled.service` is stopped/disabled (default on fresh Bazzite) or `NeedsLogin`: offer a 1-click **Enable & Sign In to Tailscale** action that runs in Konsole (`sudo systemctl enable --now tailscaled.service && sudo tailscale up --operator=$USER`), showing the official Tailscale browser login link/QR and granting non-root operator permission for unattended cert renewals.
     * If `/usr/bin/tailscale` is missing (non-standard host image): offer explicit installation via `host_dependencies` (`rpm-ostree install tailscale`, tracked in the owned-dependencies ledger so Uninstall can clean it up if opted in).
   * `provision()`:
     * Validate `DNSName` (`*.ts.net`) and Tailscale IPv4 ownership on a local interface.
-    * Obtain certificate and private key via `tailscale cert --cert-file ... --key-file ... <fqdn>` (unattended once `--operator=$USER` is active, or via Konsole elevation if needed).
+    * Obtain certificate and private key via `tailscale cert --cert-file ... --key-file ... <fqdn>` (unattended once `--operator=$USER` is active, or prompting 1-click operator setup in Konsole if needed).
     * Combine and atomically publish `server.pem` (`0o600`) inside `~/.config/bazzite-shortcuts-manager/remote-tailscale/<fqdn>/server.pem`, verified with `access.tls_context()` and `openssl verify -verify_hostname <fqdn>`, matching `remote_acme._publish_certificate()`.
   * `renew(config)`:
     * Check certificate expiry (`openssl x509 -checkend` 30-day window) and renew automatically when `operator` permission is active.
-- [ ] **2.2 Bind & Network Scope Support (`sources/remote_access.py`, `sources/remote_server.py`):**
+- [x] **2.2 Bind & Network Scope Support (`sources/remote_access.py`, `sources/remote_server.py`):**
   * Allow `100.64.0.0/10` (Tailscale CGNAT space) in `remote_access.py` **only when** the IP address belongs to a local interface on this PC (verified via `socket.bind((addr, 0))`) and Tailscale mode is selected.
-  * Support listening on the Tailscale IPv4 (and optionally the local LAN IPv4 if split-horizon / dual-bind is active) so paired phones connect seamlessly both on home Wi-Fi and over 4G/5G away from home.
-- [ ] **2.3 Desktop UI Integration (`sources/manager.py`, `sources/ui.html`, `documentation/bsm_remote.md`):**
+  * Listen on the verified Tailscale IPv4 and automatically renew Tailscale certificates in `remote_server.py` so paired devices connect seamlessly on home Wi-Fi and over 4G/5G away from home.
+- [x] **2.3 Desktop UI Integration (`sources/manager.py`, `sources/ui.html`, `documentation/bsm_remote.md`):**
   * In **BSM Remote → HTTPS Setup**, add a compact **Tailscale HTTPS (Recommended — No Router or DNS Token Needed)** card above the DNS-01 provider form:
-    * Shows detected Tailscale hostname (`https://<machine>.<tailnet>.ts.net:8766`), current status, and a single **Enable Tailscale HTTPS** button.
-  * Register `remote_tailscale.py` in `canonical_pyz_paths.json`, `install-components.py` (`setup_shared_backend`), and `release_manager.py`.
-- [ ] **2.4 Tests for Phase 2:**
-  * Add `tests/test_remote_tailscale.py` mocking `tailscale status --json` across all states (`Running` with `CertDomains`, `Stopped`, `NeedsLogin`, `CertDomains` empty, cert issuance, atomic `server.pem` verification, and 30-day auto-renewal).
+    * Shows detected Tailscale hostname (`https://<machine>.<tailnet>.ts.net:8766/`), live status badge, contextual install/sign-in/operator/console actions, and a single **Enable Tailscale HTTPS** button.
+  * Register `remote_tailscale.py` in `canonical_pyz_paths.json`, `install-components.py` (`setup_shared_backend`), `selective_uninstall.py`, `host_dependencies.py` (with on-demand `lego` & `tailscale`), and `release_manager.py`.
+- [x] **2.4 Tests for Phase 2:**
+  * Add `tests/test_remote_tailscale.py` mocking `tailscale status --json` across all states (`missing`, `restart`, `stopped`, `needs_login`, `https_disabled`, `ready`), `OperatorRequiredError`, cert issuance, atomic `server.pem` verification, 30-day auto-renewal, CGNAT bind enforcement, Manager API endpoints, and `.pyz` packaging checks.
 
 ---
 
@@ -121,7 +121,8 @@ In `v1.4.5`:
 | Date | Contributor | Branch / Commit | Summary & Next Step |
 | :--- | :--- | :--- | :--- |
 | 2026-12-07 | Alberto (`AlbiB97`) | `experimental` (from `v1.4.5` `3e5571f`) | Initialized `experimental` branch with `AGENTS.md`, `PLAN.md`, and `.agents/rules/bsm-experimental.md`. |
-| 2026-12-07 | Alberto (`AlbiB97`) | `experimental` (`18cd6bc`, local pending push) | Completed **Phase 1**: retired legacy username/password `LAN Web` (`lan_auth.py`, `mobile.html`, `lan-web`), unified desktop + mobile remote access into token-only `BSM Remote`, added 1-click Instant LAN (HTTP) mode on `:8766` with private RFC1918/Host/Origin enforcement, graceful non-secure-context UI fallbacks & desktop sidebar. All 80 Python tests, 12 JSC model tests, and both WebKitGTK smoke suites pass. **Next:** Phase 2 (1-Click Tailscale HTTPS in `sources/remote_tailscale.py`). |
+| 2026-12-07 | Alberto (`AlbiB97`) | `experimental` (`18cd6bc`) | Completed **Phase 1**: retired legacy username/password `LAN Web` (`lan_auth.py`, `mobile.html`, `lan-web`), unified desktop + mobile remote access into token-only `BSM Remote`, added 1-click Instant LAN (HTTP) mode on `:8766` with private RFC1918/Host/Origin enforcement, graceful non-secure-context UI fallbacks & desktop sidebar. All 80 Python tests, 12 JSC model tests, and both WebKitGTK smoke suites pass. |
+| 2026-12-07 | Alberto (`AlbiB97`) | `experimental` (`8b93c9a`) | Completed **Phase 2**: added `sources/remote_tailscale.py` for 1-click Tailscale HTTPS (`*.ts.net` cert provisioning, 30-day unattended auto-renewal, guided Konsole service activation/sign-in & optional `rpm-ostree` Tailscale install), local CGNAT `100.64.0.0/10` bind verification, on-demand `lego` DNS-01 support, Desktop Manager UI card, docs, and `tests/test_remote_tailscale.py`. All 84 Python tests, 12 JSC model tests, and both WebKitGTK smoke suites pass. Pushed `experimental` to `origin`. **Next:** Phase 3 (Auto-IP DNS-01 publishing & DNS Rebinding Protection detector in `sources/remote_acme.py`). |
 
 ---
 
