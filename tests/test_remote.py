@@ -705,6 +705,23 @@ class RemoteTests(unittest.TestCase):
             self.assertTrue(result['config']['enabled'])
             systemd.assert_any_call(['systemctl','--user','enable','--now',access.UNIT],12)
 
+    def test_detect_lan_ip_ignores_vpn_point_to_point_tunnels(self):
+        sample = json.dumps([
+            {'ifname': 'proton0', 'flags': ['POINTOPOINT', 'NOARP', 'UP', 'LOWER_UP'],
+             'operstate': 'UNKNOWN',
+             'addr_info': [{'family': 'inet', 'local': '10.2.0.2', 'prefixlen': 32}]},
+            {'ifname': 'docker0', 'flags': ['BROADCAST', 'MULTICAST', 'UP'],
+             'operstate': 'UP',
+             'addr_info': [{'family': 'inet', 'local': '172.17.0.1', 'prefixlen': 16}]},
+            {'ifname': 'enp37s0', 'flags': ['BROADCAST', 'MULTICAST', 'UP', 'LOWER_UP'],
+             'operstate': 'UP',
+             'addr_info': [{'family': 'inet', 'local': '192.168.1.12', 'prefixlen': 24}]},
+        ])
+        with patch.object(self.manager.shutil, 'which', return_value='/usr/sbin/ip'), \
+             patch.object(self.manager.subprocess, 'run',
+                          return_value=subprocess.CompletedProcess([], 0, stdout=sample)):
+            self.assertEqual(self.manager._detect_lan_ip(), '192.168.1.12')
+
     def test_certificate_setup_checks_provider_and_local_address(self):
         acme = self.acme
         request = {'provider':'duckdns','hostname':'PC.DuckDNS.org.','token':'fixture-api-token-123','confirmed':True}

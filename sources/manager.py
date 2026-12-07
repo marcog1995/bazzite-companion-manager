@@ -160,14 +160,52 @@ def display_manager_installed():
     return marker.is_file() and not marker.is_symlink()
 
 
+_VIRTUAL_IFACE_PREFIXES = (
+    'lo', 'proton', 'wg', 'tun', 'tap', 'tailscale', 'docker', 'br-', 'virbr',
+    'veth', 'podman', 'cni', 'flannel', 'kube', 'ipv6leak', 'zt', 'ham', 'utun',
+)
+
+
 def _detect_lan_ip():
-    """Best-effort local IPv4 address for BSM Remote status; sends no traffic."""
+    """Best-effort private LAN IPv4 address, preferring physical Ethernet/Wi-Fi over VPN tunnels."""
+    import remote_access
     import socket
+
+    candidates = []
+    ip_cmd = shutil.which('ip')
+    if ip_cmd:
+        try:
+            proc = subprocess.run([ip_cmd, '-j', '-4', 'addr', 'show', 'up', 'scope', 'global'],
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2)
+            if proc.returncode == 0:
+                for iface in json.loads(proc.stdout):
+                    if not isinstance(iface, dict):
+                        continue
+                    name = str(iface.get('ifname') or '')
+                    flags = set(iface.get('flags') or ())
+                    if 'LOOPBACK' in flags or 'POINTOPOINT' in flags or name.startswith(_VIRTUAL_IFACE_PREFIXES):
+                        continue
+                    has_device = (Path('/sys/class/net') / name / 'device').exists()
+                    oper_up = str(iface.get('operstate') or '').upper() == 'UP'
+                    for addr in iface.get('addr_info') or ():
+                        if addr.get('family') != 'inet':
+                            continue
+                        local = str(addr.get('local') or '')
+                        prefix = int(addr.get('prefixlen') or 32)
+                        if prefix >= 32 or not remote_access.private_ipv4(local):
+                            continue
+                        score = (2 if has_device else 0) + (1 if oper_up else 0) + (1 if 'BROADCAST' in flags else 0)
+                        candidates.append((score, local))
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+            pass
+    if candidates:
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return candidates[0][1]
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.connect(('10.255.255.255', 1))
             ip = sock.getsockname()[0]
-            if ip and not ip.startswith('127.'):
+            if ip and remote_access.private_ipv4(ip):
                 return ip
     except OSError:
         pass
