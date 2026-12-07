@@ -57,18 +57,22 @@ In `v1.4.5`:
 ## Phase 2 — 1-Click Tailscale HTTPS (`sources/remote_tailscale.py`)
 
 ### Objectives
-* Use `/usr/bin/tailscale` — **preinstalled on every Bazzite image** — to provision and renew real Let's Encrypt TLS certificates for the PC's `*.ts.net` MagicDNS hostname **without `rpm-ostree install lego`, without rebooting Bazzite, and without router configuration**.
+* Use `/usr/bin/tailscale` — **preinstalled natively on every Bazzite image** (verified: `tailscale` + `tailscaled` are in the base image, though `tailscaled.service` is `disabled`/`inactive` by default) — to handle **end-to-end Tailscale activation, sign-in, and Let's Encrypt TLS certificate provisioning/renewal** for the PC's `*.ts.net` MagicDNS hostname **without `rpm-ostree install lego`, without rebooting Bazzite, and without router configuration**.
+* Also make `lego` strictly on-demand for DNS-01 HTTPS (Phase 3) instead of requiring it on initial `bsm-remote` installation, so Instant LAN (HTTP) and Tailscale HTTPS require zero `rpm-ostree` layering or reboots.
 
 ### Implementation Steps
 - [ ] **2.1 Create Isolated Module `sources/remote_tailscale.py`:**
   * `status()` (read-only, fast, stdlib-only):
-    * Locate `/usr/bin/tailscale` (`shutil.which('tailscale')`).
+    * Locate `/usr/bin/tailscale` (`shutil.which('tailscale')`) and check `systemctl is-active tailscaled.service`.
     * Run `tailscale status --json` (with 4s timeout, `stdin=DEVNULL`).
     * Parse `BackendState` (`Running`, `NeedsLogin`, `Stopped`), `Self.DNSName` (strip trailing dot, e.g. `bazzite.tail1234.ts.net`), `TailscaleIPs` (extract `100.x.y.z` IPv4 in `100.64.0.0/10`), and `CertDomains`.
     * Return structured readiness state (`ready`, `needs_login`, `stopped`, `https_disabled`, `missing`) with clear, actionable English guidance.
+  * **Guided Tailscale Install / Activation & Login (if user selects Tailscale HTTPS):**
+    * If `tailscaled.service` is stopped/disabled (default on fresh Bazzite) or `NeedsLogin`: offer a 1-click **Enable & Sign In to Tailscale** action that runs in Konsole (`sudo systemctl enable --now tailscaled.service && sudo tailscale up --operator=$USER`), showing the official Tailscale browser login link/QR and granting non-root operator permission for unattended cert renewals.
+    * If `/usr/bin/tailscale` is missing (non-standard host image): offer explicit installation via `host_dependencies` (`rpm-ostree install tailscale`, tracked in the owned-dependencies ledger so Uninstall can clean it up if opted in).
   * `provision()`:
     * Validate `DNSName` (`*.ts.net`) and Tailscale IPv4 ownership on a local interface.
-    * Obtain certificate and private key via `tailscale cert --cert-file ... --key-file ... <fqdn>` (using Konsole/polkit/sudo elevation only if `tailscaled` requires operator permission, or configuring `tailscale set --operator=$USER` once during interactive setup so background renewals run completely unattended without root!).
+    * Obtain certificate and private key via `tailscale cert --cert-file ... --key-file ... <fqdn>` (unattended once `--operator=$USER` is active, or via Konsole elevation if needed).
     * Combine and atomically publish `server.pem` (`0o600`) inside `~/.config/bazzite-shortcuts-manager/remote-tailscale/<fqdn>/server.pem`, verified with `access.tls_context()` and `openssl verify -verify_hostname <fqdn>`, matching `remote_acme._publish_certificate()`.
   * `renew(config)`:
     * Check certificate expiry (`openssl x509 -checkend` 30-day window) and renew automatically when `operator` permission is active.
