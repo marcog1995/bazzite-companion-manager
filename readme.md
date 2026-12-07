@@ -8,7 +8,7 @@ Install **BSM Remote** from **Optional interfaces** to edit shortcuts and contro
 
 Select **Remote Desktop Streaming** to add an in-app Sunshine and WebRTC viewer for approved devices on your local network. [Remote Desktop Streaming guide](documentation/remote_desktop.md)
 
-Wake compatible PCs from suspend with a controller. [Wake-on-Controller](documentation/controllers.md#wake-on-controller)
+Wake compatible PCs from suspend with a controller or configure Magic Packet wake for Ethernet in the desktop Manager. [Wake-on-Controller](documentation/controllers.md#wake-on-controller) · [Wake-on-LAN](documentation/bsm_remote.md#wake-on-lan-ethernet)
 
 ## Start in Desktop Mode
 

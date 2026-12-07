@@ -27,7 +27,7 @@ The update refreshes the KDE app and installed components and keeps your setting
 
 After updating an installed BSM Remote, reopen the phone app and select **Settings → Install update** when offered. Your pairings and saved local edits remain available. [BSM Remote guide](bsm_remote.md)
 
-The update replaces the earlier browser editor with BSM Remote. An existing HTTPS configuration and compatible paired devices are carried over. Users of the previous password-based browser login pair from the Manager using a device token.
+The update replaces the earlier browser editor with BSM Remote. An existing HTTPS configuration and compatible paired devices are carried over. Users of the previous password-based browser login pair from the Manager using a device token. When upgrading the earlier experimental build that issued the same kind of device token on HTTP and HTTPS, create a new pairing for those devices. The unified backend can preserve tokens that already record their connection scope. The previous experimental HTTP URL keeps its port on the same LAN address.
 
 ## Remove
 
@@ -35,7 +35,7 @@ Select component checkboxes and choose **Uninstall selected components**. Use **
 
 Under **Cleanup & Restore**, choose **Reset Components** to remove managed components and settings but keep the KDE application, or **Uninstall Everything** to remove the application and managed files as well. These operations require confirmation and do not remove unrelated applications, Steam, KDE or Decky Loader.
 
-Removing **Controllers**, resetting components or uninstalling the Manager restores managed wake settings and removes its USB wake rules. A full uninstall continues with independent cleanup if a controller, service or package cannot be removed. The operation log lists anything kept for retry. Reopen the release package to retry after resolving the reported issue.
+Removing **Controllers**, resetting components or uninstalling the Manager restores managed controller wake settings and removes its USB wake rules. Removing **BSM Remote**, resetting components or uninstalling the Manager also restores the Ethernet wake settings it changed. A full uninstall continues with independent cleanup if a controller, service or package cannot be removed. The operation log lists anything kept for retry. Reopen the release package to retry after resolving the reported issue.
 
 ### Remove Installed Dependencies and External Services
 

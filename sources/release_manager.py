@@ -18,7 +18,7 @@ import stat
 import tempfile
 import zipfile
 
-VERSION = '1.6.8'
+VERSION = '1.7.0'
 CHANNEL = 'stable'
 APP_ID = 'org.bazzite.ShortcutsManager'
 APP_DIR = Path.home()/'.local/opt/bazzite-shortcuts-manager'
@@ -206,6 +206,8 @@ def inspect_pyz(pyz):
             if version_tuple(version)>=(1,1,4):
                 if not {'remote_access.py','remote_server.py','remote_sync.py'}.issubset(names):
                     raise ValueError('Missing BSM Remote integration files')
+            if version_tuple(version)>=(1,7,0) and 'wake_on_lan.py' not in names:
+                raise ValueError('Missing Ethernet Wake-on-LAN helper')
             if version_tuple(version)>=(1,5,0) and 'remote_desktop.py' not in names:
                 raise ValueError('Missing Remote Desktop Streaming integration')
             if version_tuple(version)>=(1,6,4) and 'remote_layout.py' not in names:

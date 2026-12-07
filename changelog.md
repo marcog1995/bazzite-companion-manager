@@ -1,5 +1,13 @@
 # Release notes
 
+## 1.7.0 — Experimental integration
+
+- Combine the experimental connection and Ethernet wake work by AlbiB97 with the 1.6.8 Manager and Remote Desktop Streaming.
+- Add native Tailscale HTTPS certificate provisioning and renewal for new setups. Existing BSM Serve addresses retain their connection and device authorization.
+- Diagnose mismatches between public and local DNS. Keep private IPv4 publishing, LAN address updates and automatic certificate renewal through the selected provider.
+- Add the Ethernet MAC and Wake-on-LAN controls to the desktop Manager. Restore the earlier settings during removal or reset.
+- Keep the token-only BSM Remote interface, QR photo scanner, streaming permission and automatic display recovery. The legacy experimental HTTP origin keeps its port when upgraded on the same address.
+
 ## 1.6.8
 
 - Fix standalone full and selective uninstall with Remote Desktop installed. Show the final cleanup result in the Manager.

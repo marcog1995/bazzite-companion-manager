@@ -31,17 +31,19 @@ class BackendPackagingTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,error):
                     release_manager.inspect_pyz(candidate)
 
-    def test_release_requires_controller_wake_helper(self):
+    def test_release_requires_both_wake_helpers(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         archive = build_pyz(current_version(), directory)
-        candidate = directory / 'missing-wake-helper.pyz'
-        with ZipFile(archive) as source, ZipFile(candidate, 'w') as package:
-            self.assertIn('wake_on_lan.py', source.namelist())
-            for member in source.infolist():
-                if member.filename != 'wake_on_controller.py':
-                    package.writestr(member, source.read(member))
-        with self.assertRaisesRegex(ValueError, 'Missing Wake-on-Controller'):
-            release_manager.inspect_pyz(candidate)
+        for helper, label in (('wake_on_controller.py','Wake-on-Controller'),('wake_on_lan.py','Wake-on-LAN')):
+            with self.subTest(helper=helper):
+                candidate = directory / ('missing-'+helper+'.pyz')
+                with ZipFile(archive) as source, ZipFile(candidate, 'w') as package:
+                    self.assertIn(helper,source.namelist())
+                    for member in source.infolist():
+                        if member.filename != helper:
+                            package.writestr(member,source.read(member))
+                with self.assertRaisesRegex(ValueError,'Missing.*'+label):
+                    release_manager.inspect_pyz(candidate)
 
     def test_zip_launcher_uses_extracted_wake_helper(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))

@@ -237,6 +237,58 @@ class RemoteDesktopTests(unittest.TestCase):
                 self.assertIsNone(self.sessions.current)
                 self.assertTrue(path.is_file())
 
+    def test_twenty_stream_cycles_recover_layout_across_connection_modes(self):
+        self.config['managed'] = True
+        self.sessions.inventory = lambda: {'connected':[
+            {'enabled':True,'output':'DP-1','primary':True,'mode':'1920x1080@60'}]}
+        layout = self.sessions.layout = Mock()
+        original = b'original layout'
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/'journal'
+            def apply(selection, _):
+                if selection != 'current':
+                    path.write_bytes(original)
+                return ''
+            layout.apply.side_effect = apply
+            def restore(release_capture):
+                release_capture()
+                self.assertEqual(path.read_bytes(),original)
+                path.unlink()
+                return True
+            layout.restore.side_effect = restore
+            with patch.object(desktop.remote_layout,'journal_path',return_value=path):
+                previous = None
+                for cycle in range(20):
+                    config = ('adaptive','profile','current')[cycle%3]
+                    mode = ('https','tailscale','http')[(cycle//3)%3]
+                    bind, peer, endpoint = {
+                        'https':('192.168.10.2','192.168.10.3','https://pc.example.test'),
+                        'tailscale':('100.100.10.2','100.100.10.3','https://pc.fixture.ts.net:8766'),
+                        'http':('192.168.10.2','192.168.10.3','http://192.168.10.2:8765'),
+                    }[mode]
+                    self.remote.update(mode=mode,bind=bind,endpoint=endpoint,origin=endpoint,prefix=24)
+                    data = {**self.preset,'configuration':config,'profile':'Fixture'}
+                    with self.subTest(cycle=cycle,mode=mode,configuration=config):
+                        if cycle%5 == 4:
+                            with patch.object(desktop,'start_bridge',side_effect=ValueError('bridge failed')), \
+                                    self.assertRaisesRegex(ValueError,'bridge failed'):
+                                self.sessions.begin('device',peer,data)
+                        else:
+                            reply,_ = self.sessions.begin('device',peer,data)
+                            self.assertEqual(path.exists(),config != 'current')
+                            if previous is not None:
+                                self.sessions.end('device',previous)
+                                self.assertIsNotNone(self.sessions.current)
+                            previous = reply['lease']
+                            if cycle%5 == 3:
+                                self.sessions.close()
+                                self.sessions = desktop.Sessions(self.remote,self.sessions.inventory,layout)
+                                self.addCleanup(self.sessions.close)
+                            else:
+                                self.sessions.end('device',previous)
+                        self.assertIsNone(self.sessions.current)
+                        self.assertFalse(path.exists())
+
     def test_tailnet_peer_and_media_candidates_are_separate_from_https_proxy(self):
         config = {**self.remote,'mode':'tailscale','bind':'100.100.10.2',
                   'endpoint':'https://pc.fixture.ts.net:8443','origin':'https://pc.fixture.ts.net:8443'}

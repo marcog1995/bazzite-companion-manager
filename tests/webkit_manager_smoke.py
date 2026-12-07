@@ -33,6 +33,11 @@ window.fetch = async (path, opts = {}) => {
   }
   if (path === '/api/install/job?token=fixture-job')
     return Response.json({finished:true,success:true,output:'FULL UNINSTALL COMPLETE'});
+  if (path === '/api/lan/wake') {
+    if (opts.body) return Response.json({message:'Ethernet wake setting saved.'});
+    return Response.json({adapters:[{id:'profile-fixture',interface:'Ethernet fixture',
+      mac:'02:00:00:00:00:01',state:'System default',canEnable:true}],diagnostics:[]});
+  }
   if (path === '/api/controller/wake') return Response.json({
     sessionSwitch:{enabled:true,available:true,canTest:true},
     sleep:{states:['mem'],modes:['deep'],active:'deep'},diagnostics:[],packages:[],
@@ -120,6 +125,10 @@ def exercise(html, origin, width):
     leave = "document.querySelector('[data-tab=overview]').click();return true;"
     run(open_remote)
     wait_for(lambda: run("return document.querySelector('#remoteInvite').disabled") == 'false')
+    wait_for(lambda: run("return document.querySelector('#lanWakeAdapters code')?.textContent") == '02:00:00:00:00:01')
+    run("document.querySelector('[data-lan-wake-action=enable]').click();return true;")
+    wait_for(lambda: 'Ethernet wake setting saved' in run("return document.querySelector('#lanWakeMessage').textContent"))
+
     run("""
       remoteMode='http';
       await refreshRemote();

@@ -1,0 +1,51 @@
+# AI Collaboration & Branch Guidelines (Experimental)
+
+> **Living document rule.** Read this file and `PLAN.md` before editing. Every significant change that affects these documents must update both in the same milestone. Update the plan's checkboxes, status log, technical decisions, test results and next steps.
+>
+> **Release rule.** Keep `AGENTS.md`, `PLAN.md` and `.agents/` on collaboration branches and out of packages and the public stable branch.
+
+## 1. Repository & Branch Policy
+
+- Canonical repository: `https://github.com/marcog1995/bazzite-shortcuts-manager`.
+- `experimental` coordinates Alberto (`AlbiB97`) and Mugo (`marcog1995`). `experimental-integration` is the local integration branch for review and manual acceptance. Confirm the remote URL and target ref before fetching or publishing. The repository may have other remotes.
+- Review status, preserve uncommitted changes and use a separate worktree for an integration. Keep commits scoped to product work or coordination. Publish or update shared branches only when the user requests it.
+- Public releases use the repository's verified stable workflow. Keep local ZIP archives and package backups outside Git. Build on a native case-sensitive filesystem so mixed-case assets and integrity checks work.
+
+## 2. Active Work Partition & Architecture
+
+| Area | Shared implementation |
+| --- | --- |
+| Manager, Decky and inputs (Mugo) | `sources/manager.py` and `sources/ui.html` are the native entry points. Controller, SSH, hotkeys and actions use the matching `sources/bazzite-complete/` toolkit modules. The Decky plugin lives in `sources/decky/` and uses the installed Manager backend. |
+| Web app and pairing (shared) | `remote/public/` is the responsive browser/PWA frontend. `remote_server.py` owns the HTTP API, static files and same-origin viewer routes. `remote_access.py` owns listener settings, QR pairing, device scopes and revocation. `remote_sync.py` owns shared revisions and synchronization. |
+| Networking, DNS and Wake-on-LAN (AlbiB97) | Keep connection checks in `remote_access.py`, tailnet activation and certificate management in `remote_tailscale.py`, provider record updates in `remote_dns.py`, and DNS-01 setup and renewal in `remote_acme.py`. `wake_on_lan.py` manages wired Ethernet wake through NetworkManager. `wake_on_controller.py` manages a separate controller wake path. |
+| Streaming and display recovery (Mugo) | `remote_desktop.py` owns the pinned Sunshine/Moonlight bridge, capture, WebRTC signaling/media policy and scoped viewing lease. `remote_layout.py` and `display_discovery.py` share KDE display handling and a durable journal. The viewer, native keyboard and audio modules live in `remote/public/`. |
+| Packaging and installation (shared) | `canonical_pyz_paths.json`, `build_release.py` and `release_manager.py` define packaged assets and integrity rules. `install_selected.py` and the toolkit installer own installation and rollback. `update_install.py`, `selective_uninstall.py`, `reset_tool.py` and `host_dependencies.py` own coordinated updates and cleanup. |
+
+Prefer self-contained modules with small hooks in the Manager. Reuse the existing actions, services, profiles, display backend, installer and sync model. Update Decky, PWA and package validation with changes to shared resources. Track user-configured external dependencies separately from those installed by the Manager.
+
+## 3. Mandatory Technical & Security Invariants
+
+1. **English and Linux runtime.** Keep code, comments, UI, errors, docs and Git commit messages in English. Use Python's standard library and existing Bazzite tools. Build assets locally and preserve license notices and pinned verified third-party archives.
+2. **Single BSM Remote listener.** Local HTTP binds to an active trusted LAN interface. Local HTTPS uses the trusted configured certificate. New Tailscale setups bind their TLS listener to the verified tailnet IPv4. Existing BSM Serve configurations retain their origin and forward only through the private owned route. Keep auth, Host, Origin, peer checks, rate limits and authorization on the shared server across these modes.
+3. **Pairing and data.** Use random one-time QR/link invitations and hashed per-device tokens. Preserve HTTP/HTTPS scope separation, revocation, per-device streaming permission and the limited viewer cookie. Store credentials and journals atomically with private permissions. Exclude credentials, photos, typed text, clipboard content and pairing links from logs, backups and debugging traces. Use structured subprocess argument lists.
+4. **Tailscale and DNS.** Verify tailnet status and local bind ownership. Preserve other Serve configurations and existing operator settings. Avoid Funnel, router changes, UPnP and public listeners. DNS providers receive an explicitly selected local IPv4 and a least-privilege token. Diagnose resolver mismatches with no credential forwarding.
+5. **Streaming lifecycle.** Keep streaming on the authenticated same-origin viewer. WebRTC UDP still requires a direct trusted route. Retain the single physical viewing lease, token revalidation and network-specific client checks. Keep reused Sunshine settings and other user-installed applications intact.
+6. **Display and audio recovery.** Write and verify the original layout journal before changing a display. Wait for capture shutdown, serialize concurrent changes, reread the physical state, and keep the journal until recovery is verified. Preserve intentional local edits. Current Configuration and unsupported display sessions leave the physical layout alone. Restore audio routing only when BSM still owns that change.
+7. **Ethernet and uninstall.** Ethernet wake is a desktop-only configuration and restoration workflow for physical wired adapters. Preserve NetworkManager and driver settings outside BSM ownership. Use the existing uninstall planning and ownership ledger. Keep recovery records when authorized cleanup cannot finish so a retry remains possible.
+
+## 4. Verification Checklist
+
+Run these checks on the integration branch before packaging or proposing a public release:
+
+```bash
+python3 remote/build.py
+python3 remote/tests/jsc_model.py
+python3 -m unittest discover -s tests -v
+python3 remote/tests/webkit_smoke.py
+python3 tests/webkit_manager_smoke.py
+python3 build_release.py
+```
+
+With a headless graphical environment, run each WebKitGTK suite using `env -u WAYLAND_DISPLAY GDK_BACKEND=x11 xvfb-run -a`. Rebuild the PWA after changes to its sources or bundled guide. Bump Manager, Decky and PWA together using `python3 build_release.py --version X.Y.Z`. Verify the ZIP and PYZ, ensure collaboration files are excluded, and identify local integration ZIPs by the `-experimental-integration` filename. Local integration artifacts use the installer's existing stable channel metadata and payload format. The filename marks them for experimental review.
+
+Use isolated accounts or test systems for service installation, display changes, external DNS and certificates. A fixture verifies only the behavior it exercises. Record physical devices, browser versions, graphical sessions and network modes tested in `PLAN.md`. Describe omissions and open work in both the plan and the relevant product guide.

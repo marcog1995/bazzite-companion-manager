@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
-import {KINDS, merge, mergeDisplayEdit, equal, backup, importBackup, validateConfig, request, httpsAddress} from '../public/model.js';
+import {KINDS, merge, mergeDisplayEdit, equal, backup, importBackup, validateConfig, request, httpsAddress, connectionAddress} from '../public/model.js';
 import {referencePDF} from '../public/pdf.js';
 import '../public/display-layout.js';
 
@@ -127,6 +127,19 @@ test('enforces HTTPS origins and handles authentication or version rejection', a
     ({ok:false,status:401,json:async () => ({error:'revoked'})})),{status:401});
   await assert.rejects(() => request(pc,'status',undefined,async () =>
     ({ok:true,status:200,json:async () => ({protocol:9})})),{status:426});
+});
+
+test('limits Local HTTP to the current app origin and rejects paths and credentials', () => {
+  const local = 'http://192.168.10.2:8765';
+  assert.equal(connectionAddress(local,local),local);
+  assert.equal(connectionAddress('https://pc.example.org:8766',local),'https://pc.example.org:8766');
+  for (const [url, origin] of [
+    [local, 'https://pc.example.org:8766'],
+    [local, 'http://192.168.10.3:8765'],
+    [local+'/other', local],
+    [local+'?other', local],
+    ['http://name@192.168.10.2:8765',local],
+  ]) assert.throws(() => connectionAddress(url,origin));
 });
 
 test('builds a searchable PDF with controller vectors and correct cross-reference positions', () => {

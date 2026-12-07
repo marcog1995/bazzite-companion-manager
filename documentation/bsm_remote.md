@@ -22,18 +22,19 @@ Local HTTP sends traffic unencrypted. Use it only on a trusted network. App pref
 
 1. Choose **Local — HTTPS** and your Ethernet or Wi-Fi interface. Under **HTTPS Setup**, install certificate support if prompted and restart Bazzite when required.
 2. Choose a provider and enter the token for a dedicated DNS hostname. For **DuckDNS**, enter the subdomain and the Manager adds `.duckdns.org`. For **deSEC**, use the `dedyn.io` suffix or **Custom domain**. For **Cloudflare** and **DigitalOcean**, enter the full hostname and give the token read and edit access for that zone.
-3. Leave **Publish the selected private IPv4 address** checked to create or update its DNS record through the provider. The Manager checks the resulting address and checks again after an address change. If you already manage the DNS for this hostname, clear the checkbox.
+3. Leave **Publish the selected private IPv4 address** checked to create or update its DNS record through the provider. The Manager checks the system resolver after publishing the record and again after a LAN address change. If the system resolver disagrees, the Manager checks public DNS over HTTPS to help distinguish local filtering from propagation. If you already manage the DNS for this hostname, clear the checkbox.
 4. Accept the Let’s Encrypt agreement and choose **Set up HTTPS**. The status shows DNS publication, validation and issuance. If you already have a trusted certificate, use **Advanced settings**. [DuckDNS API](https://www.duckdns.org/spec.jsp) · [Let’s Encrypt DNS-01](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge)
 
-Some DNS resolvers block public names that return private IP addresses as a DNS rebind precaution. When the Manager reports this, use a per-host exception in the resolver, provide a local DNS record for that hostname, or select Local HTTP. Keep unrelated router protections in place. DNS may take time to reflect an address change. A DHCP reservation can keep the address stable.
+Some DNS resolvers block public names that return private IP addresses as a DNS rebind precaution. When the Manager reports this, use a per-host exception in the resolver, provide a local DNS record for that hostname, or select Tailscale HTTPS or Local HTTP. Keep unrelated router protections in place. DNS may take time to reflect an address change. A DHCP reservation can keep the address stable.
 
 ### Tailscale HTTPS
 
-1. Choose **Tailscale — HTTPS → Set up Tailscale HTTPS**. Follow the prompts in Konsole and sign in if this PC is new to Tailscale. Bazzite normally provides the system service. [Bazzite's Tailscale recipe](https://github.com/ublue-os/bazzite/blob/main/system_files/desktop/shared/usr/share/ublue-os/just/80-bazzite.just)
-2. Approve this PC in the Tailscale admin console if your network requires device approval. Enable MagicDNS and HTTPS Certificates in the tailnet's DNS settings if the Manager reports either is unavailable. Return to the Manager and run setup again. [Tailscale HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates)
-3. Connect the viewing device to the same tailnet and open the assigned address. The Manager uses a dedicated private Serve listener on HTTPS port 8443 when that port is free. Device pairing is still required. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+1. Choose **Tailscale — HTTPS → Set up Tailscale HTTPS**. Follow the prompts in Konsole and sign in if this PC is new to Tailscale. Bazzite normally provides the system service. [Bazzite ujust commands](https://docs.bazzite.gg/Installing_and_Managing_Software/ujust/)
+2. Approve this PC if your tailnet requires device approval. Open **Tailnet DNS settings** if the Manager reports that MagicDNS or HTTPS Certificates need to be enabled. Run setup again after making the change. [Tailscale HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates)
+3. If prompted in Konsole, confirm Tailscale operator access for your desktop account so the service can obtain and renew its certificate. If the PC already has a different Tailscale operator, contact its administrator.
+4. Connect the viewing device to the same tailnet and open the address shown in the Manager. New setups use the PC's verified Tailscale IPv4 on HTTPS port 8766. The existing tailnet access rules and BSM device pairing both apply.
 
-Switching modes or uninstalling BSM Remote removes the Serve route it created. Other Serve routes, account enrollment and Tailscale settings stay available. Tailscale access depends on your tailnet's existing access rules.
+An existing BSM Tailscale Serve setup keeps its address on port 8443 when upgraded. Switching away from it or uninstalling BSM Remote removes the BSM-owned route. Account enrollment and other Serve routes are retained. The Manager removes its own certificate copies when BSM Remote is uninstalled. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
 
 ## Open or install on a device
 
@@ -45,7 +46,7 @@ Switching modes or uninstalling BSM Remote removes the Serve route it created. O
 
 1. On the PC, open **BSM Remote**, select the permissions you want to grant, and choose **Create pairing QR and code**. Keep the page open. The invitation expires after five minutes, after use or when you leave the page.
 2. In BSM Remote, open **Settings → Pair a PC → Scan QR code**. On Local HTTPS or Tailscale HTTPS, allow camera access for live scanning. On Local HTTP, supported mobile browsers open the system camera or file picker directly. Take the picture and confirm it if the device asks. **Take QR photo** and **Choose QR image** remain available. Photos and screenshots are decoded on the device. HEIC and HEIF work when the browser can open the image. Keep the full white border visible around the code. The device camera app can also open the QR directly.
-3. Use **Use a pairing link and code** if camera access is unavailable or your device opens pairing links in a different browser. Paste the link and code into the app you plan to use.
+3. Use the **Pairing link** field if camera access is unavailable or your device opens pairing links in a different browser. Paste the link and code into the app you plan to use.
 4. Tap **Pair and synchronize**. Check **Online** and **Last sync** on the Dashboard.
 
 Use the PC picker to switch between paired computers. Browsers keep separate storage for each origin. After switching schemes, addresses or browser profiles, open the new address and pair there when needed. A Local HTTP token is valid only on Local HTTP. Existing encrypted pairings remain valid for their original addresses when you return. **Remove PC from this device** clears the phone’s local association and drafts for that PC. **Revoke** in the Manager invalidates that device’s access.
@@ -79,6 +80,12 @@ Focus the target text field on the PC. On the phone, copy text from the app you 
 ## Remote Desktop
 
 Install **Remote Desktop Streaming** separately in the Manager to add the desktop viewer to BSM Remote. You can configure Sunshine before enabling any connection mode. Approve desktop access for the paired device in the Manager. Open **Quick Access → Remote Desktop**, choose the display configuration and stream quality, then select **Start Streaming**. Tap the translucent arrow to show **Tools**. Hold and drag the tab to move it to any edge. **Keyboard** opens the device keyboard over the video, and **Resume Audio** is available from the menu when the browser needs a tap. [Remote Desktop Streaming guide](remote_desktop.md)
+
+## Wake-on-LAN (Ethernet)
+
+In the native Manager, open **BSM Remote → Wake-on-LAN (Ethernet)**. Connect the Ethernet cable and choose **Refresh Adapters**. **Copy MAC** copies the wired adapter address. **Enable Wake-on-LAN** saves Magic Packet wake to the active NetworkManager profile and checks the driver when possible. **Restore Previous Setting** returns the profile and driver to their earlier settings when they still belong to that change.
+
+Send the Magic Packet using your router or a Wake-on-LAN utility on the local network, then open BSM Remote once the PC is online. Firmware and the Ethernet adapter must support wake in the selected power state.
 
 ## Troubleshooting and removal
 

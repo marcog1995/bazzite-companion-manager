@@ -75,9 +75,10 @@ def snapshot_paths(parts, directory, system_backups, extra_paths=()):
     if 'displays' in parts:
         user.append(CONF/'displays.json')
     if 'bsm-remote' in parts:
-        user.extend([USER_UNITS/LAN_UNIT,lan_http_marker(HOME),CONF/'lan-credentials.json'])
-    if 'bsm-remote' in parts:
-        user.extend([APP/'remote-app',CONF/'remote-tls/imported',CONF/'remote-settings.json',CONF/'remote-https-settings.json'])
+        from remote_access import DEVICES, INVITE
+        user.extend([USER_UNITS/LAN_UNIT,lan_http_marker(HOME),CONF/'lan-credentials.json',
+                     APP/'remote-app',CONF/'remote-tls/imported',CONF/'remote-settings.json',
+                     CONF/'remote-https-settings.json',CONF/DEVICES.name,CONF/INVITE.name])
     if 'remote-desktop' in parts:
         user.extend([APP/'remote-desktop',CONF/'remote-desktop'])
     if 'controller-runtime' in parts:
