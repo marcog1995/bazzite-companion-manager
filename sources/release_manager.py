@@ -193,10 +193,8 @@ def inspect_pyz(pyz):
                 'install_selected.py','Bazzite-Complete/Bazzite-Toolkit/bin/display_audio.py'
             }.issubset(names):
                 raise ValueError('Missing stable component installer or audio helper')
-            if channel==CHANNEL and version_tuple(version)>=(1,1,0) and not {
-                'wake_on_controller.py','wake_on_lan.py'
-            }.issubset(names):
-                raise ValueError('Missing Wake-on-Controller or Wake-on-LAN helper')
+            if channel==CHANNEL and version_tuple(version)>=(1,1,0) and 'wake_on_controller.py' not in names:
+                raise ValueError('Missing Wake-on-Controller helper')
             if version_tuple(version)>=(1,1,4):
                 if not {'remote_access.py','remote_server.py','remote_sync.py'}.issubset(names):
                     raise ValueError('Missing BSM Remote integration files')

@@ -106,7 +106,6 @@ def ready_backend():
     bundled={
         APP/'backend/manager.py':SOURCE_ROOT/'manager.py',
         APP/'backend/wake_on_controller.py':SOURCE_ROOT/'wake_on_controller.py',
-        APP/'backend/wake_on_lan.py':SOURCE_ROOT/'wake_on_lan.py',
         APP/'bin/steam_hid.py':SOURCE_ROOT/'Bazzite-Complete/Bazzite-Controller-Shortcuts/src/steam_hid.py',
         APP/'bin/bazzite-controller-gamepads.py':SOURCE_ROOT/'Bazzite-Complete/Bazzite-Controller-Shortcuts/src/bazzite-controller-gamepads.py',
     }

@@ -148,16 +148,19 @@ def setup_shared_backend():
     for filename in ('manager.py','display_discovery.py','lan_server.py','lan_auth.py','mobile.html','ui.html',
                      'release_manager.py','release.json','update_install.py','install_selected.py',
                      'remote_access.py','remote_acme.py','remote_sync.py','remote_server.py',
-                     'service_maintenance.py','button_glyphs.json','wake_on_controller.py','wake_on_lan.py'):
+                     'service_maintenance.py','button_glyphs.json','wake_on_controller.py'):
         origin=source/filename
         if not origin.is_file():raise ValueError('Missing backend resource '+filename)
         target=dest/filename
         if target.is_symlink():raise ValueError('Unsafe backend resource: '+str(target))
         release_manager._atomic_bytes(target,origin.read_bytes())
-    # Supersede the explicitly named local wake patch recovery file.
-    legacy = dest/'wake_on_controller.py.bsm-wake-original'
-    if legacy.is_file() and not legacy.is_symlink() and legacy.stat().st_uid == os.getuid():
-        legacy.unlink()
+    obsolete = [dest/'wake_on_controller.py.bsm-wake-original', dest/'wake_on_lan.py']
+    cache = dest/'__pycache__'
+    if not cache.is_symlink():
+        obsolete.extend(cache.glob('wake_on_lan.*.pyc'))
+    for path in obsolete:
+        if not path.is_symlink() and path.is_file() and path.stat().st_uid == os.getuid():
+            path.unlink()
     release_manager._atomic_bytes(dest/'display-layout.js',(source/'BSM-Remote/display-layout.js').read_bytes())
     # The LAN interface serves this logo from its own backend directory.
     # Installing the desktop payload alone does not make that asset available

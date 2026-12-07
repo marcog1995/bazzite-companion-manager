@@ -22,7 +22,6 @@ import tempfile
 import zipfile
 
 import wake_on_controller
-import wake_on_lan
 import host_dependencies
 
 from release_manager import KEYBOARD_UNITS
@@ -215,8 +214,6 @@ def preview(mode: str, home: Path, username: str, dependencies=None) -> str:
     lines += ['  '+str(path) for path in files+admin]
     if wake_on_controller.cleanup_pending(wake_on_controller.Host(), home, os.getuid()):
         lines.append('Restore previous Wake-on-Controller settings and remove Manager USB wake rules.')
-    if wake_on_lan.records(home):
-        lines.append('Restore previous Wake-on-LAN settings in managed Ethernet profiles.')
     if decky:
         lines.append('  '+str(decky)+' (verified Manager Decky plugin)')
     if uninstall and (home/'.local/opt/bazzite-shortcuts-manager').exists() and not managed_app(home):
@@ -249,11 +246,6 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None, include_un
         wake_on_controller.cleanup(home)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print('Wake-on-Controller cleanup failed. Removal stopped before deleting components:', exc, file=sys.stderr)
-        return 1
-    try:
-        wake_on_lan.cleanup(home)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        print('Wake-on-LAN cleanup failed. Removal stopped before deleting components:', exc, file=sys.stderr)
         return 1
     for unit in USER_UNITS:
         # Only managed unit files will be disabled; don't interfere with an

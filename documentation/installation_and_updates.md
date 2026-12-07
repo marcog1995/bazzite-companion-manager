@@ -19,6 +19,8 @@ Configure optional Wake-on-Controller in **Controllers**. A Manager update keeps
 
 In **Install & updates → Update the complete Manager**, select the release ZIP or standalone PYZ. You can also open the new PYZ and choose **Update Installed Manager**, or run it with `--update` in Konsole.
 
+If an older Manager rejects the new archive during validation, open the new PYZ directly to use its bundled updater.
+
 The update refreshes the KDE app and installed components and keeps your settings. You can reapply the current release or install a newer one from the same channel. Follow any prompts in Konsole. For updates started in the Manager, the terminal closes when the update finishes and **Install & updates → Operation log** displays the result for five minutes. If an update is interrupted, correct the reported error and retry.
 
 After updating an installed BSM Remote, reopen the phone app and select **Settings → Install update** when offered. Your pairings and saved local edits remain available. [BSM Remote guide](bsm_remote.md)
