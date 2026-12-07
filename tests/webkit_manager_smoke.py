@@ -31,6 +31,11 @@ window.fetch = async (path, opts = {}) => {
     cleanupRequest = JSON.parse(opts.body);
     return Response.json({message:'Cleanup started.',jobToken:'fixture-job'});
   }
+  if (operation === 'connection-tailscale')
+    return Response.json({jobToken:'tailnet-job'});
+  if (path === '/api/install/job?token=tailnet-job')
+    return Response.json({finished:true,success:false,exitCode:1,
+      output:'Tailscale HTTPS approval was not detected.'});
   if (path === '/api/install/job?token=fixture-job')
     return Response.json({finished:true,success:true,output:'FULL UNINSTALL COMPLETE'});
   if (path === '/api/lan/wake') {
@@ -83,6 +88,7 @@ window.fetch = async (path, opts = {}) => {
     httpsConfig:{endpoint:'https://fixture.duckdns.org:8766',app:'https://fixture.duckdns.org:8766/'},
     networks:[{interface:'fixture',address:'192.168.10.2'}],service:'Running',
     installed:true,qrAvailable:true,streaming,
+    tailscale:{running:true,magicDNS:true,certificates:false,message:'Approve HTTPS for the tailnet.'},
     devices:[{id:'http-phone',name:'Paired phone',realm:'http',
       scopes:desktopAccess?['configuration','streaming']:['configuration']}],
     automaticSetup:{providers:{duckdns:'DuckDNS',desec:'deSEC',cloudflare:'Cloudflare',digitalocean:'DigitalOcean'},
@@ -128,6 +134,21 @@ def exercise(html, origin, width):
     wait_for(lambda: run("return document.querySelector('#lanWakeAdapters code')?.textContent") == '02:00:00:00:00:01')
     run("document.querySelector('[data-lan-wake-action=enable]').click();return true;")
     wait_for(lambda: 'Ethernet wake setting saved' in run("return document.querySelector('#lanWakeMessage').textContent"))
+
+    run("""
+      const mode=document.querySelector('#remoteMode');
+      mode.value='tailscale';
+      mode.dispatchEvent(new Event('change'));
+      document.querySelector('#remoteActivate').click();
+      return true;
+    """)
+    wait_for(lambda: run("return document.querySelector('#remoteConnectionError').textContent") ==
+             'Tailscale HTTPS approval was not detected.')
+    assert run("return document.querySelector('#remoteMode').value") == 'tailscale'
+    assert run("return !document.querySelector('#remoteTailnetDns').hidden") == 'true'
+    run("document.querySelector('#remoteTailnetDns').click();return true;")
+    assert run("return requests.includes('/api/lan/remote/tailnet-dns')") == 'true'
+    run("document.querySelector('#remoteMode').value='http';document.querySelector('#remoteMode').dispatchEvent(new Event('change'));return true;")
 
     run("""
       remoteMode='http';

@@ -216,6 +216,7 @@
 </div>
 <p class="mini-note" id="remoteModeHelp"></p>
 <p class="mini-note" id="remoteConnectionState" role="status"></p>
+<p class="notice" id="remoteConnectionError" role="status" hidden></p>
 <div class="controls"><button type="button" class="btn primary" id="remoteActivate">Enable Local HTTP</button> <a class="btn tiny" id="remoteTailnetDns" href="https://login.tailscale.com/admin/dns" target="_blank" rel="noopener noreferrer" hidden>Tailnet DNS settings</a></div>
 <div class="notice" id="remoteInstallNotice" hidden>Install BSM Remote under Optional interfaces. <button class="btn tiny" type="button" data-goto="install">Open Install &amp; updates</button></div>
 <p class="mini-note" id="remotePhoneAddress" hidden>Open in a browser <code id="remotePhoneUrl"></code></p>
@@ -472,6 +473,7 @@ function resetSection(which){
  if(which==='install')resetInstallDraft();
  if(which==='bsm-remote'){
   remoteModeEdited=false;
+  $('remoteConnectionError').hidden=true;
   clearRemoteInvite();
   remoteEdited.clear();
   $('remoteDnsToken').value='';
@@ -666,6 +668,7 @@ let remoteProvisionTimer;
 let remoteConnection;
 let remoteDesktopOperation='',remoteDesktopError='';
 let remoteModeEdited=false;
+let remoteConnectionBusy=false;
 const connectionHelp={
  http:'Unencrypted browser connection for trusted local networks. Pairing, settings, sync and WebRTC desktop streaming work with compatible browsers. Live QR scanning and some browser controls require HTTPS.',
  https:'Encrypted on this local network. Enables the offline app, browser clipboard, camera pairing and desktop streaming. Automatic setup uses a DNS provider.',
@@ -679,18 +682,48 @@ function renderRemoteMode(){
  $('remoteAutomatic').hidden=$('remoteAdvanced').hidden=mode!=='https';
  const button=$('remoteActivate');
  button.hidden=mode==='https'&&!current.httpsConfig?.endpoint;
- button.textContent={http:'Enable Local HTTP',https:'Use saved Local HTTPS',tailscale:'Set up Tailscale HTTPS'}[mode];
- button.disabled=!current.installed||(mode==='http'&&!$('remoteNetwork').options.length);
+ button.textContent=remoteConnectionBusy?'Setting up connection…':
+  {http:'Enable Local HTTP',https:'Use saved Local HTTPS',tailscale:'Set up Tailscale HTTPS'}[mode];
+ button.disabled=remoteConnectionBusy||!current.installed||(mode==='http'&&!$('remoteNetwork').options.length);
  $('remoteConnectionState').textContent='BSM Remote · '+(current.service||'Checking')+
   (mode==='tailscale'?' · '+(current.tailscale?.message||'Checking Tailscale'):'');
 }
-$('remoteMode').onchange=()=>{remoteModeEdited=true;renderRemoteMode();if($('remoteMode').value==='https')$('remoteAutomatic').open=true;};
+$('remoteMode').onchange=()=>{
+ remoteModeEdited=true;
+ $('remoteConnectionError').hidden=true;
+ renderRemoteMode();
+ if($('remoteMode').value==='https')$('remoteAutomatic').open=true;
+};
+$('remoteTailnetDns').addEventListener('click',event=>{
+ if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.shiftKey)return;
+ event.preventDefault();
+ run(()=>api('/api/lan/remote/tailnet-dns',{}));
+});
 $('remoteActivate').onclick=()=>run(async()=>{
+ if(remoteConnectionBusy)return;
  const mode=$('remoteMode').value;
- const result=await api('/api/lan/remote',{operation:'connection-'+mode,interface:$('remoteNetwork').value});
- if(result.jobToken)await watchComponentOperation(result,'BSM Remote connection');
- remoteModeEdited=false;
- await refreshRemote();
+ remoteModeEdited=true;
+ remoteConnectionBusy=true;
+ $('remoteConnectionError').hidden=true;
+ renderRemoteMode();
+ try{
+  const result=await api('/api/lan/remote',{operation:'connection-'+mode,interface:$('remoteNetwork').value});
+  if(result.jobToken){
+   const status=await watchComponentOperation(result,'BSM Remote connection',{announce:false});
+   if(!status?.success){
+    const detail=status?.output?.trim().split('\n').at(-1)?.slice(0,320);
+    throw Error(detail||(status?'Connection setup failed. See Install & updates → Operation log.':
+      'Connection setup is still running or its status is unavailable. Check Konsole and refresh this section.'));
+   }
+  }
+  if($('remoteMode').value===mode)remoteModeEdited=false;
+ }catch(error){
+  if($('remoteMode').value===mode)output('remoteConnectionError',error.message);
+ }finally{
+  remoteConnectionBusy=false;
+  renderRemoteMode();
+ }
+ if(currentTab==='bsm-remote')await refreshRemote();
 });
 let remoteProvisionDeadline=0;
 let remoteProvisionRunning=false;

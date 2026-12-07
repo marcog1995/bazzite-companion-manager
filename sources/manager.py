@@ -263,6 +263,7 @@ def configure_tailscale():
     if not remote_access.addon_installed():
         raise ValueError('Install BSM Remote under Optional interfaces first.')
     remote_tailscale.enable_service()
+    remote_tailscale.enable_https()
     with release_manager.installation_lock():
         config, created = remote_tailscale.configuration(remote_access.settings(),interactive=True)
         try:
@@ -3052,6 +3053,8 @@ class Handler(BaseHTTPRequestHandler):
                         select_remote_connection(operation,interface)
                         out=remote_access.public_settings()
                 elif operation=='connection-tailscale':
+                    if not remote_access.addon_installed():
+                        raise ValueError('Install BSM Remote first.')
                     out=terminal_action([sys.executable,str(Path(__file__).resolve()),'--setup-tailscale'],
                                         'Set up BSM Remote on Tailscale',track_completion=True)
                 elif operation=='certificate-support':
@@ -3182,6 +3185,11 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/lan/remote/agreement':
                 if not webbrowser.open(remote_acme.AGREEMENT_URL,new=2):
                     raise ValueError('Could not open your browser. Copy the agreement link and open it there.')
+                out={}
+            elif path=='/api/lan/remote/tailnet-dns':
+                import remote_tailscale
+                if not webbrowser.open(remote_tailscale.CONSOLE,new=2):
+                    raise ValueError('Could not open your browser. Copy the Tailnet DNS settings link and open it there.')
                 out={}
             elif path=='/api/stop':
                 out={'message':'Manager shutting down.'}

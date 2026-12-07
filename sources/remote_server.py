@@ -59,25 +59,31 @@ class RemoteServer(ThreadingHTTPServer):
         if direct:
             remote_tailscale.local_tailscale_address(config['bind'])
         self.tls = access.tls_context(config) if kind == 'https' or direct else None
-        self.desktop = desktop.Sessions(config,bsm.connected_displays,remote_layout.Layout(bsm.SCREENS,desktop.session_kind))
         self.finished = threading.Event()
+        self.desktop = None
+        self.changes = None
         self.attempts = {'pair': deque(), 'auth': deque()}
         self.slots = threading.BoundedSemaphore(12)
         self.action_gate = threading.BoundedSemaphore(1)
         self.session_lock = threading.Lock()
+        # socketserver calls server_close() if the configured address cannot bind.
         super().__init__(access.listener(config), RemoteHandler)
+        self.desktop = desktop.Sessions(config,bsm.connected_displays,remote_layout.Layout(bsm.SCREENS,desktop.session_kind))
         try:
             self.changes = sync.ConfigurationChanges()
         except OSError:
-            self.changes = None
+            pass
 
     def server_close(self):
         self.finished.set()
-        self.desktop.close()
-        if self.changes:
-            self.changes.close()
-            self.changes = None
-        super().server_close()
+        try:
+            if self.desktop is not None:
+                self.desktop.close()
+            if self.changes is not None:
+                self.changes.close()
+                self.changes = None
+        finally:
+            super().server_close()
 
     def process_request_thread(self, request, client_address):
         try:

@@ -5,6 +5,7 @@ from contextlib import ExitStack, closing
 from copy import deepcopy
 from http.client import HTTPConnection, HTTPResponse, HTTPSConnection
 from io import BytesIO
+import errno
 import importlib
 import json
 import os
@@ -223,6 +224,21 @@ class RemoteTests(unittest.TestCase):
             self.access.write(self.access.SETTINGS,{**self.config,'enabled':False})
             self.assertEqual(self.manager.interface_states(),{'bsm-remote':'Disabled'})
 
+    def test_listener_can_retry_when_the_lan_address_is_unavailable_at_startup(self):
+        access = self.access
+        config = access.http_config({'address':'127.0.0.1','interface':'fixture','prefix':8})
+        unavailable = OSError(errno.EADDRNOTAVAIL, 'Address is not available yet')
+        with patch.object(access,'listener',return_value=('127.0.0.1',0)):
+            with patch.object(self.backend.RemoteServer,'server_bind',side_effect=unavailable), \
+                    patch.object(self.backend.desktop,'Sessions') as sessions:
+                with self.assertRaises(OSError) as error:
+                    self.backend.RemoteServer(config)
+                self.assertEqual(error.exception.errno,errno.EADDRNOTAVAIL)
+                sessions.assert_not_called()
+            recovered = self.backend.RemoteServer(config)
+            self.addCleanup(recovered.server_close)
+            self.assertGreater(recovered.server_port,0)
+
     def test_http_pairing_and_token_survive_listener_restart_and_isolate_https(self):
         access = self.access
         _, secure_device = self._device(self.config)
@@ -395,6 +411,45 @@ class RemoteTests(unittest.TestCase):
             with patch.object(ts,'_json',return_value={'TCP':None,'Web':None,'Foreground':None,'AllowFunnel':None}):
                 self.assertFalse(ts._occupied(ts._serve_status()))
             command.assert_not_called()
+
+    def test_tailscale_https_approval_opens_only_the_official_url_and_stops_serve(self):
+        ts = importlib.import_module('remote_tailscale')
+        approved = 'https://login.tailscale.com/fixture-approval'
+        start_process = subprocess.Popen
+        children = []
+
+        def launch(args, **options):
+            self.assertEqual(args[:2],['tailscale','serve'])
+            self.assertRegex(args[2],r'^--https=\d+$')
+            self.assertEqual(args[3],'text:BSM Remote is preparing HTTPS.')
+            code = ('import time; print("https://login.tailscale.com.invalid/redirect",flush=True); '
+                    f'print({approved!r},flush=True); time.sleep(60)')
+            child = start_process([sys.executable,'-c',code],**options)
+            children.append(child)
+            return child
+
+        with patch.object(ts,'_open_consent') as consent, \
+                patch.object(ts,'_serve_status',return_value={}), \
+                patch.object(ts,'status',side_effect=lambda: {'running':True,'ready':consent.called}), \
+                patch.object(ts.subprocess,'Popen',side_effect=launch):
+            ts._request_https_consent()
+        consent.assert_called_once_with(approved)
+        self.assertEqual(len(children),1)
+        self.assertIsNotNone(children[0].poll())
+
+    def test_tailscale_https_requests_only_missing_prerequisites(self):
+        ts = importlib.import_module('remote_tailscale')
+        incomplete = {'running':True,'magicDNS':False,'certificates':False,'ready':False}
+        enabled = {**incomplete,'magicDNS':True}
+        with patch.object(ts,'status',return_value=incomplete), patch.object(ts,'_open_consent') as consent, \
+                patch.object(ts,'_wait_for_settings',return_value=enabled), patch.object(ts,'_request_https_consent') as request:
+            ts.enable_https()
+        consent.assert_called_once_with(ts.CONSOLE)
+        request.assert_called_once()
+        with patch.object(ts,'status',return_value={**enabled,'ready':True,'certificates':True}), \
+                patch.object(ts,'_request_https_consent') as request:
+            ts.enable_https()
+        request.assert_not_called()
 
     def test_tailscale_initial_setup_enables_then_logs_in_only_when_needed(self):
         ts = importlib.import_module('remote_tailscale')

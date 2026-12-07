@@ -1,5 +1,10 @@
 # Release notes
 
+## 1.7.1 — Experimental integration
+
+- Recover the Remote listener when the LAN address is temporarily unavailable at startup.
+- Open the official Tailscale HTTPS consent flow during setup and continue after approval. Keep the specific result and next step in the BSM Remote panel.
+
 ## 1.7.0 — Experimental integration
 
 - Combine the experimental connection and Ethernet wake work by AlbiB97 with the 1.6.8 Manager and Remote Desktop Streaming.

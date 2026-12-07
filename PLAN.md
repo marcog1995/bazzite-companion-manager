@@ -4,7 +4,7 @@
 >
 > **Integration baseline:** Alberto's `experimental` at `31251ca` and the local 1.6.8 checkpoint `519631d`.
 >
-> **Current milestone:** 1.7.0 Experimental Integration. Product integration and reproducible test coverage are in place. Live hardware and network acceptance remains open.
+> **Current milestone:** 1.7.1 Experimental Integration. Product integration and reproducible test coverage are in place. Live hardware and network acceptance remains open.
 
 ---
 
@@ -26,6 +26,7 @@ The local baseline `d188c74` and Alberto's baseline `3e5571f` have identical Git
 - [x] Keep responsive desktop navigation, mobile menus, direct clipboard capability checks and the manual clipboard path. Show the pairing link field in insecure contexts alongside QR photography. Reuse the local camera and photo scanner with its bundled decoder.
 - [x] Keep one listener and migrate compatible Local HTTPS settings, BSM Remote authorization and the old experimental HTTP port. Legacy password users and earlier experimental tokens whose transport was never recorded require new pairing.
 - [x] Preserve visual display editing, profiles, custom actions, aliases, favorites, mappings, client drafts, conflict resolution, sync and the PWA update path.
+- [x] Retry the Remote listener on the normal service interval when the network address is temporarily unavailable. The bind-failure fixture verifies socket cleanup and recovery.
 - [ ] Verify device authorization, persistence, QR acquisition and offline behavior in physical Safari, iOS/iPadOS and Android web apps.
 
 ## Phase 2 — Tailscale HTTPS
@@ -34,6 +35,7 @@ The local baseline `d188c74` and Alberto's baseline `3e5571f` have identical Git
 - [x] Provision and renew verified host certificates using Alberto's `tailscale cert` flow. Use the existing service and a shared atomic PEM publisher. On a PC with no operator, an administrator can explicitly grant the desktop user operator access in Konsole. Preserve an existing operator.
 - [x] Restrict native TLS to the local tailnet IPv4. Keep the existing private Serve route compatible with upgraded installations. Match the exact origin and require BSM device authorization on either route. WebRTC binds to the same tailnet IPv4 and uses its own permitted UDP traffic.
 - [x] Keep the current ownership-based installer cleanup and leave unrelated Tailscale routes, network preferences and accounts intact.
+- [x] Launch the official browser consent flow for missing HTTPS Certificates and resume certificate setup when the tailnet reports approval. Keep the current mode available during approval and report unresolved prerequisites in the Remote panel.
 - [ ] Validate certificate provisioning and renewal on a real tailnet, including a new sign-in, a preserved Serve installation, and WebRTC audio, video and input on both paths.
 
 ## Phase 3 — Router-Free Auto-IP DNS & Rebinding Diagnosis
@@ -61,7 +63,7 @@ The local baseline `d188c74` and Alberto's baseline `3e5571f` have identical Git
 
 - [x] Keep one installer with Install All, component-specific uninstall and full uninstall with optional Manager-owned dependency and service cleanup. Preserve the existing package and Decky compatibility checks. Use only the bundled QR library and existing system tooling. Sunshine and Moonlight downloads remain verified and independent from connection mode.
 - [x] Keep English documentation and the PWA asset cache tied to the Manager and Decky version. Verify the installer payload and exclude collaboration files from package assets.
-- [x] Pass 132 Python unit and packaging tests, 12 JavaScriptCore tests and both WebKitGTK smoke suites on Bazzite. The 20-cycle automated streaming fixture covers lease and display recovery with simulated capture and display commands.
+- [x] Pass the Python unit and packaging suite (135 tests for 1.7.1), 12 JavaScriptCore tests and both WebKitGTK smoke suites on Bazzite. The 20-cycle automated streaming fixture covers lease and display recovery with simulated capture and display commands.
 - [x] Verify Local HTTP against the host's physical LAN IPv4 with the package server in temporary state. Pair, reject a foreign origin, check token persistence after listener restart and revoke access.
 - [x] Run 20 layout apply and restore cycles in an isolated two-output KWin Wayland compositor with real KScreen calls. Confirm the whole original output state and journal cleanup after each cycle. This test uses virtual outputs and exercises the display backend independently from capture.
 - [ ] Complete real device and network acceptance before considering promotion. The integration host had no active Sunshine service, and its tailnet did not offer HTTPS Certificates during verification. The earlier physical or isolated checks listed in the product guides apply to the releases in which they ran.

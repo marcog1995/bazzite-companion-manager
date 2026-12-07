@@ -29,9 +29,9 @@ Some DNS resolvers block public names that return private IP addresses as a DNS 
 
 ### Tailscale HTTPS
 
-1. Choose **Tailscale — HTTPS → Set up Tailscale HTTPS**. Follow the prompts in Konsole and sign in if this PC is new to Tailscale. Bazzite normally provides the system service. [Bazzite ujust commands](https://docs.bazzite.gg/Installing_and_Managing_Software/ujust/)
-2. Approve this PC if your tailnet requires device approval. Open **Tailnet DNS settings** if the Manager reports that MagicDNS or HTTPS Certificates need to be enabled. Run setup again after making the change. [Tailscale HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates)
-3. If prompted in Konsole, confirm Tailscale operator access for your desktop account so the service can obtain and renew its certificate. If the PC already has a different Tailscale operator, contact its administrator.
+1. Choose **Tailscale — HTTPS → Set up Tailscale HTTPS**. The Manager starts the service and guides you through Tailscale sign-in in Konsole if needed. Bazzite normally provides the service. [Bazzite ujust commands](https://docs.bazzite.gg/Installing_and_Managing_Software/ujust/)
+2. When HTTPS Certificates need approval, the Manager opens Tailscale's official consent page. Approve access in the browser. The setup continues when Tailscale reports that HTTPS is available. If MagicDNS is off or your tailnet requires an administrator, follow the message in the Manager and use **Tailnet DNS settings**. [Tailscale Serve consent](https://tailscale.com/docs/features/tailscale-serve#get-started-with-serve)
+3. Confirm any remaining authorization in Konsole. On a PC without an operator, this lets the Manager obtain and renew the certificate under your desktop account. An existing Tailscale operator is preserved.
 4. Connect the viewing device to the same tailnet and open the address shown in the Manager. New setups use the PC's verified Tailscale IPv4 on HTTPS port 8766. The existing tailnet access rules and BSM device pairing both apply.
 
 An existing BSM Tailscale Serve setup keeps its address on port 8443 when upgraded. Switching away from it or uninstalling BSM Remote removes the BSM-owned route. Account enrollment and other Serve routes are retained. The Manager removes its own certificate copies when BSM Remote is uninstalled. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)

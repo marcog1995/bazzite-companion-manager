@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import pwd
+import re
+import selectors
 import socket
 import tempfile
 from pathlib import Path
@@ -215,6 +217,102 @@ def enable_service():
                 raise ValueError('Could not connect Tailscale. Check the terminal, network and permissions.')
         info = _wait_for_daemon(status())
     if not info['running']:
+        raise ValueError(info['message'])
+
+
+def _open_consent(address):
+    # The CLI consent URL includes an account-specific value. Open it locally
+    # and keep it out of the Manager's operation log.
+    opener = shutil.which('xdg-open')
+    if opener:
+        try:
+            browser = subprocess.Popen([opener,address],stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if browser.wait(timeout=2) == 0:
+                return
+        except subprocess.TimeoutExpired:
+            return
+        except OSError:
+            pass
+    with open('/dev/tty','w') as terminal:
+        print(address,file=terminal,flush=True)
+
+
+def _wait_for_settings(info, condition, *, deadline):
+    while info['running'] and not condition(info) and time.monotonic() < deadline:
+        time.sleep(2)
+        info = status()
+    return info
+
+
+def _request_https_consent():
+    routes = _serve_status()
+    with socket.socket() as reservation:
+        reservation.bind(('127.0.0.1',0))
+        port = reservation.getsockname()[1]
+        if _occupied(routes,port) or any(
+                key.endswith(f':{port}') and enabled for key,enabled in _serve_map(routes,'AllowFunnel').items()):
+            raise ValueError('The temporary Tailscale setup port is in use. Try setup again.')
+        # Foreground Serve owns only the life of this CLI process. The target
+        # is harmless static text, with no BSM API, credentials or other data.
+        command = ['tailscale','serve',f'--https={port}','text:BSM Remote is preparing HTTPS.']
+        with subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT) as cli, selectors.DefaultSelector() as selector:
+            selector.register(cli.stdout,selectors.EVENT_READ)
+            deadline = time.monotonic()+240
+            next_check = 0
+            opened = False
+            line_buffer = b''
+            try:
+                while time.monotonic() < deadline:
+                    if selector.select(timeout=1):
+                        chunk = os.read(cli.stdout.fileno(),4096)
+                        if chunk:
+                            lines = (line_buffer+chunk).split(b'\n')
+                            line_buffer = lines.pop()[-4096:]
+                            for line in lines:
+                                address = line.strip().decode('ascii',errors='ignore')
+                                if not opened and re.fullmatch(r'https://login\.tailscale\.com/[^\s]+',address):
+                                    print('Approve HTTPS for this tailnet in your browser. Setup will continue automatically.',flush=True)
+                                    _open_consent(address)
+                                    opened = True
+                        else:
+                            selector.unregister(cli.stdout)
+                            if not opened:
+                                print('Enable HTTPS Certificates in Tailnet DNS settings. Setup will continue automatically.',flush=True)
+                                _open_consent(CONSOLE)
+                                opened = True
+                    now = time.monotonic()
+                    if now >= next_check:
+                        info = status()
+                        if info['ready']:
+                            return
+                        if not info['running']:
+                            raise ValueError(info['message'])
+                        next_check = now+2
+                raise ValueError('Tailscale HTTPS approval was not detected. Approve access in the browser or ask a tailnet administrator, then retry.')
+            finally:
+                if cli.poll() is None:
+                    cli.terminate()
+                    try:
+                        cli.wait(timeout=4)
+                    except subprocess.TimeoutExpired:
+                        cli.kill()
+
+
+def enable_https():
+    info = status()
+    if not info['running']:
+        raise ValueError(info['message'])
+    if not info['magicDNS']:
+        print('Enable MagicDNS in Tailnet DNS settings. Setup will continue automatically.',flush=True)
+        _open_consent(CONSOLE)
+        info = _wait_for_settings(info,lambda state:state['magicDNS'],deadline=time.monotonic()+240)
+    if not info['running'] or not info['magicDNS']:
+        raise ValueError(info['message'])
+    if not info['certificates']:
+        _request_https_consent()
+    elif not info['ready']:
         raise ValueError(info['message'])
 
 
