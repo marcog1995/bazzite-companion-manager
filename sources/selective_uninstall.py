@@ -27,7 +27,7 @@ USER_UNITS=HOME/'.config/systemd/user'
 SYS_UNITS=Path('/etc/systemd/system')
 APP_PLUGIN=HOME/'homebrew/plugins/BazziteShortcutsManager'
 FEATURES=('ssh','clipboard','audio','displays','session','steam','power','system',
-          'lan-web','bsm-remote','keyboard','display-manager','decky','controllers')
+          'bsm-remote','remote-desktop','keyboard','display-manager','decky','controllers')
 SCRIPTS={
   'clipboard':('clipboard-ssh','clipboard_bridge.py'),
   'audio':('audio-control',),
@@ -41,7 +41,7 @@ SCRIPTS={
 }
 USER_SERVICES={
   'controllers':('bazzite-controller-steam.service','bazzite-controller-gamepads.service'),
-  'lan-web':('bazzite-shortcuts-lan.service',),
+  'bsm-remote':('bazzite-shortcuts-lan.service',),
 }
 SYSTEM_SERVICES={
   'keyboard':KEYBOARD_UNITS,
@@ -50,7 +50,7 @@ SYSTEM_SERVICES={
 # Decky needs a controller reader to edit the mappings. Other features are
 # deliberately independent: removing Audio must not uninstall a controller or
 # delete the shortcut that used Audio. That shortcut becomes dormant instead.
-REQUIRES={'decky': {'controllers'}}
+REQUIRES={'decky': {'controllers'}, 'remote-desktop': {'bsm-remote'}}
 
 
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -90,7 +90,8 @@ def unit_identity(path):
     try:body=path.read_text(encoding='utf-8',errors='replace')
     except OSError:return False
     return ('Bazzite Controller Shortcuts' in body or 'Bazzite Toolkit' in body
-            or 'Bazzite Shortcuts Manager - LAN editor' in body)
+            or 'Bazzite Shortcuts Manager - LAN editor' in body
+            or 'Bazzite Shortcuts Manager - BSM Remote' in body)
 
 
 def installed():
@@ -105,13 +106,13 @@ def installed():
         if any(exists(SYS_UNITS/u) for u in units):found.add(feature)
     for comp in ('display-manager',):
         if comp in manifest_parts:found.add(comp)
-    from release_manager import lan_web_installed, managed_ssh_installed
-    if not lan_web_installed(HOME):found.discard('lan-web')
+    from release_manager import managed_ssh_installed
     if managed_ssh_installed():found.add('ssh')
     if (CONF/'display-manager-installed.json').is_file():found.add('display-manager')
     if owned_decky():found.add('decky')
     import remote_access
     if remote_access.addon_installed():found.add('bsm-remote')
+    if (CONF/'remote-desktop/settings.json').is_file():found.add('remote-desktop')
     if wake_on_controller.cleanup_pending(wake_on_controller.Host(), HOME, os.getuid()):
         found.add('controllers')
     return found
@@ -151,9 +152,7 @@ def removal_plan(selection):
                 files.append(p)
     # Manager shared backend/dispatcher, other module files, user aliases,
     # stored controller profiles, custom actions and KDE launcher are preserved.
-    user_services=tuple(u for c in selection if c!='lan-web' for u in USER_SERVICES.get(c,()))
-    if selection & {'lan-web','bsm-remote'} and not remains & {'lan-web','bsm-remote'}:
-        user_services+=USER_SERVICES['lan-web']
+    user_services=tuple(u for c in selection for u in USER_SERVICES.get(c,()))
     sys_services=tuple(u for c in selection for u in SYSTEM_SERVICES.get(c,()))
     user_paths=[USER_UNITS/u for u in user_services if (USER_UNITS/u).exists() or (USER_UNITS/u).is_symlink()]
     admin_paths=[SYS_UNITS/u for u in sys_services if (SYS_UNITS/u).exists() or (SYS_UNITS/u).is_symlink()]
@@ -182,18 +181,19 @@ def removal_plan(selection):
             user_paths.append(runtime)
     if 'bsm-remote' in selection:
         import remote_access
-        import remote_sync
         if not remote_access.addon_installed():
             raise ValueError('Unverified BSM Remote installation directory')
         remote_paths = (remote_access.app_directory(), remote_access.SETTINGS, remote_access.DEVICES,
                         remote_access.INVITE, remote_access.ROOT/'remote-acme',
-                        remote_access.ROOT/'remote-tls/imported', remote_sync.RECEIPTS,
-                        remote_sync.BACKUP)
+                        remote_access.ROOT/'remote-tls/imported',remote_access.ROOT/'remote-https-settings.json',
+                        remote_access.ROOT/'remote-receipts.json',remote_access.ROOT/'remote-last-backup.json')
         for path in remote_paths:
             if path.is_symlink() or path.parent.is_symlink():
                 raise ValueError('Symbolic link not accepted: '+str(path))
             if path.exists():
                 user_paths.append(path)
+    if 'remote-desktop' in selection:
+        user_paths.extend(path for path in (CONF/'remote-desktop', SHARE/'remote-desktop') if path.exists())
     user=pwd.getpwuid(os.getuid()).pw_name
     sudoers_paths=[]
     for c,suffix in (('power','power'),('display-manager','display-manager')):
@@ -275,51 +275,6 @@ def remove_shell_integration():
     print('Removed Manager SSH PATH block',flush=True)
 
 
-def remove_web_interfaces(plan):
-    import remote_access
-    import release_manager
-
-    selected, remaining = set(plan['selected']), set(plan['remaining'])
-    marker = release_manager.lan_http_marker(HOME)
-    if not remaining & {'bsm-remote','lan-web'}:
-        marker.unlink(missing_ok=True)
-        return
-    config = remote_access.settings()
-    remove_lan = 'lan-web' in selected
-    remove_remote = 'bsm-remote' in selected
-    previous_marker = marker.read_bytes() if remove_lan and marker.is_file() else None
-    updated = config
-    if config.get('enabled') and remove_remote:
-        updated = {**config,'enabled':False}
-    elif config.get('enabled') and remove_lan and not config.get('remoteOnly'):
-        updated = {**config,'remoteOnly':True}
-
-    command = ['systemctl','--user']
-    unit = remote_access.UNIT
-    running = subprocess.run([*command,'is-active','--quiet',unit],
-                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode == 0
-    disable = (remove_remote and config.get('remoteOnly')) or (remove_lan and not config.get('enabled'))
-    try:
-        if remove_lan:
-            release_manager._atomic_bytes(marker,b'remote-only\n',0o600)
-        if updated != config:
-            remote_access.write(remote_access.SETTINGS,updated)
-        operation = ('disable','--now') if disable else ('restart',) if running else ()
-        if operation and not execute(*command,*operation,unit):
-            raise ValueError('Could not reload the remaining web interface.')
-    except Exception:
-        if remove_lan:
-            if previous_marker is None:
-                marker.unlink(missing_ok=True)
-            else:
-                release_manager._atomic_bytes(marker,previous_marker,0o600)
-        if updated != config:
-            remote_access.write(remote_access.SETTINGS,config)
-        if running:
-            execute(*command,'restart',unit)
-        raise
-
-
 def remove(plan):
     # Recompute plan immediately before any change; do not trust an old preview.
     plan=removal_plan(set(plan['selected']))
@@ -332,6 +287,10 @@ def remove(plan):
             wake_on_controller.cleanup(HOME)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             raise ValueError(f'Wake-on-Controller cleanup failed. Removal stopped before deleting components: {exc}') from exc
+    if 'bsm-remote' in plan['selected']:
+        import remote_access
+        import remote_tailscale
+        remote_tailscale.remove(remote_access.settings(),interactive=True)
     for unit in plan['user_services']:
         path=USER_UNITS/unit
         if path.is_file() and not path.is_symlink():
@@ -347,8 +306,9 @@ def remove(plan):
         # only unlink the exact managed entry, including a stale symlink.
         if not execute('sudo','rm','-f','--',str(path)):
             raise ValueError('Unable to remove '+str(path))
-    if set(plan['selected']) & {'bsm-remote','lan-web'}:
-        remove_web_interfaces(plan)
+    if 'remote-desktop' in plan['selected']:
+        import remote_desktop
+        remote_desktop.remove()
     for path in plan['files']:
         remove_owned(path)
     for path in plan['user_paths']:

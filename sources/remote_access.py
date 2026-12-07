@@ -33,6 +33,9 @@ TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
 LAN_NETWORKS = tuple(map(ipaddress.IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
 DEFAULT_PORT = 8766
+HTTP_PORT = 8765
+TAIL_PROXY_PORT = 18766
+TAIL_RANGE = ipaddress.IPv4Network('100.64.0.0/10')
 LETS_ENCRYPT_LIVE = Path('/etc/letsencrypt/live')
 STATIC = release_manager.REMOTE_ASSETS
 
@@ -68,6 +71,72 @@ def settings():
     config = read(SETTINGS, {})
     config.pop('mac', None)
     return config
+
+
+def mode(config):
+    return config.get('mode', 'https')
+
+
+def listener(config):
+    kind = mode(config)
+    if kind == 'tailscale':
+        return '127.0.0.1', TAIL_PROXY_PORT
+    return config['bind'], urlsplit(config['endpoint']).port or (80 if kind == 'http' else 443)
+
+
+def networks():
+    """Return private IPv4 addresses on active physical Ethernet and Wi-Fi links."""
+    try:
+        rows = json.loads(subprocess.check_output(['ip','-j','-4','address','show','up'], timeout=3))
+        routes = json.loads(subprocess.check_output(['ip','-j','-4','route','show','default'], timeout=3))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    priority = {row.get('dev'):row.get('metric', 0) for row in routes}
+    found = []
+    for row in rows:
+        name = row['ifname']
+        if not (Path('/sys/class/net')/name/'device').exists():
+            continue
+        for address in row.get('addr_info', []):
+            ip = address['local']
+            if private_ipv4(ip):
+                found.append({'interface': name, 'address': ip, 'prefix': address['prefixlen']})
+    return sorted(found,key=lambda row:(priority.get(row['interface'], 100000), row['interface'], row['address']))
+
+
+def network_for(interface='', address=''):
+    options = networks()
+    return next((row for row in options if (not interface or row['interface'] == interface)
+                 and (not address or row['address'] == address)), None)
+
+
+def http_config(selected=None, *, enabled=True, old=None):
+    old = old or {}
+    config = {'mode':'http','enabled':enabled,'name':old.get('name') or socket.gethostname()[:64],
+              'staticDirectory':str(app_directory())}
+    if selected:
+        bind = selected['address']
+        origin = f'http://{bind}:{HTTP_PORT}'
+        names = {socket.gethostname().lower(), socket.gethostname().lower().split('.')[0]+'.local'}
+        config.update(bind=bind, endpoint=origin, origin=origin, app=origin+'/',
+                      interface=selected['interface'], prefix=selected['prefix'],
+                      aliases=sorted(x for x in names if re.fullmatch(r'[a-z0-9][a-z0-9.-]{0,252}',x)))
+    return config
+
+
+def same_lan(config, client):
+    try:
+        return (private_ipv4(client) and ipaddress.IPv4Address(client) in
+                ipaddress.IPv4Network(f"{config['bind']}/{config['prefix']}",strict=False))
+    except (KeyError, ValueError):
+        return False
+
+
+def tail_ipv4(value):
+    try:
+        return ipaddress.IPv4Address(value) in TAIL_RANGE
+    except ValueError:
+        return False
 
 
 def devices():
@@ -325,7 +394,7 @@ def configure(data):
         raise ValueError('Choose this PC’s private IPv4 address and an HTTPS port above 1023 other than 8765')
     app_parts = urlsplit(app)
     origin = f'https://{app_parts.netloc}'
-    config = {'enabled': True, 'endpoint': endpoint, 'app': app, 'origin': origin,
+    config = {'mode':'https','enabled': True, 'endpoint': endpoint, 'app': app, 'origin': origin,
               'bind': str(bind), 'name': label(data.get('name')),
               'certificate': data.get('certificate', ''), 'key': data.get('key', ''),
               'staticDirectory': data.get('staticDirectory', '')}
@@ -350,10 +419,14 @@ def configure(data):
 def public_settings(*, lan_ip=None):
     config = settings()
     result = {'config': config, 'installed': addon_installed(), 'devices': [
-        {'id': key, 'name': entry['name'], 'scopes': entry['scopes']}
+        {'id': key, 'name': entry['name'], 'scopes': entry['scopes'], 'realm':entry.get('realm','https')}
         for key, entry in devices().items()
-    ], 'qrAvailable': qr_library() is not None}
-    if lan_ip is not None and not {'name', 'bind', 'endpoint', 'app', 'certificate', 'key', 'staticDirectory'} <= config.keys():
+    ], 'qrAvailable': qr_library() is not None, 'networks':networks()}
+    if config:
+        result['config'] = {**config,'mode':mode(config)}
+    result['httpsConfig'] = (config if mode(config) == 'https' and config.get('endpoint')
+                             else read(ROOT/'remote-https-settings.json',{}))
+    if lan_ip is not None and not result['httpsConfig']:
         result['defaults'], result['setupHints'] = setup_defaults(lan_ip)
     return result
 
@@ -387,10 +460,10 @@ def qr_matrix(value):
 
 def invite(request, *, owner=None):
     code = secrets.token_urlsafe(32)
-    scopes = ['configuration'] + [name for name in ('control', 'clipboard', 'custom') if request.get(name) is True]
+    scopes = ['configuration'] + [name for name in ('control', 'clipboard', 'custom', 'streaming') if request.get(name) is True]
     with pairing_lock():
         config = settings()
-        if config.get('enabled') is not True:
+        if config.get('enabled') is not True or not config.get('app') or not config.get('endpoint'):
             raise ValueError('Enable BSM Remote first')
         payload = {'endpoint': config['endpoint'], 'name': config['name']}
         def link(data):
@@ -398,7 +471,8 @@ def invite(request, *, owner=None):
             return config['app'] + '#pair=' + encoded.decode().rstrip('=')
         manual = link(payload)
         qr = qr_matrix(link({**payload, 'code': code}))
-        record = {'digest': digest(code), 'expires': time.time() + 300, 'scopes': scopes}
+        record = {'digest': digest(code), 'expires': time.time() + 300, 'scopes': scopes,
+                  'realm':'http' if mode(config) == 'http' else 'https'}
         if owner:
             record['owner'] = digest(owner)
         write(INVITE, record)
@@ -418,32 +492,40 @@ def clear_invite(field=None, value=None):
             INVITE.unlink(missing_ok=True)
 
 
+class ExpiredInvitation(PermissionError):
+    pass
+
+
 def redeem(code, name):
     name = label(name)
     if not isinstance(code, str) or not TOKEN.fullmatch(code):
         raise PermissionError
     with pairing_lock():
         record = read(INVITE, {})
-        if record.get('expires', 0) <= time.time() or not hmac.compare_digest(record['digest'], digest(code)):
+        if not hmac.compare_digest(record.get('digest',''), digest(code)):
             raise PermissionError
+        if record.get('expires', 0) <= time.time():
+            raise ExpiredInvitation
         registered = devices()
         if len(registered) >= 32:
             raise ValueError('Device limit reached. Revoke a device in the Manager.')
         INVITE.unlink()
         key = uuid.uuid4().hex
         token = secrets.token_urlsafe(32)
-        registered[key] = {'name': name, 'digest': digest(token), 'scopes': record['scopes']}
+        registered[key] = {'name': name, 'digest': digest(token), 'scopes': record['scopes'],
+                           'realm':record.get('realm','https')}
         write(DEVICES, registered)
     return {'device': key, 'token': token, 'scopes': record['scopes']}
 
 
-def authorize(header):
+def authorize(header, *, mode='https'):
     key, separator, token = header.removeprefix('Bearer ').partition('.')
     if (not header.startswith('Bearer ') or not separator or
             not re.fullmatch(r'[0-9a-f]{32}', key) or not TOKEN.fullmatch(token)):
         raise PermissionError
     device = devices().get(key)
-    if not device or not hmac.compare_digest(device['digest'], digest(token)):
+    realm = 'http' if mode == 'http' else 'https'
+    if not device or device.get('realm','https') != realm or not hmac.compare_digest(device['digest'], digest(token)):
         raise PermissionError
     return key, device['scopes']
 
@@ -455,3 +537,28 @@ def revoke(key):
             raise ValueError('Choose a paired device')
         del registered[key]
         write(DEVICES, registered)
+
+
+def streaming_permission(key, enabled):
+    with pairing_lock():
+        registered = devices()
+        if not isinstance(key, str) or key not in registered or type(enabled) is not bool:
+            raise ValueError('Choose a paired device and its streaming permission.')
+        entry = registered[key]
+        scopes = [scope for scope in entry['scopes'] if scope != 'streaming']
+        if enabled:
+            scopes.append('streaming')
+        entry['scopes'] = scopes
+        write(DEVICES, registered)
+
+
+def clear_streaming_permissions():
+    with pairing_lock():
+        registered = devices()
+        changed = False
+        for entry in registered.values():
+            if 'streaming' in entry['scopes']:
+                entry['scopes'].remove('streaming')
+                changed = True
+        if changed:
+            write(DEVICES, registered)

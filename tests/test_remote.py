@@ -161,6 +161,19 @@ class RemoteTests(unittest.TestCase):
         self.access.revoke(device_id)
         self.assertEqual(self.send(port,'status',auth=auth)[0],401)
 
+    def test_audio_inventory_excludes_sunshine_sinks(self):
+        audio = self.manager.DISPLAY_AUDIO
+        physical = {'name':'physical-output','index':3,'description':'Test speakers'}
+        virtual = {'name':'sink-sunshine-stereo','index':4,'description':'Test streaming sink'}
+        with patch.object(audio,'_pactl_available',return_value=True), \
+                patch.object(audio,'_run_pactl',return_value=(0,'physical-output','')), \
+                patch.object(audio,'_pactl_json',side_effect=[[physical,virtual],[]]), \
+                patch.object(audio,'drm_display_edids',return_value={}), \
+                patch.object(audio,'alsa_eld_entries',return_value=[]):
+            inventory = audio.inventory()
+        self.assertEqual([row['target']['sink_name'] for row in inventory['outputs']], ['physical-output'])
+        self.assertEqual(inventory['current']['target']['sink_name'], 'physical-output')
+
     def test_pairing_link_requires_separate_code_and_leaving_invalidates_only_that_invite(self):
         first = self.access.invite({}, owner='desktop-session')
         second = self.access.invite({}, owner='other-session')
@@ -177,8 +190,9 @@ class RemoteTests(unittest.TestCase):
             self.access.redeem(second['code'], 'Test phone')
         expired = self.access.invite({})
         with patch.object(self.access.time, 'time', return_value=time.time()+301):
-            with self.assertRaises(PermissionError):
+            with self.assertRaises(self.access.ExpiredInvitation):
                 self.access.redeem(expired['code'], 'Test phone')
+            self.assertEqual(self.send(self.start_https(),'pair',{'code':expired['code'],'deviceName':'Test Phone'})[0],410)
 
     def test_sync_revision_and_shared_file_change_notification(self):
         port = self.start_https()
@@ -202,50 +216,250 @@ class RemoteTests(unittest.TestCase):
             _, changed, _ = self.send(port,'status',auth=auth)
             self.assertNotEqual(changed['revision'], status['revision'])
 
-    def test_overview_keeps_shared_listeners_independent(self):
-        with (patch.object(self.access,'addon_installed',return_value=True),
-              patch.object(self.manager.release_manager,'lan_web_installed',return_value=True),
-              patch.object(self.manager,'status',return_value='active'),
-              patch.object(self.manager.lan_auth,'configured',return_value=True),
-              patch.object(self.manager,'listener_is_open',side_effect=lambda host, port:port==8766)):
-            self.access.write(self.access.SETTINGS,{**self.config,'remoteOnly':True})
-            self.assertEqual(self.manager.interface_states(), {'lan-web':'Disabled','bsm-remote':'Running'})
-            self.access.write(self.access.SETTINGS,{**self.config,'remoteOnly':False})
-            self.assertEqual(self.manager.interface_states(), {'lan-web':'Error','bsm-remote':'Running'})
+    def test_overview_reports_one_listener(self):
+        with patch.object(self.access,'addon_installed',return_value=True), \
+             patch.object(self.manager,'listener_is_open',return_value=True):
+            self.assertEqual(self.manager.interface_states(),{'bsm-remote':'Running'})
+            self.access.write(self.access.SETTINGS,{**self.config,'enabled':False})
+            self.assertEqual(self.manager.interface_states(),{'bsm-remote':'Disabled'})
 
-    def test_lan_shell_reuses_manager_with_authenticated_routes(self):
-        lan = importlib.import_module('lan_server')
-        listener = lan.LimitedServer(('127.0.0.1',0),lan.Handler)
-        worker = threading.Thread(target=listener.serve_forever,kwargs={'poll_interval':.05},daemon=True)
-        worker.start()
-        self.addCleanup(listener.server_close)
-        self.addCleanup(worker.join)
-        self.addCleanup(listener.shutdown)
-        host = f'127.0.0.1:{listener.server_port}'
-        origin = 'http://' + host
-        token = 'fixture-session'
-        headers = {'Host':host,'Cookie':'bsm_session='+token,'X-Bazzite-Token':'lan',
-                   'Content-Type':'application/json','Origin':origin}
+    def test_http_pairing_and_token_survive_listener_restart_and_isolate_https(self):
+        access = self.access
+        _, secure_device = self._device(self.config)
+        with closing(access.socket.socket()) as probe:
+            probe.bind(('127.0.0.1',0))
+            port = probe.getsockname()[1]
+        network = {'interface':'fixture','address':'127.0.0.1','prefix':24}
+        with patch.object(access,'HTTP_PORT',port), patch.object(access,'same_lan',return_value=True):
+            config = access.http_config(network)
+            access.write(access.SETTINGS,config)
+            code = access.invite({'streaming':True})['code']
+            local = config['origin']
 
-        def call(method, path, *, overrides=None, body=None):
-            conn = HTTPConnection(host, timeout=3)
+            def check(server, method, route, payload=None, auth=None, origin=local, extra=None):
+                headers = {'Host':local.split('//')[1],'Origin':origin,'X-BSM-Remote':'1'}
+                headers.update(extra or {})
+                if auth:
+                    headers['Authorization'] = auth
+                if payload is not None:
+                    headers['Content-Type'] = 'application/json'
+                with closing(HTTPConnection('127.0.0.1',server.server_port,timeout=3)) as connection:
+                    connection.request(method,route,json.dumps(payload) if payload is not None else None,headers)
+                    reply = connection.getresponse()
+                    return reply.status, json.loads(reply.read()), reply.getheader('Set-Cookie')
+
+            def serve():
+                server = self.backend.RemoteServer(config)
+                thread = threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.02},daemon=True)
+                thread.start()
+                return server
+
+            server = serve()
             try:
-                conn.request(method,path,body,{**headers,**(overrides or {})})
-                response = conn.getresponse()
-                return response.status,response.read()
+                status, result, _ = check(server,'POST','/remote/v1/pair',{'code':code,'deviceName':'Browser'})
+                self.assertEqual(status,200,result)
+                auth = 'Bearer '+result['device']+'.'+result['token']
+                self.assertEqual(check(server,'GET','/remote/v1/status',auth=secure_device)[0],401)
+                self.assertEqual(check(server,'GET','/remote/v1/status',auth=auth,origin='http://elsewhere.test')[0],403)
+                self.assertEqual(check(server,'GET','/api/state',auth=auth)[0],404)
+                self.assertEqual(check(server,'GET','/desktop/stream.html',auth=auth)[0],403)
+                lease = 'a'*43
+                with patch.object(server.desktop,'begin',return_value=({'lease':'id'},lease)) as begin:
+                    route = '/remote/v1/desktop-start'
+                    self.assertEqual(check(server,'POST',route,{},secure_device)[0],401)
+                    self.assertEqual(check(server,'POST',route,{},auth,origin='http://elsewhere.test')[0],403)
+                    begin.assert_not_called()
+                    status, result, cookie = check(server,'POST',route,{},auth)
+                    self.assertEqual(status,200)
+                    self.assertEqual(cookie,f'bsmDesktopHttp={lease}; Path=/desktop/; HttpOnly; SameSite=Strict')
+                with patch.object(server.desktop,'forward',return_value=(200,{},'application/json',{})) as forward:
+                    route = '/desktop/stream.html'
+                    check(server,'GET',route,extra={'Cookie':'bsmDesktop='+lease})
+                    self.assertIsNone(forward.call_args.args[0])
+                    self.assertEqual(check(server,'GET',route,extra={'Cookie':cookie.split(';')[0]})[0],200)
+                    self.assertEqual(forward.call_args.args[0],lease)
+                    forward.reset_mock()
+                    self.assertEqual(check(server,'GET',route,origin='https://other.test',extra={'Cookie':cookie})[0],403)
+                    forward.assert_not_called()
+                with self.assertRaises(PermissionError):
+                    access.authorize(auth)
             finally:
-                conn.close()
+                server.shutdown()
+                server.server_close()
+            server = serve()
+            try:
+                status,result,_ = check(server,'GET','/remote/v1/status',auth=auth)
+                self.assertEqual((status,result['mode']),(200,'http'))
+                access.revoke(auth.removeprefix('Bearer ').split('.')[0])
+                self.assertEqual(check(server,'GET','/remote/v1/status',auth=auth)[0],401)
+            finally:
+                server.shutdown()
+                server.server_close()
 
-        self.assertIn(b'Sign in', call('GET','/')[1])
-        self.assertEqual(call('GET','/api/state')[0],401)
-        with patch.object(lan,'credential_stamp',return_value='fixture'):
-            listener.sessions[token] = (time.monotonic()+10,lan.credential_stamp())
-            self.assertIn(b'Overview',call('GET','/')[1])
-            self.assertIn(b'"interfaces"',call('GET','/api/state')[1])
-            self.assertEqual(call('GET','/api/state',overrides={'Host':'elsewhere.example.test'})[0],403)
-            self.assertEqual(call('POST','/api/hotkeys/defaults',body='{}',overrides={'Origin':'http://elsewhere.example.test'})[0],403)
-            self.assertEqual(call('POST','/api/lan/remote',body='{}')[0],404)
-            self.assertEqual(call('POST','/api/document',body='{"key":"start"}')[0],200)
+    def _device(self, config):
+        self.access.write(self.access.SETTINGS,config)
+        invitation = self.access.invite({})
+        device = self.access.redeem(invitation['code'],'Fixture')
+        return device, 'Bearer '+device['device']+'.'+device['token']
+
+    def test_tailnet_proxy_still_requires_bsm_authorization(self):
+        access = self.access
+        url = 'https://pc.fixture.ts.net:8443'
+        config = {**self.config,'mode':'tailscale','endpoint':url,'origin':url,'app':url+'/',
+                  'bind':'100.100.1.1'}
+        _, auth = self._device(config)
+        with closing(access.socket.socket()) as probe:
+            probe.bind(('127.0.0.1',0))
+            port = probe.getsockname()[1]
+        with patch.object(access,'TAIL_PROXY_PORT',port):
+            server = self.backend.RemoteServer(config)
+        thread = threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.02},daemon=True)
+        thread.start()
+        try:
+            headers = {'Host':'pc.fixture.ts.net:8443','X-BSM-Remote':'1'}
+            def status(extra):
+                with closing(HTTPConnection('127.0.0.1',port,timeout=3)) as connection:
+                    connection.request('GET','/remote/v1/status',headers={**headers,**extra})
+                    reply = connection.getresponse()
+                    reply.read()
+                    return reply.status
+            self.assertEqual(status({'Authorization':auth}),403)
+            self.assertEqual(status({'X-Forwarded-Proto':'https'}),401)
+            self.assertEqual(status({'X-Forwarded-Proto':'https','Authorization':auth}),200)
+            self.assertEqual(status({'X-Forwarded-Proto':'https','Authorization':auth,'Origin':'https://wrong.test'}),403)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_tailscale_only_changes_its_own_serve_route(self):
+        ts = importlib.import_module('remote_tailscale')
+        info = {'ready':True,'domain':'pc.fixture.ts.net','address':'100.100.1.1'}
+        key = f"{info['domain']}:{ts.PORT}"
+        owned = {'TCP':{str(ts.PORT):{'HTTPS':True}}, 'Web':{key:{'Handlers':{'/':{'Proxy':ts.TARGET}}}}}
+        unrelated = {'TCP':{'443':{'HTTPS':True}},'Web':{'pc.fixture.ts.net:443':{'Handlers':{'/':{'Proxy':'http://127.0.0.1:99'}}}}}
+        with patch.object(ts,'status',return_value=info), patch.object(ts,'_serve') as command:
+            with patch.object(ts,'_serve_status',side_effect=[unrelated,owned]):
+                config,created = ts.configuration({})
+            self.assertTrue(created)
+            self.assertEqual(config['endpoint'],'https://'+key)
+            command.assert_called_once_with('--bg',f'--https={ts.PORT}','--yes',ts.TARGET,interactive=False)
+            command.reset_mock()
+            with patch.object(ts,'_serve_status',return_value=owned):
+                with self.assertRaisesRegex(ValueError,'already uses port'):
+                    ts.configuration({})
+                ts.remove(config)
+            command.assert_called_once_with(f'--https={ts.PORT}','off',interactive=False)
+            command.reset_mock()
+            with patch.object(ts,'_serve_status',return_value={**owned,'AllowFunnel':{key:True}}):
+                ts.remove(config)
+            command.assert_not_called()
+
+    def test_tailscale_prelogin_null_fields_and_missing_prerequisites(self):
+        ts = importlib.import_module('remote_tailscale')
+        info = {'BackendState':'NeedsLogin','TailscaleIPs':None,'CertDomains':None,'CurrentTailnet':None,
+                'Self':{'DNSName':'','TailscaleIPs':None}}
+        with patch.object(ts.shutil,'which',return_value='/usr/bin/tailscale'), \
+                patch.object(ts,'_json',return_value=info), patch.object(ts,'_serve_status',return_value={}) as serve:
+            status = ts.status()
+            self.assertEqual(status['state'],'NeedsLogin')
+            self.assertTrue(status['daemon'])
+            self.assertFalse(status['ready'])
+            serve.assert_not_called()
+            with self.assertRaisesRegex(ValueError,'Sign in'):
+                ts.configuration({})
+            info.update(BackendState='NeedsMachineAuth')
+            with self.assertRaisesRegex(ValueError,'Approve this PC'):
+                ts.configuration({})
+            info.update(BackendState='Running', TailscaleIPs=[None, '100.100.1.1'],
+                        Self={'DNSName':'test.fixture.ts.net.','TailscaleIPs':None})
+            with self.assertRaisesRegex(ValueError,'MagicDNS'):
+                ts.configuration({})
+            info.update(CurrentTailnet={'MagicDNSEnabled':True})
+            with self.assertRaisesRegex(ValueError,'HTTPS Certificates'):
+                ts.configuration({})
+            info.update(CertDomains=[None,'TEST.fixture.ts.net.'])
+            status = ts.status()
+            self.assertTrue(status['ready'])
+            self.assertFalse(status['serving'])
+            self.assertEqual(status['address'],'100.100.1.1')
+
+    def test_tailscale_ambiguous_serve_state_does_not_change_existing_routes(self):
+        ts = importlib.import_module('remote_tailscale')
+        info = {'ready':True,'domain':'pc.fixture.ts.net','address':'100.100.1.1'}
+        with patch.object(ts,'status',return_value=info), patch.object(ts,'_serve') as command:
+            for value in (False, [], {'TCP':[]}, {'Web':{'pc.fixture.ts.net:8443':None}},
+                          {'Foreground':{'session':{'AllowFunnel':[]}}}):
+                with self.subTest(value=value), patch.object(ts,'_json',return_value=value):
+                    with self.assertRaisesRegex(ValueError,'Could not inspect'):
+                        ts.configuration({})
+            with patch.object(ts,'_json',return_value={'TCP':None,'Web':None,'Foreground':None,'AllowFunnel':None}):
+                self.assertFalse(ts._occupied(ts._serve_status()))
+            command.assert_not_called()
+
+    def test_tailscale_initial_setup_enables_then_logs_in_only_when_needed(self):
+        ts = importlib.import_module('remote_tailscale')
+        inactive = {'state':'Inactive','running':False}
+        login = {'state':'NeedsLogin','running':False}
+        running = {'state':'Running','running':True}
+        with patch.object(ts.shutil,'which',return_value='/usr/bin/tailscale'), \
+                patch.object(ts,'status',side_effect=[inactive,login,running, running]), \
+                patch.object(ts,'_run') as inspect, patch.object(ts.subprocess,'run') as run, \
+                patch('builtins.open') as terminal:
+            inspect.return_value.returncode = 0
+            inspect.return_value.stdout = '    tailscale ACTION=""'
+            run.return_value.returncode = 0
+            ts.enable_service()
+            ts.enable_service()
+            self.assertEqual([call.args[0] for call in run.call_args_list],
+                             [['ujust','tailscale','enable'],['sudo','tailscale','login']])
+            terminal.assert_called_once_with('/dev/tty','w')
+
+    def test_tailscale_probe_checks_the_page_after_the_tls_handshake(self):
+        config = {'mode':'tailscale','endpoint':'https://pc.fixture.ts.net:8443','bind':'100.100.1.1'}
+        unavailable = b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n'
+        page = b'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 0\r\n\r\n'
+        with patch('socket.create_connection') as connect, patch('ssl.create_default_context') as tls, patch('time.sleep'):
+            secure = tls.return_value.wrap_socket.return_value.__enter__.return_value
+            secure.makefile.side_effect = [BytesIO(unavailable),BytesIO(page)]
+            self.manager.verify_remote_https(config)
+            self.assertEqual(connect.call_count,2)
+            self.assertIn(b'Host: pc.fixture.ts.net:8443',secure.sendall.call_args.args[0])
+
+    def test_dns_update_publishes_only_explicit_private_ipv4(self):
+        from urllib.parse import parse_qs, urlsplit
+        dns = self.acme.remote_dns
+        with patch.object(dns,'_request',return_value=b'OK') as request:
+            dns.publish('duckdns','pc.duckdns.org','192.168.10.2','fixture-dns-token')
+            self.assertEqual(parse_qs(urlsplit(request.call_args.args[0]).query),
+                             {'domains':['pc'],'token':['fixture-dns-token'],'ip':['192.168.10.2']})
+            request.reset_mock()
+            with self.assertRaises(ValueError):
+                dns.publish('duckdns','pc.duckdns.org','8.8.8.8','fixture-dns-token')
+            request.assert_not_called()
+        with patch.object(dns,'_json',side_effect=[
+                {'success':True,'result':[]}, {'success':True,'result':[{'id':'zone'}]},
+                {'success':True,'result':[{'id':'record','type':'A','content':'192.168.10.1'}]},
+                {'success':True,'result':{}}]) as api:
+            dns.publish('cloudflare','pc.example.net','192.168.10.2','fixture-dns-token')
+            self.assertEqual(api.call_args.kwargs['method'],'PATCH')
+            self.assertEqual(api.call_args.kwargs['data']['content'],'192.168.10.2')
+            self.assertFalse(api.call_args.kwargs['data']['proxied'])
+
+    def test_install_all_selects_only_missing_compatible_modules(self):
+        manager = self.manager
+        decky = importlib.import_module('decky_installer')
+        with (patch.object(manager,'installed_components',return_value={
+                part:part in ('ssh','displays','bsm-remote','remote-desktop') for part in manager.COMPONENTS}),
+              patch.object(manager,'installed_universal',return_value=True),
+              patch.object(decky,'installed_loader',return_value=False),
+              patch.object(manager,'install_start',return_value={'jobToken':'test'}) as install):
+            self.assertEqual(manager.install_all(True),{'jobToken':'test'})
+        parts,choice,confirmed = install.call_args.args
+        self.assertIn('keyboard',parts)
+        self.assertNotIn('decky',parts)
+        self.assertNotIn('bsm-remote',parts)
+        self.assertNotIn('ssh',parts)
+        self.assertEqual((choice,confirmed),('none',True))
 
     def test_clipboard_reads_and_sends_through_active_session(self):
         manager = self.manager
@@ -257,8 +471,10 @@ class RemoteTests(unittest.TestCase):
         command.chmod(0o700)
         clipboard = manager.HOME/'selection'
         injected = manager.HOME/'injected'
+        keys = manager.HOME/'keypresses'
         env = dict(os.environ, HOME=str(manager.HOME), PATH=f"{bin_dir}:{os.environ['PATH']}",
-                   BSM_FIXTURE_MODE='plasma', BSM_FIXTURE_SELECTION=str(clipboard), BSM_FIXTURE_INPUT=str(injected))
+                   BSM_FIXTURE_MODE='plasma', BSM_FIXTURE_SELECTION=str(clipboard), BSM_FIXTURE_INPUT=str(injected),
+                   BSM_FIXTURE_KEYS=str(keys))
         bridge = bin_dir/'clipboard_bridge.py'
         bridge.write_text(
             "import os, runpy\n"
@@ -275,8 +491,10 @@ class RemoteTests(unittest.TestCase):
                     test "$2:$3" = --file:-
                     cat > "$BSM_FIXTURE_INPUT"
                 else
-                    test "$*" = "key 29:1 47:1 47:0 29:0"
-                    cat "$BSM_FIXTURE_SELECTION" > "$BSM_FIXTURE_INPUT"
+                    printf '%s\n' "$*" >> "$BSM_FIXTURE_KEYS"
+                    if test "$*" = "key 29:1 47:1 47:0 29:0"; then
+                        cat "$BSM_FIXTURE_SELECTION" > "$BSM_FIXTURE_INPUT"
+                    fi
                 fi
             ''',
             'sg':'exit 1',
@@ -311,7 +529,23 @@ class RemoteTests(unittest.TestCase):
                 self.assertEqual((status,result['message']), (200,'Text sent to the focused field.'))
                 self.assertEqual(forwarded[-1],value.encode())
                 self.assertEqual(injected.read_bytes(),value.encode())
+                literal = '<html>Été + 42</html>\n\n--copy'
+                self.backend.clipboard({'operation':'insert','text':literal},plain=True)
+                self.assertEqual(injected.read_bytes(),literal.encode())
             self.assertEqual(self.send(port,'clipboard',{'operation':'insert','text':''},auth=auth)[0],422)
+            env['BSM_FIXTURE_MODE']='plasma'
+            keys.write_text('')
+            literal = 'Été 42\n😀'
+            edits = [{'erase':2,'text':literal},{'key':'Enter'},{'key':'Delete'}]
+            self.backend.clipboard({'operation':'live-edits','edits':edits},plain=True)
+            self.assertEqual(json.loads(forwarded[-1]),edits)
+            self.assertEqual(injected.read_bytes(),literal.encode())
+            expected = ['key 14:1 14:0 14:1 14:0','key 29:1 47:1 47:0 29:0','key 28:1 28:0','key 111:1 111:0']
+            self.assertEqual(keys.read_text().splitlines(),expected)
+            for invalid in ({'erase':257},{'key':'F12'},{'text':'invalid\0text'}):
+                with self.assertRaises(self.backend.ClipboardError):
+                    self.backend.clipboard({'operation':'live-edits','edits':[{'text':'should not be typed'},invalid]},plain=True)
+                self.assertEqual(keys.read_text().splitlines(),expected)
             env.update(BSM_FIXTURE_MODE='plasma', BSM_FIXTURE_FAIL='1')
             injected.unlink()
             status, result, _ = self.send(port,'clipboard',{'operation':'insert','text':'fixture'},auth=auth)
@@ -536,7 +770,7 @@ class RemoteTests(unittest.TestCase):
         with patch.object(access, 'setup_defaults') as detect:
             response = access.public_settings(lan_ip='192.168.10.15')
         detect.assert_not_called()
-        self.assertEqual(response['config'], saved)
+        self.assertEqual(response['config'], {**saved,'mode':'https'})
         bundled = Path(access.__file__).parent/'BSM-Remote'
         with patch.object(access,'import_addon_tls',return_value={}):
             access.install_addon(bundled)
@@ -544,8 +778,8 @@ class RemoteTests(unittest.TestCase):
 
     def test_desktop_setup_guide_is_in_the_packaged_docs(self):
         guide = self.manager.open_document('remote')['text']
-        self.assertIn('Prepare the PC', guide)
-        self.assertIn('Install on the phone', guide)
+        self.assertIn('Install and configure', guide)
+        self.assertIn('Tailscale HTTPS', guide)
         self.assertIn('getent ahostsv4', guide)
         self.assertIn('Send Phone Clipboard', guide)
         bundle = Path(self.access.__file__).parent/'BSM-Remote'
@@ -575,54 +809,38 @@ class RemoteTests(unittest.TestCase):
         self.assertTrue(original_chain.is_file() and original_key.is_file())
         self.assertFalse(access.SETTINGS.exists())
 
-    def test_remote_and_lan_have_independent_installation_state(self):
+    def test_legacy_web_service_migrates_and_keeps_https_configurations(self):
         manager, access = self.manager, self.access
         core = runpy.run_path(str(manager.CORE_INSTALLER))
-        setup = core['setup_lan_service']
-        home, command = Path.home(), ['systemctl','--user']
+        setup = core['setup_remote_service']
+        home = Path.home()
         app = home/'installed-payload'
         backend = app/'backend'
         backend.mkdir(parents=True)
-        (backend/'lan_server.py').touch()
-        (backend/'lan_auth.py').write_text('def configured(): return False\n')
+        for name in ('lan_server.py','lan_auth.py','mobile.html'):
+            (backend/name).touch()
+        legacy = manager.release_manager.lan_http_marker(home)
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text('installed')
+        credentials = access.ROOT/'lan-credentials.json'
+        credentials.touch()
         access.SETTINGS.unlink()
-        with patch.dict(setup.__globals__, {'APP':app,'HOME':home,'run':lambda *_: None}), \
-             patch.object(subprocess,'run',return_value=subprocess.CompletedProcess(command,1)):
-            setup(install_http=False)
+        network = {'address':'192.168.10.2','interface':'fixture','prefix':24}
+        with patch.dict(setup.__globals__,{'APP':app,'HOME':home,'CONF':access.ROOT,'run':lambda *_:None}), \
+             patch.object(access,'network_for',return_value=network):
+            setup()
             unit = home/'.config/systemd/user'/access.UNIT
-            self.assertTrue(unit.is_file())
-            self.assertFalse(manager.lan_settings()['installed'])
-            with self.assertRaisesRegex(ValueError,'Install LAN Web'):
-                manager.toggle_lan(True)
-            setup(install_http=True)
-            self.assertTrue(manager.lan_settings()['installed'])
-            setup(install_http=False)
-            self.assertTrue(manager.lan_settings()['installed'])
-
-        removal = importlib.import_module('selective_uninstall')
-        with patch.object(removal,'HOME',home), \
-             patch.object(subprocess,'run',return_value=subprocess.CompletedProcess(command,0)), \
-             patch.object(removal,'execute',return_value=True) as execute:
+            self.assertIn('remote_server.py',unit.read_text())
+            self.assertTrue(importlib.import_module('selective_uninstall').unit_identity(unit))
+            self.assertEqual((access.settings()['mode'],access.settings()['endpoint']),
+                             ('http','http://192.168.10.2:8765'))
+            self.assertFalse(legacy.exists() or credentials.exists() or (backend/'lan_server.py').exists())
+            _, auth = self._device(self.config)
             access.write(access.SETTINGS,{**self.config,'remoteOnly':False})
-            plan = {'selected':['lan-web'],'remaining':['bsm-remote']}
-            execute.return_value = False
-            with self.assertRaisesRegex(ValueError,'reload'):
-                removal.remove_web_interfaces(plan)
-            self.assertTrue(manager.lan_settings()['installed'])
-            self.assertFalse(access.settings()['remoteOnly'])
-            execute.return_value = True
-            removal.remove_web_interfaces(plan)
-            self.assertFalse(manager.lan_settings()['installed'])
-            self.assertTrue(access.settings()['enabled'])
-            self.assertTrue(access.settings()['remoteOnly'])
-            execute.assert_called_with(*command,'restart',access.UNIT)
-
-            manager.release_manager._atomic_bytes(manager.release_manager.lan_http_marker(home),b'installed\n',0o600)
-            access.write(access.SETTINGS,{**self.config,'remoteOnly':False})
-            removal.remove_web_interfaces({'selected':['bsm-remote'],'remaining':['lan-web']})
-            self.assertTrue(manager.lan_settings()['installed'])
-            self.assertFalse(access.settings()['enabled'])
-            execute.assert_called_with(*command,'restart',access.UNIT)
+            setup()
+            self.assertEqual(access.settings(),self.config)
+            self.assertEqual(access.read(access.ROOT/'remote-https-settings.json',{}),self.config)
+            self.assertIn('configuration',access.authorize(auth)[1])
 
     def test_certificate_setup_checks_provider_and_local_address(self):
         acme = self.acme
@@ -736,7 +954,8 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(config['key'],str(pem))
             self.assertEqual(config['acmeProvider'],'duckdns')
             self.assertNotIn('mac',config)
-            issue.assert_called_once_with('duckdns','example.duckdns.org','fixture-api-token-123')
+            self.assertEqual(issue.call_args.args,('duckdns','example.duckdns.org','fixture-api-token-123'))
+            self.assertTrue(callable(issue.call_args.kwargs['progress']))
             systemd.assert_any_call(['systemctl','--user','enable','--now',access.UNIT],12)
             verify.assert_called_once_with(config)
 
@@ -813,26 +1032,28 @@ class RemoteTests(unittest.TestCase):
         def fake_resolver(args, **opts):
             if args[0] != '/bin/mock-lego':
                 return real_run(args,**opts)
-            if args[1] == '--version':
-                return subprocess.CompletedProcess(args,0,stdout='lego version v5.5.1 linux/amd64')
+            self.assertEqual(args[1],'--version')
+            return subprocess.CompletedProcess(args,0,stdout='lego version v5.5.1 linux/amd64')
+
+        def fake_issue(args, env, _directory, _progress):
             self.assertEqual(args[1],'run')
             self.assertIn(host,args)
-            secret = Path(opts['env']['CF_DNS_API_TOKEN_FILE'])
+            self.assertEqual(args[args.index('--http-timeout')+1],str(acme.HTTP_TIMEOUT))
+            secret = Path(env['CF_DNS_API_TOKEN_FILE'])
             calls.append(secret)
             self.assertNotIn(token,' '.join(args))
-            self.assertNotIn(token,opts['env'].values())
+            self.assertNotIn(token,env.values())
             self.assertEqual(secret.read_text(),token)
             self.assertEqual(secret.stat().st_mode & 0o777,0o600)
-            self.assertEqual(opts['stderr'],subprocess.DEVNULL)
             files = directory/'lego/certificates'
             files.mkdir(exist_ok=True)
             (files/(host+'.crt')).write_bytes(cert.read_bytes())
             (files/(host+'.key')).write_bytes(key.read_bytes())
-            return subprocess.CompletedProcess(args,0)
 
         with patch.dict(os.environ,{'SSL_CERT_FILE':str(cert),'CF_DNS_API_TOKEN':'ignore-other-token'}), \
              patch.object(acme.shutil,'which',return_value='/bin/mock-lego'), \
-             patch.object(subprocess,'run',side_effect=fake_resolver):
+             patch.object(subprocess,'run',side_effect=fake_resolver), \
+             patch.object(acme,'_run_lego',side_effect=fake_issue):
             pem = acme.provision('cloudflare',host,token)
         self.assertEqual(len(calls),1)
         self.assertFalse(calls[0].exists())
@@ -848,7 +1069,8 @@ class RemoteTests(unittest.TestCase):
         subprocess.run(certificate_command,check=True,capture_output=True)
         with patch.dict(os.environ,{'SSL_CERT_FILE':str(cert)}), \
              patch.object(acme.shutil,'which',return_value='/bin/mock-lego'), \
-             patch.object(subprocess,'run',side_effect=fake_resolver):
+             patch.object(subprocess,'run',side_effect=fake_resolver), \
+             patch.object(acme,'_run_lego',side_effect=fake_issue):
             self.assertTrue(acme.renew(managed))
         self.assertEqual(calls[-1],directory/'dns-token')
         self.assertNotEqual(pem.read_bytes(),old_pem)
@@ -859,6 +1081,25 @@ class RemoteTests(unittest.TestCase):
             self.assertTrue(access.install_addon(bundled))
         manual.assert_not_called()
         self.assertEqual(access.settings(),managed)
+
+    def test_acme_progress_and_provider_error_never_expose_credential(self):
+        acme = self.acme
+        token = 'fixture-token-kept-out-of-status'
+        output = ("dns01: preparing to solve the challenge.\n"
+                  "dns01: cleaning DNS-01 challenge.\n"
+                  "DuckDNS returned result (KO) at https://www.duckdns.org/update?token=" + token)
+        messages = []
+        args = [sys.executable,'-c','import sys; sys.stderr.write(sys.argv[1]); sys.exit(1)',output]
+        with self.assertRaisesRegex(acme.SetupError,'token belongs to this DuckDNS subdomain') as error:
+            acme._run_lego(args,dict(os.environ),Path.home(),messages.append)
+        self.assertEqual(messages,[acme.CONTACTING,acme.PUBLISHING])
+        self.assertNotIn(token,str(error.exception))
+
+    def test_acme_timeout_reports_the_dns_stage_and_releases_the_process(self):
+        acme = self.acme
+        script = "import time; print('dns01: waiting for record propagation',flush=True); time.sleep(30)"
+        with patch.object(acme,'REQUEST_TIMEOUT',.5), self.assertRaisesRegex(acme.SetupError,'did not propagate'):
+            acme._run_lego([sys.executable,'-c',script],dict(os.environ),Path.home(),None)
 
     def test_full_uninstall_removes_bundled_app_tls_copies_and_pairing_state(self):
         reset = importlib.import_module('reset_tool')
@@ -878,14 +1119,46 @@ class RemoteTests(unittest.TestCase):
             archive.writestr('release.json',json.dumps({'app_id':reset.APP_ID}))
         original = home/'untouched-original-key.pem'
         original.touch()
+        reset.host_dependencies.write(home,{'packages':['lego']})
         with patch.object(reset,'admin_removals',return_value=[]), \
              patch.object(reset,'execute',return_value=True) as command, \
-             patch.object(reset.wake_on_controller,'cleanup'):
+             patch.object(reset.wake_on_controller,'cleanup'), \
+             patch.object(reset.host_dependencies,'remove') as external:
             self.assertEqual(reset.apply('uninstall',home,'example'),0)
+        external.assert_not_called()
         command.assert_any_call('systemctl','--user','disable','--now',unit.name)
         for path in (data_dir,user_config,permanent,unit,home/'.cache/bazzite-shortcuts-manager'):
             self.assertFalse(path.exists(),path)
         self.assertTrue(original.is_file())
+        self.assertFalse(reset.host_dependencies.ledger_path(home).exists())
+
+    def test_staged_uninstaller_contains_the_streaming_import_chain(self):
+        with tempfile.TemporaryDirectory() as work:
+            staged = Path(work)
+            self.manager.stage_cleanup_modules(staged)
+            script = (
+                'import sys; sys.path.insert(0,sys.argv[1]); '
+                'import remote_desktop, remote_tailscale; '
+                'assert remote_desktop.remote_layout.discovery.__file__.startswith(sys.argv[1])'
+            )
+            result = subprocess.run([sys.executable,'-I','-c',script,str(staged)],
+                                    text=True,capture_output=True,timeout=10)
+            self.assertEqual(result.returncode,0,result.stderr)
+
+    def test_external_failure_leaves_retry_ledger_but_removes_app_data(self):
+        reset = importlib.import_module('reset_tool')
+        home = Path.home()
+        data = home/'.local/share/bazzite-shortcuts-manager'
+        data.mkdir(parents=True)
+        reset.host_dependencies.write(home,{'packages':['lego']})
+        with (patch.object(reset,'admin_removals',return_value=[]),
+              patch.object(reset,'execute',return_value=True),
+              patch.object(reset.wake_on_controller,'cleanup'),
+              patch.object(reset.host_dependencies,'remove',side_effect=ValueError('External removal failed')) as external):
+            self.assertEqual(reset.apply('uninstall',home,'example',dependencies={}),1)
+        external.assert_called_once()
+        self.assertFalse(data.exists())
+        self.assertTrue(reset.host_dependencies.ledger_path(home).is_file())
 
     def test_clipboard_and_operational_scope_uses_fixed_interfaces(self):
         port = self.start_https()

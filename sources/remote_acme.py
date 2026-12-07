@@ -2,18 +2,22 @@
 from __future__ import annotations
 
 import hashlib
+from collections import deque
 import json
 import os
 from pathlib import Path
 import re
+import selectors
 import shutil
 import socket
 import ssl
 import subprocess
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 import remote_access as access
+import remote_dns
 import release_manager
 
 PROVIDERS = {
@@ -24,6 +28,12 @@ PROVIDERS = {
 }
 AGREEMENT_URL = 'https://letsencrypt.org/repository/#let-s-encrypt-subscriber-agreement'
 DIRECTORY = 'https://acme-v02.api.letsencrypt.org/directory'
+REQUEST_TIMEOUT = 240
+HTTP_TIMEOUT = 20
+CONTACTING = 'Contacting Let’s Encrypt to request the certificate…'
+PUBLISHING = 'Publishing the DNS verification record through your provider…'
+VERIFYING = 'Waiting for the DNS verification record to propagate…'
+FINALIZING = 'DNS verified. Waiting for Let’s Encrypt to issue the certificate…'
 
 
 class SetupError(ValueError):
@@ -150,6 +160,31 @@ def local_address(hostname):
     raise SetupError('The DNS name must point to one private IPv4 address on this PC. Check the local DNS record.')
 
 
+def publish_lan_address(provider, hostname, address, token):
+    remote_dns.publish(provider,hostname,address,token)
+    deadline = time.monotonic() + 35
+    while True:
+        try:
+            if local_address(hostname) == address:
+                return
+        except SetupError:
+            pass
+        if time.monotonic() >= deadline:
+            raise SetupError('The DNS record was updated, but this network does not resolve it to the selected PC address. Check DNS cache or rebind protection. Use a resolver exception for this hostname or Local HTTP.')
+        time.sleep(2)
+
+
+def refresh_lan_dns(config, address):
+    host = urlsplit(config['endpoint']).hostname
+    provider = config['acmeProvider']
+    if host != complete_hostname(provider,host):
+        raise SetupError('The saved DNS hostname is invalid.')
+    secret = profile_dir(provider,host)/'dns-token'
+    if not secret.is_file() or secret.is_symlink() or secret.stat().st_mode & 0o077:
+        raise SetupError('The saved DNS token is unavailable.')
+    publish_lan_address(provider,host,address,secret.read_text(encoding='ascii'))
+
+
 def profile_dir(provider, hostname):
     return access.ROOT / 'remote-acme' / provider / hostname
 
@@ -167,18 +202,98 @@ def _environment(provider, token_file):
     return env
 
 
-def _lego_certificate(executable, provider, hostname, directory, token_file):
+def _lego_progress(line):
+    line = line.lower()
+    if 'dns01: preparing to solve' in line:
+        return PUBLISHING
+    if 'dns01: trying to solve' in line or 'dns01: waiting for record propagation' in line:
+        return VERIFYING
+    if 'validations succeeded' in line or 'waiting for certificates' in line:
+        return FINALIZING
+    return None
+
+
+def _lego_failure(lines, phase):
+    # Lego can include provider credentials in URL query strings. Expose only
+    # fixed messages matched against the diagnostic kept in memory.
+    output = '\n'.join(lines).lower()
+    if 'ratelimited' in output or 'too many certificates' in output or 'too many failed authorizations' in output:
+        match = re.search(r'retry after (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} utc)', output)
+        if match:
+            return f'Let’s Encrypt reached a request limit. Retry after {match[1].upper()}.'
+        return 'Let’s Encrypt reached a request limit. Wait before retrying.'
+    if 'duckdns' in output and 'result (ko)' in output:
+        return 'DuckDNS rejected the verification record. Check that the API token belongs to this DuckDNS subdomain.'
+    if ('timed out' in output or 'timeout' in output or 'deadline exceeded' in output):
+        if 'propagation' in output and phase == VERIFYING:
+            return 'The DNS verification record did not propagate in time. Check the DNS provider and try again.'
+        if phase == PUBLISHING:
+            return 'The DNS provider did not respond in time. Check Internet access and retry.'
+        return 'Let’s Encrypt did not respond in time. Check Internet access and retry.'
+    if 'error presenting token' in output or 'invalid token' in output or phase == PUBLISHING:
+        return 'The DNS provider could not publish the verification record. Check the DNS name and token permissions.'
+    if phase == VERIFYING:
+        return 'Let’s Encrypt could not verify the DNS record. Check public DNS for this hostname and retry.'
+    return 'Certificate issuance failed. Check the DNS name and Internet access, then try again.'
+
+
+def _run_lego(args, env, directory, progress):
+    deadline = time.monotonic() + REQUEST_TIMEOUT
+    phase = CONTACTING
+    recent = deque(maxlen=24)
+    if progress:
+        progress(phase)
+
+    def consume(raw):
+        nonlocal phase
+        line = raw.decode('utf-8', errors='replace')
+        recent.append(line)
+        next_phase = _lego_progress(line)
+        if next_phase and next_phase != phase:
+            phase = next_phase
+            if progress:
+                progress(phase)
+
+    with subprocess.Popen(args, env=env, cwd=directory, umask=0o077, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                pending = b''
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        raise subprocess.TimeoutExpired(args, REQUEST_TIMEOUT)
+                    chunk = os.read(process.stdout.fileno(), 8192)
+                    if not chunk:
+                        if pending:
+                            consume(pending)
+                        break
+                    *lines, pending = (pending + chunk).split(b'\n')
+                    for line in lines:
+                        consume(line)
+                    pending = pending[-16_384:]
+            code = process.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            process.kill()
+            raise SetupError(_lego_failure([*recent, 'request timed out'], phase)) from None
+        except BaseException:
+            process.kill()
+            raise
+    if code:
+        raise SetupError(_lego_failure(recent, phase))
+
+
+def _lego_certificate(executable, provider, hostname, directory, token_file, *, progress=None):
     if not _lego_supported(executable):
         raise SetupError('Update the system to Lego 5 to use automatic HTTPS setup.')
     env = _environment(provider, token_file)
-    args = ['run','--accept-tos','--server',DIRECTORY,'--path',str(directory),'--dns',provider,'--domains',hostname]
-    captured = {'stdout':subprocess.DEVNULL, 'stderr':subprocess.DEVNULL, 'stdin':subprocess.DEVNULL}
+    args = [executable,'run','--accept-tos','--server',DIRECTORY,'--path',str(directory),
+            '--http-timeout',str(HTTP_TIMEOUT),'--dns',provider,'--domains',hostname]
     try:
-        subprocess.run([executable,*args],env=env,cwd=directory,timeout=240,check=True,umask=0o077,**captured)
-    except subprocess.TimeoutExpired:
-        raise SetupError('The certificate request timed out. Check Internet access and the DNS provider, then retry.') from None
-    except (OSError,subprocess.CalledProcessError):
-        raise SetupError('Certificate issuance failed. Check the DNS name, token permissions and Internet access.') from None
+        _run_lego(args, env, directory, progress)
+    except OSError:
+        raise SetupError('The Manager could not run the certificate client. Check the installed certificate support.') from None
 
 
 def _publish_certificate(hostname, directory):
@@ -210,7 +325,7 @@ def _publish_certificate(hostname, directory):
     return target
 
 
-def provision(provider, hostname, token):
+def provision(provider, hostname, token, *, progress=None):
     executable = shutil.which('lego')
     if not executable:
         raise SetupError('Install certificate support with the BSM Remote component first.')
@@ -220,7 +335,7 @@ def provision(provider, hostname, token):
     with tempfile.NamedTemporaryFile(dir=directory) as secret:
         secret.write(token.encode('ascii'))
         secret.flush()
-        _lego_certificate(executable,provider,hostname,directory/'lego',Path(secret.name))
+        _lego_certificate(executable,provider,hostname,directory/'lego',Path(secret.name),progress=progress)
     path = _publish_certificate(hostname,directory)
     release_manager._atomic_bytes(directory/'dns-token',token.encode('ascii'),0o600)
     return path

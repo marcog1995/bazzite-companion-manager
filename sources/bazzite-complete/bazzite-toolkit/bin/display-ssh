@@ -10,6 +10,14 @@ if ! pgrep -u "$UID_NUM" -x kwin_wayland >/dev/null 2>&1 && \
   exit 1
 fi
 command -v kscreen-doctor >/dev/null || { echo 'ERROR: kscreen-doctor missing (install libkscreen).' >&2;exit 1; }
+for argument in "$@"; do
+  case "$argument" in
+    output.*|on|off|--dpms=on|--dpms=off)
+      exec 9>>"${XDG_RUNTIME_DIR:-$RUNTIME}/bsm-display.lock"
+      flock -n 9 || { echo 'ERROR: Another display change is in progress. Try again shortly.' >&2; exit 1; }
+      break ;;
+  esac
+done
 
 # X11 Plasma (if active) can query KScreen using the display exported by KDE.
 if pgrep -u "$UID_NUM" -x kwin_x11 >/dev/null 2>&1; then

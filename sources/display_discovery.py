@@ -2,6 +2,8 @@
 """Read connected KDE Plasma outputs, using native KScreen JSON first.
 No changes to display settings. Never invent outputs or modes.
 """
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,16 @@ import subprocess
 
 MODE_TEXT=re.compile(r"(?:^|\s)(\d+)\s*:\s*(\d{3,5}x\d{3,5}@\d+(?:\.\d+)?)([*!]*)")
 OUTPUT=re.compile(r"^\s*Output:\s*\d+\s+([A-Za-z0-9_-]+)\b",re.M)
+
+@contextmanager
+def display_operation_lock():
+    runtime = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
+    with (runtime/'bsm-display.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError('Another display change is in progress. Try again shortly.') from error
+        yield lock.fileno()
 
 
 def _make_modes(raw_modes, current_id=None):
@@ -261,6 +273,7 @@ def connected_displays(physical, kde, *, game=False):
         if output:
             row.update(enabled=output['enabled'], mode=output.get('currentMode',''),
                        label=output.get('label') or row.get('label',''), output=output['name'], primary=output.get('primary',False),
+                       orientation=output.get('orientation','normal'),
                        position=output.get('position',''))
         rows.append(row)
     message = ('Game Mode does not expose a supported live switch between physical connectors.'

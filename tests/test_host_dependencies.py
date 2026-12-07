@@ -2,6 +2,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -58,3 +59,26 @@ class HostDependencyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'changed'):
                 dependencies.remove(self.home,shown,include_unknown=True,runner=run)
         run.assert_not_called()
+
+    def test_remove_stops_owned_service_before_unlayering_its_package(self):
+        dependencies.write(self.home,{'packages':['ydotool']})
+        dependencies.remember_service(self.home,'ydotool.service',started=True)
+        run = Mock(return_value=subprocess.CompletedProcess([],0,stdout=b'loaded\n'))
+        with (patch.object(dependencies,'requested_layers',return_value={'ydotool'}),
+              patch.object(dependencies,'rpm_present',return_value=False)):
+            dependencies.remove(self.home,dependencies.plan(self.home),include_unknown=False,runner=run)
+        calls = [args[0] for args,_ in run.call_args_list]
+        self.assertIn(['sudo','systemctl','stop','ydotool.service'],calls)
+        self.assertNotIn(['sudo','systemctl','disable','ydotool.service'],calls)
+        self.assertEqual(calls[-1],['sudo','rpm-ostree','uninstall','ydotool'])
+
+    def test_shared_tailscale_survives_external_cleanup(self):
+        dependencies.write(self.home,{'packages':['tailscale']})
+        dependencies.remember_service(self.home,'tailscaled.service',enabled=True,started=True)
+        run = Mock()
+        with (patch.object(dependencies,'requested_layers',return_value={'tailscale'}),
+              patch.object(dependencies,'rpm_present',return_value=False),
+              patch.dict(sys.modules,{'remote_tailscale':SimpleNamespace(other_uses=lambda: True)})):
+            dependencies.remove(self.home,dependencies.plan(self.home),include_unknown=False,runner=run)
+        run.assert_not_called()
+        self.assertIn('tailscale',dependencies.read(self.home)['packages'])

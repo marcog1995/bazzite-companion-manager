@@ -1,16 +1,20 @@
-import {KINDS, equal, merge, request, httpsAddress, validateConfig, backup, importBackup} from './model.js';
+import {KINDS, equal, merge, request, connectionAddress, localId, validateConfig, backup, backupPreferences, importBackup} from './model.js';
 import {pcs, putPC, removePC, getSetting, putSetting} from './storage.js';
 import {node, SECTIONS, chrome, dashboard, mappings, actionPage, clipboardPage, displaysPage, connectedDisplays, canApplyDisplay,
-  settingsPage, conflictPage} from './ui.js';
+  settingsPage, conflictPage, desktopPage, toolsPage} from './ui.js';
 import {referencePDF} from './pdf.js';
+import {attachDesktopViewer, exitDesktopFullscreen, toggleDesktopFullscreen,
+  trackDesktopTools, trackDesktopViewport} from './desktop-viewer.js';
+import {DesktopAudio} from './desktop-audio.js';
 import {scanInvitation} from './scanner.js';
 
 const view = document.getElementById('view');
 const banner = document.getElementById('banner');
 const menu = document.getElementById('mobile-menu');
+const wideNavigation = matchMedia('(min-width: 1000px)');
 const states = new Map();
 const inFlight = new Set();
-const formRoutes = new Set(['clipboard','controllers','keyboard','displays','settings']);
+const formRoutes = new Set(['clipboard','controllers','keyboard','displays','settings','tools']);
 let paired = [];
 let selected = '';
 let route = 'dashboard';
@@ -35,6 +39,378 @@ let pageRevision = 0;
 let changeMonitor;
 const followupSync = new Set();
 const current = () => paired.find(pc => pc.id === selected);
+let desktopStream;
+let desktopClosing;
+let desktopStatus = '';
+const displayRecoveryNotice = 'Display recovery is pending. Reconnect the original displays and try again.';
+
+function closeMobileMenu() {
+  menu.open = wideNavigation.matches;
+}
+
+function hasDesktop(pc) {
+  return !!pc && pc.endpoint === location.origin && state(pc.id).desktop === true;
+}
+
+function learnDesktop(pc, data) {
+  const enabled = pc.endpoint === location.origin && data.desktop === true;
+  const runtime = state(pc.id);
+  if (runtime.desktop === enabled) return;
+  runtime.desktop = enabled;
+  void putSetting('desktop:' + pc.id, enabled);
+  if (!enabled && desktopStream?.pc.id === pc.id) stopDesktop();
+}
+
+function renderCaptureDisplays() {
+  const picker = document.getElementById('desktop-display');
+  if (!picker) return;
+  const displays = state().captureDisplays || [];
+  const active = desktopStream?.display?.id;
+  const selectedDisplay = desktopStream ? (active || '') : picker.value;
+  picker.replaceChildren(...displays.map(display => node('option',{value:display.id,selected:selectedDisplay===display.id},
+      [display.label, display.connector !== display.label && display.connector, display.mode,
+       ['left','right'].includes(display.orientation) && 'Portrait',
+       display.primary && 'Primary', active===display.id && 'Streaming'].filter(Boolean).join(' · '))));
+  document.getElementById('desktop-display-label').hidden = !desktopStream ||
+    desktopStream.options?.configuration === 'adaptive' || displays.length < 2;
+}
+
+function showDisplayConfiguration() {
+  const selector = document.getElementById('desktop-configuration');
+  if (!selector) return;
+  const preference = state().layoutPreference || {configuration:'adaptive',profile:''};
+  const layouts = state().streamLayouts;
+  const profiles = layouts?.profiles || [];
+  const profile = document.getElementById('desktop-profile');
+  selector.value = preference.configuration === 'profile' && !profiles.length && layouts ? 'adaptive' : preference.configuration;
+  selector.querySelector('option[value=profile]').disabled = !profiles.length;
+  profile.replaceChildren(node('option',{value:''},'Select a profile'),...profiles.map(name =>
+    node('option',{value:name,selected:name===preference.profile},name)));
+  document.getElementById('desktop-profile-label').hidden = selector.value !== 'profile';
+  document.getElementById('desktop-layout-note').textContent = selector.value === 'adaptive' && layouts && !layouts.adaptive
+    ? 'Temporary display changes are unavailable. Adaptive Streaming will use the current layout.'
+    : '';
+}
+
+function selectDisplayConfiguration() {
+  const pc = current();
+  if (!pc) return;
+  const configuration = document.getElementById('desktop-configuration').value;
+  const profile = document.getElementById('desktop-profile').value;
+  state().layoutPreference = {configuration,profile};
+  showDisplayConfiguration();
+  updateDesktop();
+}
+
+async function loadCaptureDisplays(pc) {
+  try {
+    const data = await request(pc,'desktop-displays');
+    if (route !== 'desktop' || pc.id !== selected || !Array.isArray(data.displays)) return;
+    if (!desktopStream && data.layouts) {
+      state(pc.id).streamLayouts = data.layouts;
+      state(pc.id).displayRecovery = data.recoveryPending === true;
+      showDisplayConfiguration();
+      updateDesktop();
+    }
+    if (desktopStream?.pc.id === pc.id) desktopStream.displayCursor = data.cursor;
+    if (!equal(state(pc.id).captureDisplays || [],data.displays)) {
+      state(pc.id).captureDisplays = data.displays;
+      renderCaptureDisplays();
+    }
+  } catch {
+    // Sunshine can still use its configured capture target.
+  }
+}
+
+function updateDesktop() {
+  const page = document.getElementById('desktop-screen');
+  if (!page) return;
+  const available = hasDesktop(current());
+  const online = state().connection === 'Online';
+  const webRTC = typeof globalThis.RTCPeerConnection === 'function';
+  const stream = desktopStream;
+  const active = !!stream;
+  const pending = active && !stream.ready;
+  const description = desktopClosing ? 'Stopping the stream and checking the display layout…' :
+    desktopStatus || (state().displayRecovery ? displayRecoveryNotice : '') || (!available ? 'Remote Desktop is unavailable for this PC or device.' :
+    !online ? 'The PC is unreachable.' : webRTC ? 'Ready to stream.' : 'This browser cannot open the WebRTC viewer.');
+  page.querySelector('#desktop-status').textContent = description;
+  page.querySelector('#desktop-setup').hidden = active;
+  page.querySelector('#desktop-stage').hidden = !active;
+  document.documentElement.classList.toggle('desktop-active',active);
+  const needsProfile = page.querySelector('#desktop-configuration').value === 'profile' &&
+    !page.querySelector('#desktop-profile').value;
+  page.querySelector('#desktop-start').disabled = active || !!desktopClosing || !online || !available || !webRTC || needsProfile;
+  const quality = page.querySelector('#desktop-quality');
+  const qualityParent = page.querySelector(active ? '#desktop-active-quality' : '#desktop-setup-quality');
+  if (qualityParent !== quality.parentElement) qualityParent.append(quality);
+  page.querySelector('#desktop-display').disabled = pending;
+  page.querySelector('#desktop-keyboard').disabled = pending;
+  page.querySelector('#desktop-apply-quality').disabled = pending;
+  page.querySelector('#desktop-apply-quality').hidden = !active;
+  page.querySelector('#desktop-live-status').textContent = pending ? description : '';
+  page.querySelector('#desktop-tools-status').textContent = pending ? '' :
+    [stream?.captureNotice, stream?.inputNotice, desktopStatus === 'Streaming' ? '' : desktopStatus].filter(Boolean).join(' ');
+}
+
+function showKeyboardState(enabled) {
+  const stage = document.getElementById('desktop-stage');
+  if (stage?.classList.contains('desktop-keyboard-open') !== enabled && stage) {
+    stage.classList.toggle('desktop-keyboard-open',enabled);
+    stage.dispatchEvent(new Event('keyboard-visibility'));
+  }
+  const button = document.getElementById('desktop-keyboard');
+  if (button) {
+    button.lastChild.textContent = enabled ? 'Hide Keyboard' : 'Keyboard';
+    button.setAttribute('aria-pressed',String(enabled));
+  }
+}
+
+function closeDesktopKeyboard() {
+  return desktopStream?.keyboard?.close(true) || false;
+}
+
+function stopDesktop(message = '') {
+  const stream = desktopStream;
+  desktopStream = null;
+  desktopStatus = message;
+  if (stream) {
+    stream.viewport.abort();
+    stream.viewer?.abort();
+    exitDesktopFullscreen(document.getElementById('desktop-stage'));
+    showKeyboardState(false);
+    clearTimeout(stream.timer);
+    stream.frame?.remove();
+    const stopping = stream.lease ? request(stream.pc,'desktop-stop',{lease:stream.lease}) : stream.opening;
+    if (stopping) {
+      desktopClosing = stream;
+      void stopping.then(result => {
+        state(stream.pc.id).displayRecovery = result?.recoveryPending === true;
+      }).catch(() => {
+        if (route === 'desktop' && stream.pc.id === selected && !desktopStatus) {
+          desktopStatus = 'Could not confirm the stop. The PC will recover the display layout when the session expires.';
+        }
+      }).finally(() => {
+        if (desktopClosing === stream) desktopClosing = null;
+        if (route === 'desktop' && stream.pc.id === selected) void loadCaptureDisplays(stream.pc);
+        updateDesktop();
+      });
+    }
+  }
+  updateDesktop();
+}
+
+function updateDesktopAudio() {
+  desktopStream?.audio.toggle();
+}
+
+function desktopKeyboard() {
+  const stream = desktopStream;
+  if (!stream?.ready || !stream.keyboard) return;
+  document.getElementById('desktop-controls').open = false;
+  stream.inputNotice = stream.textAvailable && stream.inputId ? '' :
+    'Install Clipboard and use KDE Wayland or a supported Game Mode session for the native keyboard.';
+  if (!stream.inputNotice) stream.keyboard.toggle();
+  updateDesktop();
+}
+
+function desktopQuality() {
+  return {
+    resolution:document.getElementById('desktop-size').value,
+    fps:Number(document.getElementById('desktop-fps').value),
+    bitrate:Number(document.getElementById('desktop-bitrate').value),
+  };
+}
+
+function showDesktopQuality(quality) {
+  if (!quality) return;
+  for (const [id,value] of [['desktop-size',quality.resolution],['desktop-fps',quality.fps],['desktop-bitrate',quality.bitrate]]) {
+    const picker = document.getElementById(id);
+    if ([...picker.options].some(option=>option.value===String(value))) picker.value = String(value);
+  }
+}
+
+function rememberDesktopQuality() {
+  const pc = current();
+  if (!pc) return;
+  const quality = desktopQuality();
+  state(pc.id).qualityPreference = quality;
+  void putSetting('desktop-quality:'+pc.id,quality).catch(() => {});
+}
+
+async function keepDesktop(stream) {
+  if (stream !== desktopStream || stream.switching || stream.refreshing) return;
+  if (document.visibilityState === 'hidden') {
+    stream.timer = setTimeout(() => keepDesktop(stream),2500);
+    return;
+  }
+  stream.refreshing = true;
+  const lease = stream.lease;
+  try {
+    const result = await request(stream.pc,'desktop-refresh',{lease});
+    if (stream !== desktopStream || lease !== stream.lease || stream.switching) return;
+    stream.lastHeartbeat = Date.now();
+    if (result.cursor && result.cursor !== stream.displayCursor) void loadCaptureDisplays(stream.pc);
+    if (stream.frame.contentDocument?.querySelector('video')?.readyState >= 2 && result.active) {
+      stream.ready = true;
+      desktopStatus = 'Streaming';
+      updateDesktop();
+    } else if (Date.now() > stream.playbackDeadline) {
+      stopDesktop('The viewer received no video. Check that the selected display is active and WebRTC can reach the PC.');
+      return;
+    }
+    stream.timer = setTimeout(() => keepDesktop(stream),stream.ready ? 8500 : 1500);
+  } catch (error) {
+    if (stream !== desktopStream || lease !== stream.lease || stream.switching) return;
+    if ((error.status && error.status < 500) || Date.now()-stream.lastHeartbeat >= 45_000) {
+      stopDesktop('The stream ended or the PC became unreachable. Start Streaming to reconnect.');
+    } else {
+      desktopStatus = 'Reconnecting to the PC…';
+      updateDesktop();
+      stream.timer = setTimeout(() => keepDesktop(stream),2500);
+    }
+  } finally {
+    stream.refreshing = false;
+  }
+}
+
+function desktopFullscreen() {
+  const stage = document.getElementById('desktop-stage');
+  if (!desktopStream || !stage) return;
+  document.getElementById('desktop-controls').open = false;
+  toggleDesktopFullscreen(stage);
+}
+
+function closeDesktopOverlay() {
+  const panel = document.getElementById('desktop-controls');
+  if (panel?.open) {
+    desktopStream?.tools.close();
+    return true;
+  }
+  return closeDesktopKeyboard();
+}
+
+async function openDesktop(stream, options) {
+  const result = await request(stream.pc,'desktop-start',options);
+  if (typeof result.path !== 'string' || !result.path.startsWith('/desktop/stream.html?') ||
+      typeof result.lease !== 'string') throw Error('The streaming service returned an invalid session.');
+  if (stream !== desktopStream) {
+    return request(stream.pc,'desktop-stop',{lease:result.lease});
+  }
+  stream.lease = result.lease;
+  stream.display = result.display;
+  stream.captureNotice = result.captureNotice || '';
+  stream.textAvailable = result.textAvailable === true;
+  stream.inputId = result.inputId;
+  stream.inputNotice = '';
+  stream.keyboard = null;
+  stream.options = {...options,display:result.display?.id || options.display};
+  delete stream.options.replaceLease;
+  stream.viewer?.abort();
+  stream.viewer = new AbortController();
+  const panel = document.getElementById('desktop-remote-tools');
+  panel.hidden = true;
+  const frame = stream.frame = node('iframe',{class:'desktop-stream',title:'Remote desktop viewer',src:result.path,
+    allow:'autoplay; fullscreen; gamepad', allowfullscreen:''});
+  stream.lastHeartbeat = Date.now();
+  stream.playbackDeadline = Date.now()+30_000;
+  frame.addEventListener('load',() => {
+    if (stream !== desktopStream || stream.frame !== frame) return;
+    const signal = stream.viewer.signal;
+    const inputId = stream.inputId;
+    stream.keyboard = attachDesktopViewer(frame,{
+      keyboard:desktopKeyboard,escape:closeDesktopOverlay,keyboardState:showKeyboardState,
+      tools:stream.tools,
+      canType:() => stream.ready && stream.textAvailable && !!inputId,
+      send:edits => request(stream.pc,'desktop-text',{lease:stream.lease,inputId,edits},fetch,signal),
+      keyboardError:notice => { if (stream === desktopStream) { stream.inputNotice = notice; updateDesktop(); } },
+      panel,signal,
+    });
+    stream.audio.attach(frame,signal);
+  });
+  document.getElementById('desktop-viewer').append(frame);
+  renderCaptureDisplays();
+  void loadCaptureDisplays(stream.pc);
+  desktopStatus = 'Connecting to the desktop…';
+  updateDesktop();
+  stream.timer = setTimeout(() => keepDesktop(stream),1600);
+}
+
+function desktopViewport() {
+  const width = window.visualViewport?.width || innerWidth;
+  const height = window.visualViewport?.height || innerHeight;
+  const screenWidth = screen.availWidth || screen.width || width;
+  const screenHeight = screen.availHeight || screen.height || height;
+  const coarse = matchMedia('(pointer:coarse)').matches;
+  const touch = navigator.maxTouchPoints > 0;
+  return {width:coarse ? screenWidth : width,height:coarse ? screenHeight : height,screenWidth,screenHeight,
+    dpr:devicePixelRatio || 1,coarse,touch};
+}
+
+async function startDesktop() {
+  const pc = current();
+  if (desktopStream || desktopClosing || !hasDesktop(pc) || state().connection !== 'Online' ||
+      typeof globalThis.RTCPeerConnection !== 'function') return;
+  const configuration = document.getElementById('desktop-configuration').value;
+  const profile = document.getElementById('desktop-profile').value;
+  if (configuration === 'profile' && !profile) return;
+  const options = {...desktopQuality(),display:'',configuration,profile,viewport:desktopViewport()};
+  const stage = document.getElementById('desktop-stage');
+  const stream = {pc,viewport:new AbortController()};
+  desktopStream = stream;
+  desktopStatus = 'Starting Sunshine and opening the viewer…';
+  updateDesktop();
+  stream.audio = new DesktopAudio(stage,stream.viewport.signal);
+  stream.tools = trackDesktopTools(stage,stream.viewport.signal);
+  trackDesktopViewport(stage,stream.viewport.signal,closeDesktopKeyboard);
+  toggleDesktopFullscreen(stage);
+  try {
+    stream.opening = openDesktop(stream,options);
+    await stream.opening;
+    if (stream === desktopStream) {
+      void putSetting('desktop-layout:'+pc.id,{configuration,profile}).catch(() => {});
+    }
+  } catch (error) {
+    if (stream === desktopStream) stopDesktop(message(error));
+  }
+}
+
+async function changeDesktop(kind) {
+  const stream = desktopStream;
+  if (!stream?.ready || stream.switching) return;
+  const previous = stream.options;
+  const options = kind === 'display' ? {...previous,display:document.getElementById('desktop-display').value} :
+    {...previous,...desktopQuality()};
+  if (equal(previous,options)) return;
+  stream.switching = true;
+  stream.ready = false;
+  clearTimeout(stream.timer);
+  closeDesktopOverlay();
+  document.getElementById('desktop-controls').open = false;
+  desktopStatus = kind === 'display' ? 'Switching display…' : 'Applying stream quality…';
+  updateDesktop();
+  try {
+    await stream.keyboard?.flush();
+    if (stream !== desktopStream) return;
+    stream.viewer?.abort();
+    stream.frame.remove();
+    try {
+      await openDesktop(stream,{...options,replaceLease:stream.lease});
+      if (kind === 'quality' && stream === desktopStream) rememberDesktopQuality();
+    } catch (error) {
+      if (stream !== desktopStream) return;
+      await openDesktop(stream,{...previous,replaceLease:stream.lease});
+      showDesktopQuality(previous);
+      stream.captureNotice = 'Restored the previous stream. '+message(error);
+      updateDesktop();
+    }
+  } catch (error) {
+    if (stream === desktopStream) stopDesktop(message(error));
+  } finally {
+    stream.switching = false;
+  }
+}
+
 function state(id = selected) {
   if (!states.has(id)) states.set(id, {connection:'Unreachable'});
   return states.get(id);
@@ -51,7 +427,7 @@ function completionNotice({returnToTop = false} = {}) {
   return message => {
     if (page !== pageRevision) return;
     if (returnToTop) {
-      menu.open = false;
+      closeMobileMenu();
       for (const section of view.querySelectorAll('details[open]')) section.open = false;
     }
     show(message);
@@ -67,8 +443,9 @@ function go(target) {
 function readRoute() {
   pageRevision++;
   show('');
-  menu.open = false;
+  closeMobileMenu();
   const hash = location.hash.slice(1);
+  if (hash !== 'desktop') stopDesktop();
   viewChanged = true;
   if (hash.startsWith('pair=')) {
     try { invitation = decodeInvite(location.href); }
@@ -87,7 +464,27 @@ function draw(force = false) {
   const status = state();
   const local = {...status, invitation, pairing, theme, newMapping, newDisplay, offlineReady,
     update:!!workerUpdate, install:!!installPrompt};
-  chrome(paired, selected, route, id => attempt(() => choose(id)));
+  chrome(paired, selected, route, id => attempt(() => choose(id)), hasDesktop(pc));
+  if (route === 'desktop') {
+    if (viewChanged || !document.getElementById('desktop-screen')) {
+      view.replaceChildren(desktopPage({start:startDesktop,stop:() => stopDesktop(),audio:updateDesktopAudio,
+        closeTools:() => desktopStream?.tools.close(),
+        fullscreen:desktopFullscreen,configuration:selectDisplayConfiguration,display:() => void changeDesktop('display'),
+        quality:() => void changeDesktop('quality'),qualityChanged:() => { if (!desktopStream) rememberDesktopQuality(); },
+        keyboard:desktopKeyboard}));
+      document.getElementById('desktop-stage').addEventListener('pointerdown',event => {
+        if (desktopStream?.keyboard?.active && event.target.closest('#desktop-tools-tab,#desktop-keyboard,#desktop-tools-close'))
+          event.preventDefault();
+      });
+      showDesktopQuality(state().qualityPreference);
+      showDisplayConfiguration();
+      renderCaptureDisplays();
+      if (hasDesktop(pc)) void loadCaptureDisplays(pc);
+    }
+    viewChanged = false;
+    updateDesktop();
+    return;
+  }
   if (!force && !viewChanged && ((route === 'clipboard' && renderedClipboardPC === selected) ||
       (formRoutes.has(route) && (view.contains(document.activeElement) ||
         view.querySelector('details[open]') || (route === 'settings' && invitation))))) {
@@ -99,13 +496,15 @@ function draw(force = false) {
   }
   viewChanged = false;
   const screens = {
-    dashboard: () => dashboard(pc, local, handlers),
+    dashboard: () => dashboard(pc, local, {...handlers,desktop:hasDesktop(pc)}),
     controllers: () => mappings(pc, local, handlers, currentController),
     keyboard: () => mappings(pc, local, handlers, 'keyboard'),
     clipboard: () => clipboardPage(pc, local, handlers),
     displays: () => displaysPage(pc, local, handlers),
     settings: () => settingsPage(pc, local, handlers),
-    conflict: () => status.conflict ? conflictPage(status.conflict.items, handlers) : dashboard(pc,local,handlers),
+    tools: () => toolsPage(pc, local, handlers),
+    conflict: () => status.conflict ? conflictPage(status.conflict.items, handlers) :
+      dashboard(pc,local,{...handlers,desktop:hasDesktop(pc)}),
   };
   view.replaceChildren((screens[route] || (() => actionPage(pc,local,handlers,route)))());
   renderedClipboardPC = route === 'clipboard' ? selected : undefined;
@@ -170,6 +569,7 @@ async function choose(id) {
   if (id === 'add') { go('settings'); draw(true); return; }
   if (!id) return;
   if (id !== selected) {
+    stopDesktop();
     pageRevision++;
     changeMonitor?.abort();
   }
@@ -185,16 +585,19 @@ async function choose(id) {
 function decodeInvite(value) {
   let url;
   try { url = new URL(value); } catch { throw Error('Paste a pairing link created in the Manager.'); }
-  if (url.origin !== location.origin || url.username || url.password ||
-      !url.hash.startsWith('#pair=') || url.hash.length > 2300) {
+  const sameLocalPort = location.protocol === 'http:' && url.protocol === 'http:' && url.port && url.port === location.port;
+  if ((url.origin !== location.origin && !sameLocalPort) || url.username || url.password ||
+      url.pathname !== '/' || url.search || !/^#pair=[A-Za-z0-9_-]{1,2294}$/.test(url.hash)) {
     throw Error('Use a pairing link created for this BSM Remote address.');
   }
   const encoded = url.hash.slice(6).replaceAll('-', '+').replaceAll('_','/');
   try {
-    const data = JSON.parse(atob(encoded));
+    const data = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(encoded),char=>char.charCodeAt(0))));
     if (typeof data.name !== 'string' || !data.name.trim() || Array.from(data.name).length > 64 ||
         (data.code !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(data.code))) throw Error();
-    return {name:data.name, endpoint:httpsAddress(data.endpoint), code:data.code};
+    const endpoint = connectionAddress(data.endpoint,url.origin);
+    if (endpoint !== url.origin) throw Error();
+    return {name:data.name, endpoint:sameLocalPort ? location.origin : endpoint, code:data.code};
   } catch { throw Error('The pairing link is invalid. Create a fresh invitation in the Manager.'); }
 }
 
@@ -203,7 +606,7 @@ async function pair(fields) {
   if (!fields.name || !fields.deviceName || !/^[A-Za-z0-9_-]{43}$/.test(fields.code)) {
     throw Error('Enter the PC name, device name and one-time code.');
   }
-  const endpoint = httpsAddress(fields.endpoint);
+  const endpoint = connectionAddress(fields.endpoint);
   const old = paired.find(pc => pc.endpoint === endpoint);
   if (old && !confirm('Replace the pairing for this PC? Its local configuration and preferences will be kept.')) return;
   pairing = true;
@@ -212,12 +615,13 @@ async function pair(fields) {
     try { reply = await request({endpoint}, 'pair', {code:fields.code, deviceName:fields.deviceName}); }
     catch (error) {
       if (error.status === 403) throw Error('The pairing code is invalid, expired or already used. Create a new code in the Manager.');
+      if (!error.status) throw Error('Could not reach this PC to pair. Check the connection and try again.');
       throw error;
     }
     if (!/^[0-9a-f]{32}$/.test(reply.device) || !/^[\w-]{43}$/.test(reply.token) || !Array.isArray(reply.scopes)) {
       throw Error('The Manager returned invalid pairing data.');
     }
-    const saved = await save({...old, id:old?.id ?? crypto.randomUUID(), name:fields.name, endpoint,
+    const saved = await save({...old, id:old?.id ?? localId(), name:fields.name, endpoint,
       device:reply.device, token:reply.token, scopes:reply.scopes,
       autoSync:old?.autoSync ?? true, favorites:old?.favorites ?? []});
     invitation = null;
@@ -250,6 +654,8 @@ async function synchronize(id, choices, expectedRevision, automatic = false) {
   try {
     if (automatic && pc.snapshot && !pc.pendingPush && (runtime.conflict || equal(pc.base, pc.draft))) {
       const latest = await request(pc, 'status');
+      learnDesktop(pc, latest);
+      if (route === 'desktop' && pc.id === selected && hasDesktop(pc)) void loadCaptureDisplays(pc);
       runtime.cursor = latest.cursor;
       connected = true;
       if (runtime.conflict && latest.revision === runtime.conflict.revision) return;
@@ -261,6 +667,8 @@ async function synchronize(id, choices, expectedRevision, automatic = false) {
     }
     for (let tries = 0; tries < 3; tries++) {
       const current = await request(pc,'snapshot');
+      learnDesktop(pc, current);
+      if (route === 'desktop' && pc.id === selected && hasDesktop(pc)) void loadCaptureDisplays(pc);
       runtime.cursor = current.cursor;
       pc = paired.find(item => item.id === id);
       if (!pc) return;
@@ -288,7 +696,7 @@ async function synchronize(id, choices, expectedRevision, automatic = false) {
       const kinds = KINDS.filter(kind => !equal(result.config.controllers[kind],remote.controllers[kind]));
       const syncSource = result.config.controllerSync && kinds.length === 1 && !pc.restoreAll &&
         equal(base.controllers, remote.controllers) ? kinds[0] : undefined;
-      const transaction = crypto.randomUUID().replaceAll('-','');
+      const transaction = localId().replaceAll('-','');
       pc = await save({...pc, pendingPush:{id:transaction, submitted:local}});
       try {
         const updated = await request(pc,'sync',{transaction, revision:current.revision,
@@ -365,6 +773,8 @@ async function foreground(force = false) {
       draw();
       try {
         const status = await request(pc,'status');
+        learnDesktop(pc, status);
+        if (route === 'desktop' && hasDesktop(pc)) void loadCaptureDisplays(pc);
         state(pc.id).connection = 'Online';
         watchChanges(pc.id,status.cursor);
       } catch (error) {
@@ -433,13 +843,57 @@ async function online(route, body) {
 
 const safe = fn => (...args) => attempt(() => fn(...args),selected);
 
+function showResult(title, text) {
+  const dialog = node('dialog', {class:'card stack', 'aria-label':title},
+    node('h2',{},title), node('pre',{},text),
+    node('button',{class:'btn',type:'button',onclick:() => dialog.close()},'Close'));
+  dialog.addEventListener('close',() => dialog.remove(),{once:true});
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 const handlers = {
   error: text => show(text,true),
   copy: safe(copy),
   pair: safe(pair),
   sync: safe(() => synchronize(selected)),
   edit: safe(edit),
+  hostInfo: safe(() => online('host-info')),
+  diagnostics: safe(async () => showResult('Host diagnostics',(await online('diagnostics',{})).output)),
+  aliases: safe(() => online('aliases')),
+  saveAliases: safe(async (revision,changes) => {
+    const result = await online('aliases-update',{revision,changes});
+    completionNotice({returnToTop:true})('Aliases saved on the PC.');
+    return result;
+  }),
+  profile: safe(async (section,file) => {
+    if (!file) {
+      const profile = await online('profile-exchange',{section});
+      download('bsm-'+section+'.json',JSON.stringify(profile,null,2),'application/json');
+      return;
+    }
+    if (file.size > 490_000) throw Error('This profile file is too large.');
+    const id = selected;
+    const result = await online('profile-exchange',{section,document:JSON.parse(await file.text())});
+    await synchronize(id);
+    if (selected === id) completionNotice({returnToTop:true})(result.message);
+  }),
+  previewAction: safe(async action => {
+    const result = await online('action-preview',{action:action.id});
+    showResult(action.name,result.command || result.preview || result.description || action.description);
+  }),
+  displayCheck: safe(async (name,test) => {
+    const result = await online(test?'display-audio-test':'display-preview',{name});
+    showResult(test?'Audio test':'Display preview',result.command || result.message || result.status);
+  }),
   controller: kind => { currentController = kind; newMapping = false; draw(true); },
+  keyboardDefaults: safe(async () => {
+    if (!confirm('Restore the default keyboard shortcuts on the PC?')) return;
+    const id = selected;
+    const result = await online('keyboard-defaults',{confirmed:true});
+    await synchronize(id);
+    if (id === selected) completionNotice({returnToTop:true})(result.message);
+  }),
   defaults: safe(async () => {
     const page = pageRevision;
     const done = completionNotice({returnToTop:true});
@@ -560,9 +1014,7 @@ const handlers = {
     if (scanner) return;
     scanner = new AbortController();
     try {
-      const scanned = await scanInvitation(value => {
-        try { return decodeInvite(value); } catch { return null; }
-      }, scanner.signal);
+      const scanned = await scanInvitation(decodeInvite,scanner.signal);
       if (scanned && route === 'settings') {
         invitation = scanned;
         show('');
@@ -602,15 +1054,26 @@ const handlers = {
     document.documentElement.dataset.theme = theme;
     await putSetting('theme',theme);
   }),
-  backup: safe(() => download('bsm-remote-backup.json', JSON.stringify(backup(current().draft),null,2),'application/json')),
+  backup: safe(() => {
+    const {draft,autoSync,favorites} = current();
+    download('bsm-remote-backup.json',JSON.stringify(backup(draft,{theme,autoSync,favorites}),null,2),'application/json');
+  }),
   restore: safe(async file => {
     const done = completionNotice({returnToTop:true});
     const page = pageRevision;
     if (!file || file.size > 512_000) throw Error('Choose a BSM Remote JSON backup under 512 KB.');
     const pc = current();
-    const draft = importBackup(JSON.parse(await file.text()),pc.draft,pc.snapshot);
+    const data = JSON.parse(await file.text());
+    const draft = importBackup(data,pc.draft,pc.snapshot);
+    const prefs = backupPreferences(data.preferences);
+    const {theme: restoredTheme, ...pcPrefs} = prefs;
     if (!confirm('Replace this PC’s local configuration with the imported backup?')) return;
-    await save({...pc,draft,restoreAll:true});
+    await save({...pc,...pcPrefs,draft,restoreAll:true});
+    if (restoredTheme) {
+      theme = restoredTheme;
+      document.documentElement.dataset.theme = theme;
+      await putSetting('theme',theme);
+    }
     if (page === pageRevision) {
       draw(true);
       done('Backup restored locally. Use Sync now to send changes to the PC.');
@@ -638,7 +1101,7 @@ const handlers = {
 
 function installHooks() {
   window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); installPrompt = event; draw(); });
-  if (!('serviceWorker' in navigator)) return;
+  if (!globalThis.isSecureContext || !('serviceWorker' in navigator)) return;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (setApplyingUpdate) location.reload();
   });
@@ -661,20 +1124,28 @@ function installHooks() {
 async function load() {
   readRoute();
   [paired,selected,theme] = await Promise.all([pcs(),getSetting('selected'),getSetting('theme')]);
+  await Promise.all(paired.map(async pc => {
+    [state(pc.id).desktop,state(pc.id).layoutPreference,state(pc.id).qualityPreference] = await Promise.all([
+      getSetting('desktop:'+pc.id),getSetting('desktop-layout:'+pc.id),getSetting('desktop-quality:'+pc.id)]);
+  }));
   selected = current()?.id ?? paired[0]?.id ?? '';
   currentController = current()?.draft?.preferred ?? 'steam';
   theme ??= 'auto';
   document.documentElement.dataset.theme = theme;
   draw(true);
-  document.addEventListener('click', event => { if (!menu.contains(event.target)) menu.open = false; });
+  wideNavigation.addEventListener('change',closeMobileMenu);
+  document.addEventListener('click', event => { if (!menu.contains(event.target)) closeMobileMenu(); });
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); }
+    if (event.key === 'Escape' && menu.open && !wideNavigation.matches) {
+      closeMobileMenu();
+      menu.querySelector('summary').focus();
+    }
   });
   window.addEventListener('hashchange', () => {
     newMapping = false; newDisplay = false;
     readRoute();
     draw(true);
-    if (route === 'displays') void foreground(true);
+    if (route === 'displays' || route === 'desktop') void foreground(true);
     else if (!current()?.autoSync && changeMonitor) {
       changeMonitor.abort();
       changeMonitor = null;
@@ -682,7 +1153,12 @@ async function load() {
     window.scrollTo(0,0);
   });
   window.addEventListener('online', () => foreground(true));
-  window.addEventListener('pagehide', () => { scanner?.abort(); changeMonitor?.abort(); });
+  window.addEventListener('offline',() => {
+    if (!desktopStream) return;
+    desktopStatus = 'Reconnecting to the PC…';
+    updateDesktop();
+  });
+  window.addEventListener('pagehide', () => { stopDesktop(); scanner?.abort(); changeMonitor?.abort(); });
   window.addEventListener('pageshow', () => foreground());
   window.addEventListener('focus', () => foreground());
   document.addEventListener('visibilitychange', () => {
@@ -691,10 +1167,14 @@ async function load() {
       pollTimer = undefined;
       changeMonitor?.abort();
       changeMonitor = null;
-      document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+      document.querySelectorAll('dialog[open]:not(.scanner[data-picking])').forEach(dialog => dialog.close());
     } else attempt(async () => {
       paired = await pcs();
       draw();
+      if (desktopStream) {
+        clearTimeout(desktopStream.timer);
+        void keepDesktop(desktopStream);
+      }
       await foreground();
     });
   });

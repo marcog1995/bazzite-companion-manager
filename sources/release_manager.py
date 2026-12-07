@@ -18,7 +18,7 @@ import stat
 import tempfile
 import zipfile
 
-VERSION = '1.4.5'
+VERSION = '1.6.8'
 CHANNEL = 'stable'
 APP_ID = 'org.bazzite.ShortcutsManager'
 APP_DIR = Path.home()/'.local/opt/bazzite-shortcuts-manager'
@@ -82,9 +82,15 @@ REMOTE_12_ASSETS = REMOTE_ASSETS.copy()
 REMOTE_ASSETS['display-layout.js'] = 'text/javascript'
 REMOTE_13_ASSETS = REMOTE_ASSETS.copy()
 REMOTE_ASSETS['guide.txt'] = 'text/plain; charset=utf-8'
+REMOTE_14_ASSETS = REMOTE_ASSETS.copy()
+REMOTE_ASSETS['desktop-viewer.js'] = 'text/javascript'
+REMOTE_163_ASSETS = REMOTE_ASSETS.copy()
+REMOTE_ASSETS['desktop-keyboard.js'] = 'text/javascript'
+REMOTE_165_ASSETS = REMOTE_ASSETS.copy()
+REMOTE_ASSETS.update({'desktop-audio.js':'text/javascript','qr-worker.js':'text/javascript'})
 MINIMUM_CONTENT = {
     '__main__.py','manager.py','release_manager.py','update_install.py',
-    'decky_installer.py','reset_tool.py','selective_uninstall.py','service_maintenance.py','lan_auth.py','lan_server.py','mobile.html','ui.html','button_glyphs.json',
+    'decky_installer.py','reset_tool.py','selective_uninstall.py','service_maintenance.py','ui.html','button_glyphs.json',
     'assets/bsm-icon.png','Bazzite-Complete/Bazzite-Toolkit/install-components.py',
     'Bazzite-Complete/Bazzite-Controller-Shortcuts/install.sh',
     'Decky/BazziteShortcutsManager/plugin.json',
@@ -189,6 +195,8 @@ def inspect_pyz(pyz):
                 raise ValueError('Invalid Manager or Decky release metadata')
             version=info.get('version')
             channel=release_channel(info)
+            if version_tuple(version)>=(1,6,0) and not {'remote_tailscale.py','remote_dns.py'} <= names:
+                raise ValueError('Missing BSM Remote connection support')
             if channel==CHANNEL and not {
                 'install_selected.py','Bazzite-Complete/Bazzite-Toolkit/bin/display_audio.py'
             }.issubset(names):
@@ -198,8 +206,15 @@ def inspect_pyz(pyz):
             if version_tuple(version)>=(1,1,4):
                 if not {'remote_access.py','remote_server.py','remote_sync.py'}.issubset(names):
                     raise ValueError('Missing BSM Remote integration files')
+            if version_tuple(version)>=(1,5,0) and 'remote_desktop.py' not in names:
+                raise ValueError('Missing Remote Desktop Streaming integration')
+            if version_tuple(version)>=(1,6,4) and 'remote_layout.py' not in names:
+                raise ValueError('Missing Remote Desktop display recovery support')
             if version_tuple(version)>=(1,1,4):
-                assets = (REMOTE_ASSETS if version_tuple(version)>=(1,4,3) else
+                assets = (REMOTE_ASSETS if version_tuple(version)>=(1,6,6) else
+                          REMOTE_165_ASSETS if version_tuple(version)>=(1,6,5) else
+                          REMOTE_163_ASSETS if version_tuple(version)>=(1,6,3) else
+                          REMOTE_14_ASSETS if version_tuple(version)>=(1,4,3) else
                           REMOTE_13_ASSETS if version_tuple(version)>=(1,3,0) else
                           REMOTE_12_ASSETS if version_tuple(version)>=(1,2,0) else REMOTE_LEGACY_ASSETS)
                 remote = {'BSM-Remote/'+name for name in (*assets,'LICENSE')}

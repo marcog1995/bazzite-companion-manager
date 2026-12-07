@@ -1,6 +1,6 @@
 {
   "name": "bazzite-shortcuts-manager-decky",
-  "version": "1.4.5",
+  "version": "1.6.8",
   "private": true,
   "type": "module",
   "description": "Self-contained Decky Loader controller mapping panel for Bazzite Shortcuts Manager",

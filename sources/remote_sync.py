@@ -12,6 +12,7 @@ import select
 import socket
 import struct
 import threading
+from pathlib import Path
 
 import manager as bsm
 import remote_access as access
@@ -32,6 +33,7 @@ class ConfigurationChanges:
     def __init__(self):
         self.lock = threading.Condition()
         self.cursor = str(secrets.randbits(64))
+        self.hotplug_cursor = self.cursor
         self.closed = False
         self.slots = threading.BoundedSemaphore(4)
         libc = ctypes.CDLL(None, use_errno=True)
@@ -48,6 +50,10 @@ class ConfigurationChanges:
             bsm.BIN.parent: {bsm.BIN.name,bsm.CUSTOM_BIN.name},
             bsm.BIN: None, bsm.CUSTOM_BIN: None,
         }
+        config_home = Path(os.environ.get('XDG_CONFIG_HOME') or bsm.HOME/'.config')
+        data_home = Path(os.environ.get('XDG_DATA_HOME') or bsm.HOME/'.local/share')
+        self.interests.setdefault(config_home,set()).update({'kwinoutputconfig.json','kscreen'})
+        self.interests[data_home/'kscreen'] = None
         self.drm_socket = None
         try:
             uevents = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC,
@@ -94,13 +100,13 @@ class ConfigurationChanges:
             ready, _, _ = select.select(inputs, [], [])
             if self.stop_read in ready:
                 return
-            changed = False
+            changed = hotplug = False
             if self.drm_socket in ready:
                 try:
                     packet, sender = self.drm_socket.recvfrom(16384)
-                    changed = self.drm_change(packet, sender)
+                    changed = hotplug = self.drm_change(packet, sender)
                 except OSError:
-                    changed = True  # A dropped event requires a new inventory.
+                    changed = hotplug = True  # A dropped event requires a new inventory.
             if self.fd in ready:
                 data = os.read(self.fd, 65536)
                 pos = 0
@@ -117,6 +123,8 @@ class ConfigurationChanges:
             if changed:
                 with self.lock:
                     self.cursor = str(int(self.cursor) + 1)
+                    if hotplug:
+                        self.hotplug_cursor = self.cursor
                     self.lock.notify_all()
 
     def wait(self, cursor):

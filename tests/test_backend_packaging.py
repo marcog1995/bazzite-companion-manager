@@ -85,7 +85,7 @@ with patch.dict(os.environ, {'HOME': home}), patch.object(runpy, 'run_path', exe
 ''', str(archive), str(home),
         ], check=True)
 
-    def test_lan_backend_imports_after_staging_from_release(self):
+    def test_remote_backend_imports_after_staging_from_release(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         archive = build_pyz(current_version(), directory)
         payload = directory / 'payload'
@@ -112,7 +112,7 @@ with patch.dict(os.environ, {'HOME': home}), patch.object(runpy, 'run_path', exe
         self.assertFalse(legacy_cache.exists())
         subprocess.run([
             sys.executable, '-I', '-B', '-c',
-            'import sys; sys.path.insert(0, sys.argv[1]); import lan_server',
+            'import sys; sys.path.insert(0, sys.argv[1]); import remote_server',
             str(backend),
         ], check=True)
 

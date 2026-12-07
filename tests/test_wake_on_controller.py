@@ -823,10 +823,21 @@ class WakeTests(unittest.TestCase):
                 self.assertEqual(manager.wake_change(adapter['id'], 'enable', True), {'jobToken': 'stub'})
                 self.assertEqual(launch.call_args.args[0][-3:], ['--desktop-usb', adapter['id'], 'enable'])
 
-    def test_uninstall_stops_before_removal_if_wake_restore_fails(self):
-        with patch.object(reset_tool, 'files_for_user', return_value=[self.home]),                 patch.object(reset_tool, 'admin_removals', return_value=[]),                 patch.object(reset_tool, 'owned_decky_plugin', return_value=None),                 patch.object(reset_tool, 'remove_path') as remove_file,                 patch.object(wake, 'cleanup', side_effect=ValueError('Reconnect Bluetooth adapter')):
+    def test_full_uninstall_keeps_only_pending_wake_record_when_restore_fails(self):
+        state = wake.state_file(self.home)
+        state.parent.mkdir(parents=True,exist_ok=True)
+        state.write_text('{}')
+        settings = state.with_name('settings.json')
+        settings.touch()
+        with (patch.object(reset_tool,'admin_removals',return_value=[]),
+              patch.object(reset_tool,'execute',return_value=True),
+              patch.object(reset_tool,'owned_decky_plugin',return_value=None),
+              patch.object(wake,'cleanup',side_effect=ValueError('Reconnect Bluetooth adapter'))):
             self.assertEqual(reset_tool.apply('uninstall', self.home, 'example'), 1)
-            remove_file.assert_not_called()
+        self.assertTrue(state.exists())
+        self.assertFalse(settings.exists())
+
+    def test_selective_uninstall_stops_before_removal_if_wake_restore_fails(self):
         plan = dict(selected=['controllers'], admin_paths=[], system_services=[], sudoers_paths=[])
         with patch.object(selective_uninstall, 'removal_plan', return_value=plan),                 patch.object(selective_uninstall, 'remove_owned') as remove_file,                 patch.object(selective_uninstall.os, 'geteuid', return_value=1000),                 patch.object(wake, 'cleanup', side_effect=ValueError('Reconnect Bluetooth adapter')):
             with self.assertRaisesRegex(ValueError, 'cleanup failed'):

@@ -1,9 +1,10 @@
-import {KINDS, LABELS, KEYS, MODIFIERS, equal, mergeDisplayEdit} from './model.js';
+import {KINDS, LABELS, KEYS, MODIFIERS, equal, mergeDisplayEdit, localId} from './model.js';
 import './display-layout.js';
 
 export const SECTIONS = {
   dashboard:'Dashboard', controllers:'Controllers', keyboard:'Keyboard', clipboard:'Clipboard', audio:'Audio',
-  displays:'Displays', system:'System & Steam', actions:'Actions', settings:'Settings',
+  displays:'Displays', desktop:'Remote Desktop', system:'System & Steam', actions:'Actions', tools:'Manager tools',
+  settings:'Settings',
 };
 const paths = {
   dashboard:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -12,6 +13,9 @@ const paths = {
   clipboard:'M9 5H5v16h14V5h-4 M9 3h6v5H9z M8 12h8m-8 4h6',
   audio:'M3 9h4l5-4v14l-5-4H3z M16 9c2 2 2 4 0 6m3-9c4 4 4 8 0 12',
   displays:'M3 4h18v13H3z M8 21h8m-4-4v4',
+  desktop:'M3 4h18v13H3z M8 21h8m-4-4v4 M9 8h6v5',
+  fullscreen:'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6',
+  tools:'M4 5h16v14H4z M8 9h8 M8 13h8',
   system:'M12 2v10m-5-7a8 8 0 1 0 10 0',
   actions:'m13 2-9 12h7l-1 8 10-12h-7z',
   settings:'M4 5h16M4 12h16M4 19h16 M8 3v4m8 3v4m-6 3v4',
@@ -63,8 +67,8 @@ function glyph(pc, kind, token) {
 }
 
 function button(label, fn, options = {}) {
-  const {kind = '', disabled = false, symbol} = options;
-  return node('button', {class:'btn ' + kind, disabled, type:'button', onclick:fn}, symbol && icon(symbol), label);
+  const {kind = '', disabled = false, symbol, id} = options;
+  return node('button', {id, class:'btn ' + kind, disabled, type:'button', onclick:fn}, symbol && icon(symbol), label);
 }
 function link(label, route) { return node('a', {class:'btn', href:'#' + route}, paths[route] && icon(route), label); }
 function card(...children) { return node('section', {class:'card stack'}, children); }
@@ -89,13 +93,58 @@ function notice(text) { return node('p', {class:'small muted'}, text); }
 function stamp(value) { return value ? new Date(value).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'}) : 'Never'; }
 function status(text, appearance = '') { return node('span', {class:'pill ' + appearance}, text); }
 
-export function chrome(pcs, selected, route, onSelect) {
-  document.getElementById('navigation').replaceChildren(...Object.entries(SECTIONS).map(([id, name]) =>
+export function chrome(pcs, selected, route, onSelect, desktop = false) {
+  document.getElementById('navigation').replaceChildren(...Object.entries(SECTIONS)
+    .filter(([id]) => id !== 'desktop' || desktop).map(([id, name]) =>
     node('a', {href:'#' + id, 'aria-current':route === id ? 'page' : null,
-      onclick:() => { document.getElementById('mobile-menu').open = false; }}, icon(id), name)));
+      onclick:() => { if (!matchMedia('(min-width: 1000px)').matches) document.getElementById('mobile-menu').open = false; }}, icon(id), name)));
   const picker = select([['','Select a PC'], ...pcs.map(pc => [pc.id, pc.name]), ['add','+ Pair a PC']], selected || '',
     {'aria-label':'Selected PC', onchange:event => onSelect(event.target.value)});
   document.getElementById('pc-picker').replaceChildren(picker);
+}
+
+export function desktopPage(h) {
+  const quality = node('fieldset', {id:'desktop-quality'}, node('legend',{},'Stream Quality'),
+    node('div', {class:'desktop-options'},
+      node('label', {}, 'Resolution', select([['720p','720p'],['1080p','1080p']], '720p', {id:'desktop-size',onchange:h.qualityChanged})),
+      node('label', {}, 'Frame rate', select([['30','30 fps'],['60','60 fps']], '30', {id:'desktop-fps',onchange:h.qualityChanged})),
+      node('label', {}, 'Bitrate', select([['2000','2 Mbps'],['4000','4 Mbps'],['8000','8 Mbps'],
+        ['12000','12 Mbps'],['20000','20 Mbps']], '4000', {id:'desktop-bitrate',onchange:h.qualityChanged}))),
+    button('Apply Quality',h.quality,{id:'desktop-apply-quality'}));
+  const controls = node('details', {id:'desktop-controls'},
+    node('summary', {hidden:''}, 'Tools'),
+    node('div', {class:'desktop-control-panel'},
+      row(button('Close Tools', h.closeTools, {id:'desktop-tools-close'})),
+      row(button('Fullscreen', h.fullscreen, {id:'desktop-fullscreen',symbol:'fullscreen'}),
+        button('Keyboard', h.keyboard, {id:'desktop-keyboard',symbol:'keyboard'}),
+        button('Stop Streaming', h.stop, {id:'desktop-stop',kind:'danger'})),
+      node('label', {class:'field',id:'desktop-display-label', hidden:''}, 'Switch Display',
+        select([], '', {id:'desktop-display', onchange:h.display})),
+      button('Mute Audio',h.audio,{id:'desktop-audio'}),
+      node('p',{id:'desktop-audio-status',class:'small',role:'status'}),
+      node('fieldset',{id:'desktop-remote-tools',hidden:''},node('legend',{},'Remote Commands'),
+        node('div',{class:'toolbar','data-viewer-buttons':''}),node('div',{'data-viewer-modes':''})),
+      node('div',{id:'desktop-active-quality'}),
+      node('p',{id:'desktop-tools-status',class:'small',role:'status'})));
+  return node('div', {id:'desktop-screen'}, title('Remote Desktop'),
+    node('div', {id:'desktop-setup'}, card(node('p', {id:'desktop-status', class:'small muted', role:'status'}),
+      location.protocol === 'http:' && notice('Local HTTP leaves the page, pairing credentials and stream setup unencrypted. Use a trusted local network. The browser may limit physical gamepads or capture of keyboard shortcuts.'),
+      node('label',{class:'field'},'Display Configuration',
+        select([['adaptive','Adaptive Streaming'],['current','Current Configuration'],['profile','Display Profile']],
+          'adaptive',{id:'desktop-configuration',onchange:h.configuration})),
+      node('label',{class:'field',id:'desktop-profile-label',hidden:''},'Display Profile',
+        select([['','Select a profile']],'',{id:'desktop-profile',onchange:h.configuration})),
+      node('p',{id:'desktop-layout-note',class:'small muted',role:'status'}),
+      node('div',{id:'desktop-setup-quality'},quality),
+      node('p',{class:'small muted'},'Tap the edge tab to open Tools. Press and hold, then drag it to move it.'),
+      row(button('Start Streaming', h.start, {id:'desktop-start'})))),
+    node('section', {id:'desktop-stage', hidden:'', 'aria-label':'Remote desktop stream'},
+      node('div', {id:'desktop-viewer'}),
+      node('p', {id:'desktop-live-status', class:'desktop-live-status', role:'status'}),
+      node('div',{id:'desktop-tools-area','data-edge':'left'},
+        node('button',{id:'desktop-tools-tab',type:'button','aria-label':'Open streaming tools',
+          'aria-controls':'desktop-controls','aria-expanded':'false'},
+          node('span',{'aria-hidden':'true'})),controls)));
 }
 
 export function dashboard(pc, state, h) {
@@ -113,8 +162,10 @@ export function dashboard(pc, state, h) {
     ...[['Last sync', stamp(pc.lastSync)], ['Local configuration', state.conflict ? 'Sync Conflict' : pending ? 'Pending Changes' : pc.lastSync ? 'Up to date locally' : 'Awaiting first sync'],
       ['Connection', state.connection]].map(([label, value]) => node('div', {class:'card'}, node('p', {}, label), node('strong', {}, value))));
   const quick = card(node('h2', {}, 'Quick access'), node('div', {class:'quick'},
-    ['controllers','keyboard','clipboard','audio','displays','system'].map(route =>
-      node('a', {class:'btn', href:'#' + route, 'aria-label':SECTIONS[route], title:SECTIONS[route]}, icon(route)))));
+    ['controllers','keyboard','clipboard','audio','displays','system',...(h.desktop ? ['desktop'] : [])].map(route =>
+      node('a', {class:route === 'desktop' ? 'btn quick-desktop' : 'btn', href:'#' + route,
+        'aria-label':SECTIONS[route], title:SECTIONS[route]}, icon(route),
+        route === 'desktop' && node('span',{class:'small'},SECTIONS[route])))));
   return node('div', {class:'stack'}, title('Dashboard'), hero, metrics,
     state.conflict && button('Review sync conflict', h.review, {kind:'primary'}),
     Boolean(pc?.favorites?.length) && card(node('h2', {}, 'Favorites'), favorites(pc, state, h)),
@@ -140,7 +191,7 @@ export function mappings(pc, state, h, kind) {
     'Edits are saved on this device. Sync to validate and apply them on the PC.');
   if (!pc?.draft) return node('div', {}, page, card(notice('Pair a PC and complete the first sync.')));
   const config = pc.draft;
-  const makeId = () => crypto.randomUUID().replaceAll('-', '');
+  const makeId = () => localId().replaceAll('-', '');
   const rows = keyboard ? config.keyboard : config.controllers[kind];
   const pending = !equal(rows, keyboard ? pc.base.keyboard : pc.base.controllers[kind]);
   const actions = pc.snapshot.catalog.selectable.map(id => {
@@ -163,7 +214,8 @@ export function mappings(pc, state, h, kind) {
   }
   return node('div', {class:'stack'}, page, control, card(
     node('div', {class:'toolbar spread'}, node('h2', {}, keyboard ? 'Saved shortcuts' : LABELS[kind]),
-      button('Add shortcut', h.addMapping, {kind:'primary', disabled:!actions.length || state.newMapping})),
+      row(keyboard && button('Restore default keyboard shortcuts',h.keyboardDefaults,{disabled:state.connection!=='Online'}),
+        button('Add shortcut', h.addMapping, {kind:'primary', disabled:!actions.length || state.newMapping}))),
     pending && node('div', {}, status('Pending Changes','warn')),
     editors.length ? editors : notice('No mappings saved.')));
 
@@ -253,6 +305,7 @@ export function actionPage(pc, state, h, type) {
         type === 'actions' && command && node('code', {class:'code'}, command),
         type === 'actions' && action.custom && !command && notice('Fixed arguments are managed on the PC.'),
         row(action.runnable && button('Run', () => h.action(action), {disabled:!canRun(pc,state,action)}),
+          type === 'actions' && action.runnable && button('Preview', () => h.previewAction(action), {disabled:!canRun(pc,state,action)}),
           type === 'actions' && command && button('Copy', () => h.copy(command)),
           type === 'actions' && group.id === 'custom' && button('View command and arguments', () => h.details(action), {
             disabled:state.connection !== 'Online' || !pc.scopes.includes('custom')}),
@@ -332,8 +385,9 @@ export function clipboardPage(pc, state, h) {
   update();
   return node('div', {class:'stack'}, title('Clipboard'),
     card(!allowed && notice(pc ? 'Pair this device with clipboard permission in the Manager.' : 'Pair a PC to transfer text.'),
-      row(read, phone), field('Text', box), row(send, copy), access,
-      notice('Select a text field on the PC. Send Phone Clipboard transfers the phone’s copied text directly.')));
+      row(read, globalThis.isSecureContext && phone), field('Text', box), row(send, copy), access,
+      notice(globalThis.isSecureContext ? 'Select a text field on the PC. Send Phone Clipboard transfers the phone’s copied text directly.' :
+        'Paste or type text in the box. Direct access to this device’s clipboard requires HTTPS.')));
 }
 
 export function connectedDisplays(pc, state, h) {
@@ -507,7 +561,7 @@ export function displaysPage(pc, state, h) {
     if (applyButton) applyButton.dataset.applyProfile = name;
     return node('details', {open:editingNew}, node('summary', {}, name || 'New profile'),
       node('div', {class:'stack'}, profileName && field('Profile name', profileName), field('Description', description),
-        canvas, hint, snapLabel, list,
+        node('div', {class:'display-workspace'}, node('div',{class:'stack'},canvas,hint,snapLabel),list),
         node('details', {}, node('summary', {}, 'Audio output'),
           grid(field('Audio behavior', audioMode), field('Playback output', audioOutput)),
           row(moveLabel, scanAudio), audioStatus),
@@ -515,7 +569,9 @@ export function displaysPage(pc, state, h) {
           addOutput(extraOutput.value.trim(), {enabled:true}, true);
           redrawLayout();
         })),
-        row(saveButton, editingNew ? button('Cancel',h.cancelDisplay) :
+        row(saveButton, !editingNew && pc.scopes.includes('control') && button('Preview saved layout',() => h.displayCheck(name,false)),
+          !editingNew && pc.scopes.includes('control') && button('Test saved audio',() => h.displayCheck(name,true)),
+          editingNew ? button('Cancel',h.cancelDisplay) :
           button('Delete', () => { if (confirm('Delete this display profile?')) h.edit(doc => {
             if (!equal(profile, doc.displays[name])) throw Error('The saved profile changed. Review it before deleting.');
             delete doc.displays[name];
@@ -571,6 +627,52 @@ export function settingsPage(pc, state, h) {
         button('Import backup', () => h.restore(file.files[0]))),
         node('h3', {}, 'PDF sections'), row(sections.map(([label]) => label)),
         button('Download PDF', () => h.pdf([...KINDS,'keyboard','ssh'].filter((_, i) => sections[i][1].checked)))));
+  }
+}
+
+export function toolsPage(pc, state, h) {
+  const online = pc && state.connection === 'Online';
+  const aliasList = node('div',{class:'stack'});
+  const hostStatus = node('pre',{hidden:''});
+  const section = select([['controllers','Controllers'],['keyboard','Keyboard'],['displays','Display profiles']],'controllers');
+  const profile = input('',{type:'file',accept:'application/json,.json'});
+  return node('div',{class:'stack'},title('Manager tools'),
+    card(node('h2',{},'Host status'),
+      row(button('Check components and services',async () => {
+        const info = await h.hostInfo();
+        if (!info) return;
+        const services = Object.values(info.services).flat();
+        hostStatus.textContent = [
+          ...Object.entries(info.components).map(([name,value]) => name + ' · ' + (value ? 'Installed' : 'Not installed')),
+          ...services.map(item => item.unit + ' · ' + item.state),
+          ...(info.controllerWake.devices||[]).map(item => item.name + ' · ' + item.state),
+        ].join('\n');
+        hostStatus.hidden = false;
+      },{disabled:!online}),
+      button('Run diagnostics', h.diagnostics,{disabled:!online || !pc.scopes.includes('control')})), hostStatus),
+    card(node('h2',{},'Action aliases'),
+      row(button('Load aliases',loadAliases,{disabled:!online})), aliasList),
+    card(node('h2',{},'Individual profiles'), field('Section',section),
+      row(button('Export from PC',() => h.profile(section.value),{disabled:!online}),
+        field('Profile file',profile),button('Import to PC',() => {
+          if (profile.files[0] && confirm('Replace this section on the PC with the selected profile?'))
+            h.profile(section.value,profile.files[0]);
+        },{disabled:!online}))));
+
+  async function loadAliases() {
+    const data = await h.aliases();
+    if (!data) return;
+    const entries = new Map(data.targets.map(target => [target.id,input(target.aliases[0]||'',{maxlength:64})]));
+    const baseline = new Map([...entries].map(([id,field]) => [id,field.value]));
+    aliasList.replaceChildren(node('div',{class:'grid alias-fields'},
+      data.targets.map(target => field(target.label,entries.get(target.id)))),
+      row(button('Save aliases',async () => {
+        const changes = Object.fromEntries([...entries].filter(([id,field]) => field.value!==baseline.get(id))
+          .map(([id,field]) => [id,field.value.trim()]));
+        if (Object.keys(changes).length && await h.saveAliases(data.revision,changes)) loadAliases();
+      },{kind:'primary'}),button('Fill default aliases',() => {
+        for (const target of data.targets) entries.get(target.id).value = target.defaultAlias || '';
+      })));
   }
 }
 
