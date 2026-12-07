@@ -32,6 +32,7 @@ UNIT = 'bazzite-shortcuts-lan.service'
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
 LAN_NETWORKS = tuple(map(ipaddress.IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
+TAILSCALE_NETWORK = ipaddress.IPv4Network('100.64.0.0/10')
 DEFAULT_PORT = 8766
 LETS_ENCRYPT_LIVE = Path('/etc/letsencrypt/live')
 STATIC = release_manager.REMOTE_ASSETS
@@ -138,6 +139,14 @@ def private_ipv4(value):
     except ValueError:
         return False
     return any(address in network for network in LAN_NETWORKS)
+
+
+def tailscale_ipv4(value):
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ValueError:
+        return False
+    return address in TAILSCALE_NETWORK
 
 
 def setup_hostname(value):
@@ -327,7 +336,7 @@ def install_addon(source, *, interactive=False):
         if config.get('staticDirectory'):
             write(SETTINGS, {**config, 'staticDirectory': str(app_directory())})
         return False
-    if config.get('acmeProvider'):
+    if config.get('acmeProvider') or config.get('tlsProvider') == 'tailscale':
         # Renewals keep using the managed certificate across component updates.
         return all(readable_file(Path(config.get(name, ''))) for name in ('certificate','key'))
     tls = import_addon_tls(config,interactive=interactive)
@@ -341,8 +350,21 @@ def configure(data):
     transport = data.get('transport', 'https')
     if transport not in ('http', 'https'):
         raise ValueError('Choose HTTP or HTTPS transport')
+    tls_provider = data.get('tlsProvider', '')
+    if tls_provider not in ('', 'tailscale'):
+        raise ValueError('Unsupported HTTPS certificate provider')
+    if tls_provider and transport != 'https':
+        raise ValueError('Tailscale mode requires HTTPS transport')
     bind = ipaddress.IPv4Address(data.get('bind', ''))
-    if not private_ipv4(bind):
+    if tls_provider == 'tailscale':
+        if not tailscale_ipv4(bind):
+            raise ValueError('Choose this PC’s Tailscale IPv4 address (100.64.0.0/10)')
+        try:
+            with socket.socket() as local_probe:
+                local_probe.bind((str(bind), 0))
+        except OSError as error:
+            raise ValueError('The Tailscale IPv4 address must belong to an active local interface on this PC') from error
+    elif not private_ipv4(bind):
         raise ValueError('Choose this PC’s private IPv4 address')
     if transport == 'http':
         endpoint = http_url(data.get('endpoint') or f'http://{bind}:{DEFAULT_PORT}', origin=True)
@@ -365,15 +387,20 @@ def configure(data):
     else:
         endpoint = https_url(data.get('endpoint'), origin=True)
         app = https_url(data.get('app'))
-        port = urlsplit(endpoint).port or 443
+        endpoint_parts = urlsplit(endpoint)
+        port = endpoint_parts.port or 443
         if port < 1024:
-            raise ValueError('Choose this PC’s private IPv4 address and an HTTPS port above 1023')
+            raise ValueError('Choose this PC’s local IPv4 address and an HTTPS port above 1023')
+        if tls_provider == 'tailscale' and not (endpoint_parts.hostname or '').endswith('.ts.net'):
+            raise ValueError('Tailscale HTTPS requires a *.ts.net MagicDNS hostname')
         app_parts = urlsplit(app)
         origin = f'https://{app_parts.netloc}'
         config = {'enabled': True, 'transport': 'https', 'endpoint': endpoint, 'app': app, 'origin': origin,
                   'bind': str(bind), 'name': label(data.get('name')),
                   'certificate': data.get('certificate', ''), 'key': data.get('key', ''),
                   'staticDirectory': data.get('staticDirectory', '')}
+        if tls_provider:
+            config['tlsProvider'] = tls_provider
         if origin == endpoint:
             static = Path(config['staticDirectory'])
             if app_parts.path not in ('', '/') or not static.is_absolute() or not (static / 'index.html').is_file():

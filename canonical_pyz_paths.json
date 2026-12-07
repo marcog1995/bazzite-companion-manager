@@ -60,6 +60,7 @@
   "remote_acme.py": "remote_acme.py",
   "remote_server.py": "remote_server.py",
   "remote_sync.py": "remote_sync.py",
+  "remote_tailscale.py": "remote_tailscale.py",
   "reset_tool.py": "reset_tool.py",
   "selective_uninstall.py": "selective_uninstall.py",
   "service_maintenance.py": "service_maintenance.py",

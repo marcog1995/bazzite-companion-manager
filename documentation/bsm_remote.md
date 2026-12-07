@@ -3,17 +3,21 @@
 BSM Remote is the Manager’s unified remote web app for smartphones and desktop browsers. All access uses one-time pairing links/codes and per-device tokens — no username or password is needed.
 
 - **Instant LAN (HTTP):** Works immediately on your trusted local Wi-Fi or Ethernet network (`http://<PC-LAN-IP>:8766/`) with zero router or certificate setup. Ideal for quick live control, display/audio switching, mapping edits while the PC is online, and sending text via the clipboard box.
-- **Trusted HTTPS:** Unlocks full Home Screen PWA installation, offline editing and sync, in-app camera QR scanning, and 1-tap phone clipboard reading.
+- **Tailscale HTTPS *(Recommended)*:** Uses Tailscale (preinstalled on Bazzite) to obtain and automatically renew a trusted Let’s Encrypt certificate for your PC’s `*.ts.net` MagicDNS name — no router configuration, no DNS API token, and no Bazzite reboot required. Unlocks the full offline PWA, in-app camera QR scanning, 1-tap phone clipboard reading, and access both on home Wi-Fi and away from home.
+- **DNS-01 HTTPS *(No VPN app needed)*:** Uses DuckDNS, deSEC, Cloudflare or DigitalOcean for a full offline PWA on your local Wi-Fi.
 
 ## Prepare the PC
 
 1. Open **Install & updates → Optional interfaces** in the KDE Manager. Select **BSM Remote** and finish the installation. Select **Clipboard** as well if you plan to transfer text.
-2. **Fastest option — Instant LAN (HTTP):** Open **BSM Remote** and select **Enable Instant LAN (HTTP)**. Use only on a trusted local network. Open the shown `http://<PC-LAN-IP>:8766/` address on your phone or desktop browser, then skip ahead to **Pair a PC**.
-3. **Optional — Trusted HTTPS Setup:** Open **BSM Remote → HTTPS Setup**. Install certificate support if prompted and restart Bazzite if the Manager asks.
-4. Choose a DNS provider and get its API token. DuckDNS and deSEC offer free subdomains. For a domain you manage with Cloudflare, deSEC or DigitalOcean, create a token with DNS access to that zone. Keep the token private.
-5. Make the hostname resolve to this PC’s private IPv4 address on your Wi-Fi. If needed, copy **LAN IPv4 bind address** from **Advanced settings**. Add a local DNS **A** record on your router or LAN DNS server. Enter the full hostname and this PC’s LAN IPv4 address. A DHCP reservation can keep that address stable.
-6. For **DuckDNS**, enter the subdomain, such as `my-bazzite`. The Manager adds `.duckdns.org`. For **deSEC**, choose `dedyn.io` and enter the subdomain, or choose **Custom domain** for a name you manage. For **Cloudflare** and **DigitalOcean**, enter the full hostname. You can also paste a full hostname or a web address without a path. Check the HTTPS address shown by the Manager.
-7. Enter the DNS token, review and accept the **Let’s Encrypt Subscriber Agreement**, then select **Set up HTTPS**. Wait until the Manager shows that HTTPS is ready.
+2. **Option A — Instant LAN (HTTP, zero setup):** Open **BSM Remote** and select **Enable Instant LAN (HTTP)**. Use only on a trusted local network. Open the shown `http://<PC-LAN-IP>:8766/` address on your phone or desktop browser, then skip ahead to **Pair a PC**.
+3. **Option B — Tailscale HTTPS *(Recommended)*:** Open **BSM Remote → HTTPS Setup → Tailscale HTTPS**.
+   - If Tailscale is not yet active on Bazzite, select **Enable & Sign In to Tailscale** to activate `tailscaled.service`, grant certificate permission to your user, and sign in. (If Tailscale is missing on a custom host image, select **Install Tailscale** first.)
+   - Ensure **MagicDNS** and **HTTPS Certificates** are enabled in your Tailscale Admin Console (`DNS` tab), then select **Enable Tailscale HTTPS**. Install the Tailscale app on your phone/laptop and sign into the same Tailnet, then skip ahead to **Install on the phone**.
+4. **Option C — DNS-01 HTTPS (DuckDNS / deSEC / Cloudflare / DigitalOcean):** Open **BSM Remote → HTTPS Setup**. Install certificate support (`lego`) if prompted and restart Bazzite if the Manager asks.
+5. Choose a DNS provider and get its API token. DuckDNS and deSEC offer free subdomains. For a domain you manage with Cloudflare, deSEC or DigitalOcean, create a token with DNS access to that zone. Keep the token private.
+6. Make the hostname resolve to this PC’s private IPv4 address on your Wi-Fi. If needed, copy **LAN IPv4 bind address** from **Advanced settings**. Add a local DNS **A** record on your router or LAN DNS server. Enter the full hostname and this PC’s LAN IPv4 address. A DHCP reservation can keep that address stable.
+7. For **DuckDNS**, enter the subdomain, such as `my-bazzite`. The Manager adds `.duckdns.org`. For **deSEC**, choose `dedyn.io` and enter the subdomain, or choose **Custom domain** for a name you manage. For **Cloudflare** and **DigitalOcean**, enter the full hostname. You can also paste a full hostname or a web address without a path. Check the HTTPS address shown by the Manager.
+8. Enter the DNS token, review and accept the **Let’s Encrypt Subscriber Agreement**, then select **Set up HTTPS**. Wait until the Manager shows that HTTPS is ready.
 
 The Manager checks the local DNS address, uses a temporary DNS record to prove control of the name, installs the trusted certificate and renews it while the service runs. DNS-01 works without router port forwarding or changes to your phone’s security settings. [Let’s Encrypt DNS-01](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge)
 

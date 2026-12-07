@@ -29,6 +29,7 @@ import uuid
 import webbrowser
 import release_manager
 import remote_acme
+import remote_tailscale
 from release_manager import KEYBOARD_UNIT, KEYBOARD_UNITS
 from service_maintenance import SYSTEM_UNITS as MANAGED_SYSTEM_UNITS, USER_UNITS as MANAGED_USER_UNITS
 import update_install
@@ -150,6 +151,7 @@ DECKY_INSTALLER = Path(__file__).resolve().parent/'decky_installer.py'
 SELECTIVE_UNINSTALLER = Path(__file__).resolve().parent/'selective_uninstall.py'
 SERVICE_MAINTENANCE = Path(__file__).resolve().parent/'service_maintenance.py'
 WAKE_HELPER = Path(__file__).resolve().with_name('wake_on_controller.py')
+TAILSCALE_HELPER = Path(__file__).resolve().with_name('remote_tailscale.py')
 DECKY_PATH = HOME/'homebrew/plugins/BazziteShortcutsManager'
 
 def display_manager_installed():
@@ -209,7 +211,7 @@ def interface_states():
     return {'bsm-remote':report(remote,bool(port),config.get('bind'),port)}
 
 
-def change_remote_https(data, *, enabled, acme_provider=None):
+def change_remote_https(data, *, enabled, acme_provider=None, verify_tls=False):
     """Apply one unified BSM Remote listener configuration (HTTP or HTTPS)."""
     import remote_access
     if not (HOME/'.config/systemd/user'/remote_access.UNIT).is_file():
@@ -220,8 +222,8 @@ def change_remote_https(data, *, enabled, acme_provider=None):
     config=(remote_access.configure(data) if enabled else {**old,'enabled':False})
     if acme_provider:
         config['acmeProvider']=acme_provider
-    elif (enabled and config.get('transport','https')=='https' and old.get('acmeProvider') and
-          all(config[key]==old.get(key) for key in ('certificate','key','endpoint'))):
+    elif (enabled and config.get('transport','https')=='https' and not config.get('tlsProvider') and
+          old.get('acmeProvider') and all(config[key]==old.get(key) for key in ('certificate','key','endpoint'))):
         config['acmeProvider']=old['acmeProvider']
     command=['systemctl','--user']
     installed_state=script_check([*command,'is-enabled',unit],5)['output'].strip()
@@ -235,7 +237,7 @@ def change_remote_https(data, *, enabled, acme_provider=None):
             result=script_check([*command,'disable','--now',unit],12)
         if result['code']:
             raise ValueError('Could not apply the BSM Remote configuration to the user service.')
-        if acme_provider:
+        if acme_provider or verify_tls:
             verify_remote_https(config)
     except Exception:
         remote_access.write(remote_access.SETTINGS,old)
@@ -312,6 +314,77 @@ def enable_remote_certificate(provider, hostname, bind, certificate):
               'staticDirectory':str(remote_access.app_directory()),
               'certificate':str(certificate),'key':str(certificate)}
     return change_remote_https(fields,enabled=True,acme_provider=provider)
+
+
+def enable_remote_tailscale_certificate(hostname, bind, certificate):
+    """Enable BSM Remote HTTPS on this PC's Tailscale IPv4 and *.ts.net certificate."""
+    import remote_access
+
+    defaults, _ = remote_access.setup_defaults(bind)
+    endpoint = f'https://{hostname}:{remote_access.DEFAULT_PORT}'
+    fields = {'transport': 'https', 'tlsProvider': 'tailscale',
+              'name': remote_access.settings().get('name') or defaults['name'],
+              'bind': bind, 'endpoint': endpoint, 'app': endpoint + '/',
+              'staticDirectory': str(remote_access.app_directory()),
+              'certificate': str(certificate), 'key': str(certificate)}
+    return change_remote_https(fields, enabled=True, verify_tls=True)
+
+
+def start_tailscale_setup(data=None):
+    import remote_access
+    if not remote_access.addon_installed():
+        raise ValueError('Install BSM Remote under Optional interfaces first.')
+    info = remote_tailscale.status()
+    if info['state'] != 'ready':
+        raise ValueError(info['message'])
+    with _REMOTE_SETUP_LOCK:
+        if _REMOTE_SETUP.get('running'):
+            raise ValueError('HTTPS setup is already running.')
+        _REMOTE_SETUP.clear()
+        _REMOTE_SETUP.update(running=True, success=False, needsOperator=False,
+                             message='Requesting a trusted Tailscale HTTPS certificate…')
+
+    def complete():
+        def progress(message):
+            with _REMOTE_SETUP_LOCK:
+                _REMOTE_SETUP['message'] = message
+        try:
+            with release_manager.installation_lock():
+                fqdn, bind, pem = remote_tailscale.provision()
+                progress('Enabling Tailscale HTTPS and checking the connection…')
+                enable_remote_tailscale_certificate(fqdn, bind, pem)
+            result = {'success': True, 'needsOperator': False,
+                      'message': 'Tailscale HTTPS is ready. Open the address on your phone or browser and create a pairing code.'}
+        except remote_tailscale.OperatorRequiredError as exc:
+            result = {'success': False, 'needsOperator': True, 'message': str(exc)}
+        except ValueError as exc:
+            result = {'success': False, 'needsOperator': False, 'message': str(exc)}
+        except Exception:
+            result = {'success': False, 'needsOperator': False,
+                      'message': 'Tailscale HTTPS setup could not finish. Check Tailscale and retry.'}
+        with _REMOTE_SETUP_LOCK:
+            _REMOTE_SETUP.update(running=False, **result)
+
+    threading.Thread(target=complete, daemon=True).start()
+    return remote_setup_status()
+
+
+def launch_tailscale_konsole(*, operator_only=False):
+    if not TAILSCALE_HELPER.is_file():
+        raise ValueError('Tailscale setup helper is unavailable in this installation.')
+    flag = '--operator' if operator_only else '--setup'
+    title = 'Grant Tailscale certificate permission' if operator_only else 'Enable and sign in to Tailscale'
+    return terminal_action([sys.executable, str(TAILSCALE_HELPER), flag], title, track_completion=True)
+
+
+def install_tailscale_support():
+    return terminal_action([sys.executable, str(CORE_INSTALLER), '--tailscale-dependencies'],
+                           'Install Tailscale support', track_completion=True)
+
+
+def install_acme_support():
+    return terminal_action([sys.executable, str(CORE_INSTALLER), '--acme-dependencies'],
+                           'Install DNS-01 certificate support', track_completion=True)
 
 
 def start_remote_setup(data):
@@ -2868,7 +2941,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/lan/remote':
                 import remote_access
                 data={**remote_access.public_settings(lan_ip=_detect_lan_ip()),
-                      'automaticSetup':remote_acme.status()}
+                      'automaticSetup':remote_acme.status(),
+                      'tailscale':remote_tailscale.status()}
             elif path.path=='/api/lan/remote/setup':data=remote_setup_status()
             elif path.path=='/api/profile/export':
                 from urllib.parse import parse_qs
@@ -2956,6 +3030,20 @@ class Handler(BaseHTTPRequestHandler):
                     with release_manager.installation_lock():
                         enable_remote_http(data)
                     out=remote_access.public_settings(lan_ip=_detect_lan_ip())
+                elif operation=='tailscale-provision':
+                    out=start_tailscale_setup(data)
+                elif operation=='tailscale-setup':
+                    out=launch_tailscale_konsole(operator_only=False)
+                elif operation=='tailscale-operator':
+                    out=launch_tailscale_konsole(operator_only=True)
+                elif operation=='tailscale-install':
+                    out=install_tailscale_support()
+                elif operation=='tailscale-console':
+                    if not webbrowser.open(remote_tailscale.TAILSCALE_DNS_CONSOLE_URL,new=2):
+                        raise ValueError('Could not open your browser. Open '+remote_tailscale.TAILSCALE_DNS_CONSOLE_URL+' manually.')
+                    out={}
+                elif operation=='install-acme-support':
+                    out=install_acme_support()
                 elif operation=='provision':
                     out=start_remote_setup(data)
                 elif operation=='invite':

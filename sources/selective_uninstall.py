@@ -185,6 +185,7 @@ def removal_plan(selection):
             raise ValueError('Unverified BSM Remote installation directory')
         remote_paths = (remote_access.app_directory(), remote_access.SETTINGS, remote_access.DEVICES,
                         remote_access.INVITE, remote_access.ROOT/'remote-acme',
+                        remote_access.ROOT/'remote-tailscale',
                         remote_access.ROOT/'remote-tls/imported', remote_sync.RECEIPTS,
                         remote_sync.BACKUP, CONF/'lan-http-component')
         for path in remote_paths:

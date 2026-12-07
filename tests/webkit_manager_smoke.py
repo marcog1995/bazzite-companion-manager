@@ -51,6 +51,9 @@ window.fetch = async (path, opts = {}) => {
   if (path === '/api/lan/remote') return Response.json({
     config:{enabled:true,transport:'https',endpoint:'https://fixture.duckdns.org:8766',app:'https://fixture.duckdns.org:8766/'},
     lanIp:'192.168.1.50', httpEndpoint:'http://192.168.1.50:8766', httpApp:'http://192.168.1.50:8766/',
+    tailscale:{available:true,state:'ready',message:'Tailscale HTTPS is ready.',hostname:'bazzite.tail1234.ts.net',
+      ip:'100.88.12.34',endpoint:'https://bazzite.tail1234.ts.net:8766',app:'https://bazzite.tail1234.ts.net:8766/',
+      canInstall:false,daemonActive:true,consoleUrl:'https://login.tailscale.com/admin/dns',port:8766},
     installed:true,qrAvailable:true, devices:[],automaticSetup:{providers:{duckdns:'DuckDNS',desec:'deSEC',cloudflare:'Cloudflare',digitalocean:'DigitalOcean'},
       domains:{duckdns:{suffixes:['duckdns.org'],custom:false},desec:{suffixes:['dedyn.io'],custom:true},
         cloudflare:{suffixes:[],custom:true},digitalocean:{suffixes:[],custom:true}},available:true}});
@@ -92,6 +95,8 @@ def exercise(html, origin, width):
     wait_for(lambda: run("return document.querySelector('#remoteInvite').disabled") == 'false')
     assert run("return document.querySelector('#remoteHttpUrl').textContent") == 'http://192.168.1.50:8766/'
     assert run("return document.querySelector('#remoteEnableHttp').disabled") == 'false'
+    assert run("return document.querySelector('#remoteTailscaleUrl').textContent") == 'https://bazzite.tail1234.ts.net:8766/'
+    assert run("return !document.querySelector('#remoteTailscaleEnable').hidden && !document.querySelector('#remoteTailscaleEnable').disabled") == 'true'
     assert run("return document.querySelector('#remoteAutomatic').open") == 'true'
     assert run("return document.querySelector('#remoteDnsName').value") == 'fixture'
     wait_for(lambda: run("return document.querySelector('#remoteGeneratedUrl').textContent") == 'https://fixture.duckdns.org:8766')

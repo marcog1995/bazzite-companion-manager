@@ -147,7 +147,7 @@ def setup_shared_backend():
     dest.mkdir(parents=True,exist_ok=True)
     for filename in ('manager.py','display_discovery.py','lan_server.py','ui.html',
                      'release_manager.py','release.json','update_install.py','install_selected.py',
-                     'remote_access.py','remote_acme.py','remote_sync.py','remote_server.py',
+                     'remote_access.py','remote_acme.py','remote_tailscale.py','remote_sync.py','remote_server.py',
                      'service_maintenance.py','button_glyphs.json','wake_on_controller.py'):
         origin=source/filename
         if not origin.is_file():raise ValueError('Missing backend resource '+filename)
@@ -513,12 +513,29 @@ def main():
     selection=ap.add_mutually_exclusive_group(required=True)
     selection.add_argument('--components',help='Comma-separated component IDs')
     selection.add_argument('--wake-dependencies',action='store_true',help=argparse.SUPPRESS)
+    selection.add_argument('--acme-dependencies',action='store_true',help=argparse.SUPPRESS)
+    selection.add_argument('--tailscale-dependencies',action='store_true',help=argparse.SUPPRESS)
     ap.add_argument('--dry-run',action='store_true')
     ap.add_argument('--check',action='store_true')
     install_mode=ap.add_mutually_exclusive_group()
     install_mode.add_argument('--upgrade',action='store_true',help='Refresh installed components while preserving optional service state')
     install_mode.add_argument('--defer-packages',action='store_true',help=argparse.SUPPRESS)
     a=ap.parse_args()
+    if a.acme_dependencies or a.tailscale_dependencies:
+        pkg = 'lego' if a.acme_dependencies else 'tailscale'
+        cmd = 'lego' if a.acme_dependencies else 'tailscale'
+        label = 'DNS-01 certificate support (lego)' if a.acme_dependencies else 'Tailscale'
+        if command_available(cmd):
+            print(f'{label} is already installed.')
+        elif a.dry_run or a.check:
+            print(f'Missing package for {label}: {pkg}')
+        elif os.geteuid() != 0 and not a.upgrade and not a.defer_packages:
+            with release_manager.installation_lock():
+                if not command_available(cmd):
+                    stage_packages([pkg], idempotent=True)
+        else:
+            raise ValueError(f'Request {label} installation from the desktop Manager.')
+        return 0
     if a.wake_dependencies:
         try:
             wake_on_controller.Host().bluez()

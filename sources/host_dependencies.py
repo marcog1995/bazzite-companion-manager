@@ -10,7 +10,6 @@ from release_manager import _atomic_bytes
 
 COMMANDS = {
     'ssh': {'sshd':'openssh-server'},
-    'bsm-remote': {'lego':'lego'},
     'clipboard': {'ydotool':'ydotool','ydotoold':'ydotool','wl-copy':'wl-clipboard',
                   'wl-paste':'wl-clipboard','xclip':'xclip'},
     'audio': {'pactl':'pulseaudio-utils','playerctl':'playerctl'},
@@ -18,7 +17,7 @@ COMMANDS = {
     'steam': {'xprop':'xprop'},
     'system': {'bluetoothctl':'bluez','nmcli':'NetworkManager'},
 }
-PACKAGES = frozenset({'bluez','qrencode-libs'} | {package for group in COMMANDS.values() for package in group.values()})
+PACKAGES = frozenset({'bluez','qrencode-libs','lego','tailscale'} | {package for group in COMMANDS.values() for package in group.values()})
 ZONE = re.compile(r'[A-Za-z0-9_-]{1,63}')
 
 

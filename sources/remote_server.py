@@ -16,6 +16,7 @@ import manager as bsm
 import remote_access as access
 import remote_acme
 import remote_sync as sync
+import remote_tailscale
 from lan_server import LimitedServer
 
 PREFIX = '/remote/v1/'
@@ -353,16 +354,19 @@ def start():
     server = RemoteServer(config)
     server.listen_thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 1}, daemon=True)
     server.listen_thread.start()
-    if config.get('transport', 'https') == 'https' and config.get('acmeProvider'):
+    if config.get('transport', 'https') == 'https' and (config.get('acmeProvider') or config.get('tlsProvider') == 'tailscale'):
         def renew_certificate():
             while server.listen_thread.is_alive():
                 try:
-                    if remote_acme.renew(config):
+                    renewed = (remote_tailscale.renew(config) if config.get('tlsProvider') == 'tailscale'
+                               else remote_acme.renew(config))
+                    if renewed:
                         server.tls = access.tls_context(config)
-                        print('BSM Remote HTTPS certificate renewed.',flush=True)
-                except (OSError,ValueError):
-                    print('BSM Remote could not renew its HTTPS certificate. Check the DNS provider in the Manager.',flush=True)
+                        print('BSM Remote HTTPS certificate renewed.', flush=True)
+                except (OSError, ValueError):
+                    provider = 'Tailscale' if config.get('tlsProvider') == 'tailscale' else 'the DNS provider'
+                    print(f'BSM Remote could not renew its HTTPS certificate. Check {provider} in the Manager.', flush=True)
                 # The existing service owns the listener and exits on disable.
                 time.sleep(24*60*60)
-        threading.Thread(target=renew_certificate,daemon=True).start()
+        threading.Thread(target=renew_certificate, daemon=True).start()
     return server

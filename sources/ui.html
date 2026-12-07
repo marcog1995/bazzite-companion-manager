@@ -222,6 +222,21 @@
 <details id="remoteAutomatic" class="remote-section" open>
 <summary>HTTPS Setup</summary>
 <div class="remote-section-content">
+<div class="display-detail" id="remoteTailscaleCard">
+  <div class="topline"><strong>Tailscale HTTPS (Recommended — No Router or DNS Token Needed)</strong><span class="chip" id="remoteTailscaleBadge">Checking…</span></div>
+  <p class="mini-note" id="remoteTailscaleStatus" role="status">Checking Tailscale…</p>
+  <p class="mini-note" id="remoteTailscaleAddress" hidden>Tailscale HTTPS address <code id="remoteTailscaleUrl"></code></p>
+  <div class="controls">
+    <button class="btn primary" type="button" id="remoteTailscaleEnable" hidden>Enable Tailscale HTTPS</button>
+    <button class="btn primary" type="button" id="remoteTailscaleSetup" hidden>Enable &amp; Sign In to Tailscale</button>
+    <button class="btn primary" type="button" id="remoteTailscaleInstall" hidden>Install Tailscale</button>
+    <button class="btn" type="button" id="remoteTailscaleOperator" hidden>Grant Tailscale Certificate Access</button>
+    <button class="btn" type="button" id="remoteTailscaleConsole" hidden>Open Tailscale DNS Settings</button>
+    <button class="btn tiny" type="button" id="remoteTailscaleRefresh">Refresh status</button>
+  </div>
+</div>
+<hr class="muted-sep">
+<p class="mini-note"><strong>DNS-01 HTTPS (No VPN App Needed)</strong> — Use DuckDNS, deSEC, Cloudflare or DigitalOcean on your local Wi-Fi.</p>
 <div class="notice" id="remoteDependency" hidden>
   <span id="remoteDependencyStatus" role="status"></span>
   <button class="btn tiny" type="button" id="remoteInstallCertificates" hidden>Install certificate support</button>
@@ -718,7 +733,7 @@ $('remoteAgreementLink').addEventListener('click',event=>{
 });
 function setAutomaticHostname(){
  const hostname=remoteHostname(lastRemoteEndpoint);
- if(!hostname||/^\d+(?:\.\d+){3}$/.test(hostname)){$('remoteDnsName').value='';return;}
+ if(!hostname||/^\d+(?:\.\d+){3}$/.test(hostname)||hostname.endsWith('.ts.net')){$('remoteDnsName').value='';return;}
  const suffix=$('remoteSuffix').value;
  const ending='.'+suffix;
  $('remoteDnsName').value=suffix?(hostname.endsWith(ending)?hostname.slice(0,-ending.length):''):hostname;
@@ -769,21 +784,52 @@ function clearRemoteInvite(){
  $('remoteQr').width=1;
  $('remoteStatus').textContent=remoteIdleStatus;
 }
+let remoteTailscaleSupport=null;
+let remoteTailscaleBusy=false;
+let remoteTailscaleNeedsOperator=false;
+function renderTailscaleSupport(config={}){
+ const ts=remoteTailscaleSupport;
+ const installed=Boolean(installedModules['bsm-remote']);
+ const active=Boolean(config.enabled&&config.transport!=='http'&&config.tlsProvider==='tailscale');
+ const state=ts?.state||'stopped';
+ const labels={ready:'Ready',stopped:'Service disabled',needs_login:'Sign in needed',
+  https_disabled:'Enable HTTPS in Tailscale',missing:'Not installed',restart:'Restart required'};
+ $('remoteTailscaleBadge').textContent=active?'Active':(labels[state]||'Unavailable');
+ $('remoteTailscaleStatus').textContent=remoteTailscaleBusy?'Waiting for Tailscale setup in Konsole…':(ts?.message||'Tailscale status unavailable.');
+ $('remoteTailscaleUrl').textContent=ts?.app||'';
+ $('remoteTailscaleAddress').hidden=!ts?.app;
+ const busy=remoteProvisionRunning||remoteTailscaleBusy;
+ $('remoteTailscaleEnable').hidden=state!=='ready';
+ $('remoteTailscaleEnable').disabled=busy||!installed||active;
+ $('remoteTailscaleSetup').hidden=!['stopped','needs_login'].includes(state);
+ $('remoteTailscaleSetup').disabled=busy;
+ $('remoteTailscaleSetup').textContent=state==='needs_login'?'Sign In to Tailscale':'Enable & Sign In to Tailscale';
+ $('remoteTailscaleInstall').hidden=state!=='missing'||!ts?.canInstall;
+ $('remoteTailscaleInstall').disabled=busy;
+ $('remoteTailscaleOperator').hidden=!remoteTailscaleNeedsOperator||state!=='ready';
+ $('remoteTailscaleOperator').disabled=busy;
+ $('remoteTailscaleConsole').hidden=state!=='https_disabled';
+ $('remoteTailscaleRefresh').disabled=busy;
+}
 async function refreshRemote(){
- const {config,defaults={},setupHints=[],devices,qrAvailable,installed,automaticSetup,lanIp='',httpApp=''}=await api('/api/lan/remote');
+ const {config,defaults={},setupHints=[],devices,qrAvailable,installed,automaticSetup,tailscale=null,lanIp='',httpApp=''}=await api('/api/lan/remote');
  if(currentTab!=='bsm-remote')return;
  $('remoteInstallNotice').hidden=installed;
  const httpActive=Boolean(config.enabled&&config.transport==='http');
+ const tailscaleActive=Boolean(config.enabled&&config.transport!=='http'&&config.tlsProvider==='tailscale');
  const httpsActive=Boolean(config.enabled&&config.transport!=='http');
  $('remoteHttpUrl').textContent=httpApp;
  $('remoteHttpPreview').hidden=!httpApp;
- $('remoteHttpState').textContent=httpActive?'Active':httpsActive?'HTTPS active':'Not active';
+ $('remoteHttpState').textContent=httpActive?'Active':tailscaleActive?'Tailscale HTTPS active':httpsActive?'HTTPS active':'Not active';
  $('remoteEnableHttp').disabled=remoteProvisionRunning||!installed||!lanIp||httpActive;
- $('remoteTransportBadge').textContent=httpActive?'Instant LAN (HTTP)':httpsActive?'HTTPS':'';
+ $('remoteTransportBadge').textContent=httpActive?'Instant LAN (HTTP)':tailscaleActive?'Tailscale HTTPS':httpsActive?'HTTPS':'';
  $('remoteTransportBadge').hidden=!config.enabled;
  $('remoteEnable').disabled=remoteProvisionRunning||(!installed&&!config.enabled);
  remoteCertificateSupport=installed?automaticSetup:null;
  renderRemoteCertificateSupport();
+ remoteTailscaleSupport=tailscale;
+ if(tailscaleActive)remoteTailscaleNeedsOperator=false;
+ renderTailscaleSupport(config);
  const providers=$('remoteProvider');
  const initialSetup=!providers.options.length;
  if(initialSetup){
@@ -831,11 +877,13 @@ async function watchRemoteSetup(){
  if(!result.message)return;
  const wasRunning=remoteProvisionRunning;
  remoteProvisionRunning=result.running;
+ remoteTailscaleNeedsOperator=Boolean(result.needsOperator);
  updateRemoteProvisionButton();
  $('remoteEnable').disabled=result.running||!installedModules['bsm-remote'];
  $('remoteProvisionStatus').textContent=result.message;
  if(result.running){
   $('remoteEnableHttp').disabled=$('remoteDisable').disabled=$('remoteInvite').disabled=true;
+  renderTailscaleSupport();
   remoteProvisionTimer=setTimeout(()=>run(watchRemoteSetup),1500);
  }else if(wasRunning){
   if(result.success)remoteEdited.clear();
@@ -850,7 +898,7 @@ $('remoteInstallCertificates').onclick=()=>run(async()=>{
  remoteCertificateError='';
  renderRemoteCertificateSupport();
  try{
-  const result=await api('/api/install/start',{components:['bsm-remote'],choice:'none',confirmed:true});
+  const result=await api('/api/lan/remote',{operation:'install-acme-support'});
   const completed=await watchComponentOperation(result,'Certificate support installation',{announce:false});
   if(!completed?.success)remoteCertificateError=completed?
    'Certificate support installation failed. See the operation log in Install & updates.':
@@ -860,6 +908,43 @@ $('remoteInstallCertificates').onclick=()=>run(async()=>{
  }finally{
   remoteCertificateInstalling=false;
   renderRemoteCertificateSupport();
+ }
+});
+async function runTailscaleKonsole(operation, label){
+ if(remoteTailscaleBusy)return;
+ remoteTailscaleBusy=true;
+ renderTailscaleSupport();
+ try{
+  const result=await api('/api/lan/remote',{operation});
+  const completed=await watchComponentOperation(result,label,{announce:false});
+  if(completed?.success){
+   remoteTailscaleNeedsOperator=false;
+   notify(label+' completed.');
+  }else if(completed){
+   notify(label+' did not finish cleanly. Check the operation log in Install & updates.',true);
+  }
+ }finally{
+  remoteTailscaleBusy=false;
+  await refreshRemote();
+ }
+}
+$('remoteTailscaleSetup').onclick=()=>run(()=>runTailscaleKonsole('tailscale-setup','Tailscale setup'));
+$('remoteTailscaleInstall').onclick=()=>run(()=>runTailscaleKonsole('tailscale-install','Tailscale installation'));
+$('remoteTailscaleOperator').onclick=()=>run(()=>runTailscaleKonsole('tailscale-operator','Tailscale certificate permission'));
+$('remoteTailscaleConsole').onclick=()=>run(()=>api('/api/lan/remote',{operation:'tailscale-console'}));
+$('remoteTailscaleRefresh').onclick=()=>run(refreshRemote);
+$('remoteTailscaleEnable').onclick=()=>run(async()=>{
+ if(remoteProvisionRunning)return;
+ clearRemoteInvite();
+ $('remoteTailscaleEnable').disabled=true;
+ try{
+  await api('/api/lan/remote',{operation:'tailscale-provision'});
+  remoteTailscaleNeedsOperator=false;
+  changedSections.delete('bsm-remote');
+  remoteProvisionRunning=true;
+  await watchRemoteSetup();
+ }finally{
+  await refreshRemote();
  }
 });
 $('remoteProvision').onclick=()=>run(async()=>{
