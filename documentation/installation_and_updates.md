@@ -13,7 +13,7 @@ The installer checks the entire selection before applying changes. If an install
 
 Decky Loader must be installed separately before selecting its plugin. To deploy the included phone app, select **BSM Remote** under **Optional interfaces**. [BSM Remote guide](bsm_remote.md)
 
-Configure optional Wake-on-Controller in **Controllers** or Wake-on-LAN in **LAN Web**. A Manager update keeps saved wake settings, including controller choices for Game Mode, USB wake rules and Ethernet profiles. [Wake-on-Controller](controllers.md#wake-on-controller) · [Wake-on-LAN](lan_web.md#wake-on-lan)
+Configure optional Wake-on-Controller in **Controllers**. A Manager update keeps controller choices for Game Mode and existing USB wake rules. [Wake-on-Controller](controllers.md#wake-on-controller)
 
 ## Update an existing installation
 
@@ -30,8 +30,6 @@ Select component checkboxes and choose **Uninstall selected components**. Use **
 Under **Cleanup & Restore**, choose **Reset Components** to remove managed components and settings but keep the KDE application, or **Uninstall Everything** to remove the application and managed files as well. These operations require confirmation and do not remove unrelated applications, Steam, KDE or Decky Loader.
 
 Removing **Controllers**, resetting components or uninstalling the Manager restores managed wake settings and removes its USB wake rules. If BlueZ cannot reach a Bluetooth adapter with a saved wake setting, reconnect the adapter and retry cleanup.
-
-Reset and full uninstall restore the Wake-on-LAN settings the Manager changed in NetworkManager Ethernet profiles.
 
 ### Remove Installed Dependencies
 

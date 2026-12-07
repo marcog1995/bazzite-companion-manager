@@ -20,6 +20,4 @@ The installer uses systemd, sudo and GNU tar. Controller and keyboard readers ne
 
 **Wake-on-Controller** uses host systemd tools, the system D-Bus, udev and Linux sysfs. Bluetooth wake uses BlueZ. The Manager also detects `bluetoothctl`, which is optional for wake. **Controllers → Wake-on-Controller** reports missing components and only offers **Install Missing Dependencies** if the system has a Bluetooth interface and the BlueZ package is confirmed missing. It uses the existing Bazzite package installer for that explicit request. An unavailable system bus, missing kernel wake interface or disabled adapter needs its own diagnostic. System packages are shared with other applications and remain installed during Manager removal.
 
-**Wake-on-LAN** uses NetworkManager (`nmcli`) and `ethtool` for wired Ethernet. The desktop panel reports missing host tools.
-
 The source build uses ImageMagick to derive platform icons from the official artwork. Wake verification and the Game Mode switch use system PyGObject to receive logind events. The Decky plugin uses the API supplied by Decky Loader and ships with ready-to-run JavaScript.

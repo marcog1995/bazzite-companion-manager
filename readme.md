@@ -6,7 +6,7 @@ Use a keyboard chord, controller combination or SSH command to run the same acti
 
 Install **BSM Remote** from **Optional interfaces** to edit shortcuts and control this PC from a phone. [BSM Remote guide](documentation/bsm_remote.md)
 
-Wake compatible PCs from suspend with a controller or a Wake-on-LAN Magic Packet. [Wake-on-Controller](documentation/controllers.md#wake-on-controller) · [Wake-on-LAN](documentation/lan_web.md#wake-on-lan)
+Wake compatible PCs from suspend with a controller. [Wake-on-Controller](documentation/controllers.md#wake-on-controller)
 
 ## Start in Desktop Mode
 
