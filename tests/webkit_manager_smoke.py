@@ -119,6 +119,7 @@ def exercise(html, origin, width):
     wait_for(lambda: 'Enabled in profile' in run("return document.querySelector('#lanWakeAdapters').textContent"))
     assert run("return lanWakeRequests.length === 1 && lanWakeRequests[0].action === 'enable'") == 'true'
     assert run("return document.querySelector('#remoteAutomatic').open") == 'true'
+    assert run("return document.querySelector('#remoteAutoDns').checked") == 'true'
     assert run("return document.querySelector('#remoteDnsName').value") == 'fixture'
     wait_for(lambda: run("return document.querySelector('#remoteGeneratedUrl').textContent") == 'https://fixture.duckdns.org:8766')
     assert run("return document.querySelector('#remoteProvision').disabled") == 'true'

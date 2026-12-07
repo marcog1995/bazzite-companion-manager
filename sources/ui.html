@@ -247,7 +247,8 @@
 <label class="field"><span id="remoteDnsLabel">DuckDNS subdomain</span><input id="remoteDnsName" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
 <label class="field">DNS API token<input id="remoteDnsToken" type="password" autocomplete="off" spellcheck="false"></label>
 </div>
-<p class="mini-note">The name must already point to this PC on your LAN. The Manager uses the token to obtain and renew a trusted certificate. DNS-01 checks ownership through your DNS provider, so no router port forwarding is needed.</p>
+<label class="remote-consent"><input type="checkbox" id="remoteAutoDns" checked> Automatically point DNS A record to this PC’s LAN IP (no router DNS setup needed on most routers)</label>
+<p class="mini-note">The Manager publishes this PC’s private LAN IPv4 automatically and keeps it updated if DHCP changes it. If your router blocks private LAN IPs in public DNS (DNS Rebinding Protection), the Manager detects it and guides you — or you can use Tailscale HTTPS above. DNS-01 never needs router port forwarding.</p>
 <p class="mini-note" id="remoteGenerated" hidden>HTTPS address <code id="remoteGeneratedUrl"></code></p>
 <p class="mini-note" id="remoteDnsPreviewError" role="status" hidden>Could not check the DNS name. Edit the name to retry.</p>
 <div class="controls"><a id="remoteAgreementLink" href="https://letsencrypt.org/repository/#let-s-encrypt-subscriber-agreement" rel="noopener noreferrer" target="_blank">Read the Let’s Encrypt Subscriber Agreement</a></div>
@@ -477,6 +478,8 @@ function resetSection(which){
   remoteEdited.clear();
   $('remoteDnsToken').value='';
   $('remoteAgreement').checked=false;
+  $('remoteAutoDns').checked=true;
+  remoteAutoDnsEdited=false;
   remoteDnsEdited=false;
   for(const id of ['remoteControl','remoteClipboard','remoteCustom'])$(id).checked=false;
   $('lanWakeMessage').textContent='';
@@ -797,6 +800,8 @@ function clearRemoteInvite(){
 let remoteTailscaleSupport=null;
 let remoteTailscaleBusy=false;
 let remoteTailscaleNeedsOperator=false;
+let remoteAutoDnsEdited=false;
+$('remoteAutoDns').onchange=()=>{remoteAutoDnsEdited=true;};
 function renderTailscaleSupport(config={}){
  const ts=remoteTailscaleSupport;
  const installed=Boolean(installedModules['bsm-remote']);
@@ -849,6 +854,7 @@ async function refreshRemote(){
   }
   providers.value=config.acmeProvider||'duckdns';
  }
+ if(!remoteAutoDnsEdited)$('remoteAutoDns').checked=config.acmeAutoDns!==false;
  for(const key of remoteFields){
   if(!remoteEdited.has(key))remoteField(key).value=config[key]??defaults[key]??'';
  }
@@ -970,7 +976,8 @@ $('remoteProvision').onclick=()=>run(async()=>{
  $('remoteProvision').disabled=true;
  try{
   await api('/api/lan/remote',{operation:'provision',provider:$('remoteProvider').value,
-      hostname:automaticHostname(),suffix:$('remoteSuffix').value,token:token.value,confirmed:$('remoteAgreement').checked});
+      hostname:automaticHostname(),suffix:$('remoteSuffix').value,token:token.value,
+      confirmed:$('remoteAgreement').checked,autoPublishDns:$('remoteAutoDns').checked});
   token.value='';
   $('remoteAgreement').checked=false;
   remoteDnsEdited=false;

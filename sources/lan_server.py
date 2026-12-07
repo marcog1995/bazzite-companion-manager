@@ -49,25 +49,32 @@ def main():
     if os.geteuid() == 0:
         raise SystemExit('Do not run the BSM Remote service as root')
     import remote_server
+    stop = threading.Event()
+
+    def handle_signal(*_args):
+        stop.set()
+
+    signal.signal(signal.SIGTERM, handle_signal)
+    signal.signal(signal.SIGINT, handle_signal)
     remote = None
     try:
-        try:
-            remote = remote_server.start()
-        except (ValueError, TypeError, OSError, KeyError):
-            raise SystemExit('BSM Remote could not start. Check its transport, certificate, bind address and port.')
-        if not remote:
-            raise SystemExit('Enable BSM Remote (Instant LAN HTTP or HTTPS) in the Manager')
-        mode = remote.config.get('transport', 'https').upper()
-        print(f"BSM Remote listening on {remote.config['endpoint']} ({mode})", flush=True)
-        stop = threading.Event()
-
-        def handle_signal(*_args):
-            stop.set()
-
-        signal.signal(signal.SIGTERM, handle_signal)
-        signal.signal(signal.SIGINT, handle_signal)
-        while remote.listen_thread.is_alive() and not stop.is_set():
-            stop.wait(0.5)
+        while not stop.is_set():
+            try:
+                remote = remote_server.start()
+            except (ValueError, TypeError, OSError, KeyError):
+                raise SystemExit('BSM Remote could not start. Check its transport, certificate, bind address and port.')
+            if not remote:
+                raise SystemExit('Enable BSM Remote (Instant LAN HTTP or HTTPS) in the Manager')
+            mode = remote.config.get('transport', 'https').upper()
+            print(f"BSM Remote listening on {remote.config['endpoint']} ({mode})", flush=True)
+            while remote.listen_thread.is_alive() and not stop.is_set():
+                stop.wait(0.5)
+            rebind = getattr(remote, 'rebind_requested', False)
+            remote.shutdown()
+            remote.server_close()
+            remote = None
+            if not rebind or stop.is_set():
+                break
     except KeyboardInterrupt:
         pass
     finally:

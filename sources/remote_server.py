@@ -21,6 +21,8 @@ from lan_server import LimitedServer
 
 PREFIX = '/remote/v1/'
 STATIC = access.STATIC
+DNS_SYNC_INTERVAL = 5 * 60
+RENEW_INTERVAL = 24 * 60 * 60
 ROUTES = {
     'GET': {'status', 'snapshot', 'audio', 'audio-outputs', 'displays', 'connected-displays', 'changes'},
     'POST': {'pair', 'sync', 'action', 'clipboard', 'apply-display', 'custom-details', 'select-audio-output', 'select-display'},
@@ -33,6 +35,8 @@ class RemoteServer(LimitedServer):
         self.transport = config.get('transport', 'https')
         self.tls = access.tls_context(config) if self.transport == 'https' else None
         self.attempts = {'pair': deque(), 'auth': deque()}
+        self.stop_event = threading.Event()
+        self.rebind_requested = False
         endpoint = urlsplit(config['endpoint'])
         default_port = access.DEFAULT_PORT if self.transport == 'http' else 443
         super().__init__((config['bind'], endpoint.port or default_port), RemoteHandler)
@@ -41,7 +45,12 @@ class RemoteServer(LimitedServer):
         except OSError:
             self.changes = None
 
+    def shutdown(self):
+        self.stop_event.set()
+        super().shutdown()
+
     def server_close(self):
+        self.stop_event.set()
         if self.changes:
             self.changes.close()
             self.changes = None
@@ -349,6 +358,17 @@ def start():
     config = access.settings()
     if not config.get('enabled'):
         return None
+    if (config.get('transport', 'https') == 'https' and not config.get('tlsProvider')
+            and config.get('acmeProvider') and config.get('acmeAutoDns')):
+        try:
+            current_ip = bsm._detect_lan_ip()
+            if current_ip and current_ip != config.get('bind'):
+                updated = remote_acme.sync_private_ipv4(config, current_ip)
+                if updated:
+                    config = updated
+                    print(f'BSM Remote updated its DNS A record to {current_ip}.', flush=True)
+        except (OSError, ValueError):
+            print('BSM Remote could not synchronize its LAN IPv4 DNS record at startup.', flush=True)
     with bsm.controller_config_lock():
         sync.recover()
     server = RemoteServer(config)
@@ -356,7 +376,7 @@ def start():
     server.listen_thread.start()
     if config.get('transport', 'https') == 'https' and (config.get('acmeProvider') or config.get('tlsProvider') == 'tailscale'):
         def renew_certificate():
-            while server.listen_thread.is_alive():
+            while server.listen_thread.is_alive() and not server.stop_event.is_set():
                 try:
                     renewed = (remote_tailscale.renew(config) if config.get('tlsProvider') == 'tailscale'
                                else remote_acme.renew(config))
@@ -367,6 +387,23 @@ def start():
                     provider = 'Tailscale' if config.get('tlsProvider') == 'tailscale' else 'the DNS provider'
                     print(f'BSM Remote could not renew its HTTPS certificate. Check {provider} in the Manager.', flush=True)
                 # The existing service owns the listener and exits on disable.
-                time.sleep(24*60*60)
+                if server.stop_event.wait(RENEW_INTERVAL):
+                    return
         threading.Thread(target=renew_certificate, daemon=True).start()
+    if (config.get('transport', 'https') == 'https' and not config.get('tlsProvider')
+            and config.get('acmeProvider') and config.get('acmeAutoDns')):
+        def sync_lan_ip():
+            while server.listen_thread.is_alive() and not server.stop_event.wait(DNS_SYNC_INTERVAL):
+                try:
+                    current_ip = bsm._detect_lan_ip()
+                    if current_ip and current_ip != config.get('bind'):
+                        updated = remote_acme.sync_private_ipv4(config, current_ip)
+                        if updated:
+                            server.rebind_requested = True
+                            print(f'BSM Remote LAN IPv4 changed to {current_ip}; updated DNS and rebinding.', flush=True)
+                            server.shutdown()
+                            return
+                except (OSError, ValueError):
+                    print('BSM Remote could not update its LAN IPv4 DNS record. Will retry.', flush=True)
+        threading.Thread(target=sync_lan_ip, daemon=True).start()
     return server

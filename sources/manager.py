@@ -251,7 +251,7 @@ def interface_states():
     return {'bsm-remote':report(remote,bool(port),config.get('bind'),port)}
 
 
-def change_remote_https(data, *, enabled, acme_provider=None, verify_tls=False):
+def change_remote_https(data, *, enabled, acme_provider=None, acme_auto_dns=None, verify_tls=False):
     """Apply one unified BSM Remote listener configuration (HTTP or HTTPS)."""
     import remote_access
     if not (HOME/'.config/systemd/user'/remote_access.UNIT).is_file():
@@ -262,9 +262,13 @@ def change_remote_https(data, *, enabled, acme_provider=None, verify_tls=False):
     config=(remote_access.configure(data) if enabled else {**old,'enabled':False})
     if acme_provider:
         config['acmeProvider']=acme_provider
+        if acme_auto_dns is not None:
+            config['acmeAutoDns']=bool(acme_auto_dns)
     elif (enabled and config.get('transport','https')=='https' and not config.get('tlsProvider') and
           old.get('acmeProvider') and all(config[key]==old.get(key) for key in ('certificate','key','endpoint'))):
         config['acmeProvider']=old['acmeProvider']
+        if 'acmeAutoDns' in old:
+            config['acmeAutoDns']=bool(old['acmeAutoDns'])
     command=['systemctl','--user']
     installed_state=script_check([*command,'is-enabled',unit],5)['output'].strip()
     remote_access.write(remote_access.SETTINGS,config)
@@ -343,7 +347,7 @@ def remote_setup_status():
         return dict(_REMOTE_SETUP)
 
 
-def enable_remote_certificate(provider, hostname, bind, certificate):
+def enable_remote_certificate(provider, hostname, bind, certificate, *, auto_dns=True):
     """Enable the LAN listener for a certificate already obtained by the Manager."""
     import remote_access
 
@@ -353,7 +357,7 @@ def enable_remote_certificate(provider, hostname, bind, certificate):
               'bind':bind,'endpoint':endpoint,'app':endpoint+'/',
               'staticDirectory':str(remote_access.app_directory()),
               'certificate':str(certificate),'key':str(certificate)}
-    return change_remote_https(fields,enabled=True,acme_provider=provider)
+    return change_remote_https(fields,enabled=True,acme_provider=provider,acme_auto_dns=auto_dns)
 
 
 def enable_remote_tailscale_certificate(hostname, bind, certificate):
@@ -443,6 +447,7 @@ def lan_wake_change(profile, action):
 def start_remote_setup(data):
     import remote_access
     provider, hostname, token=remote_acme.request(data)
+    auto_dns = data.get('autoPublishDns', True) is not False
     if not remote_access.addon_installed():
         raise ValueError('Install BSM Remote under Optional interfaces first.')
     support=remote_acme.status()
@@ -451,7 +456,9 @@ def start_remote_setup(data):
     with _REMOTE_SETUP_LOCK:
         if _REMOTE_SETUP.get('running'):
             raise ValueError('HTTPS setup is already running.')
-        _REMOTE_SETUP.update(running=True,success=False,message='Checking the local DNS address…')
+        _REMOTE_SETUP.clear()
+        _REMOTE_SETUP.update(running=True,success=False,needsOperator=False,
+                             message='Checking the local DNS address…')
 
     def complete():
         def progress(message):
@@ -459,16 +466,29 @@ def start_remote_setup(data):
                 _REMOTE_SETUP['message']=message
         try:
             with release_manager.installation_lock():
-                bind=remote_acme.local_address(hostname)
+                lan_ip = _detect_lan_ip()
+                try:
+                    bind = remote_acme.local_address(hostname)
+                except remote_acme.SetupError:
+                    if auto_dns and lan_ip and remote_access.private_ipv4(lan_ip):
+                        provider_name = remote_acme.PROVIDERS[provider][0]
+                        progress(f'Publishing this PC’s LAN IPv4 ({lan_ip}) to {provider_name}…')
+                        remote_acme.publish_private_ipv4(provider, hostname, token, lan_ip)
+                        progress('Waiting for local DNS resolution…')
+                        bind = remote_acme.resolve_or_diagnose(hostname, expected_ip=lan_ip, published=True)
+                    else:
+                        bind = remote_acme.resolve_or_diagnose(hostname, expected_ip=lan_ip or None, published=False)
                 progress('Requesting a trusted certificate. DNS verification may take a few minutes…')
                 pem=remote_acme.provision(provider,hostname,token)
                 progress('Enabling HTTPS and checking the connection…')
-                enable_remote_certificate(provider,hostname,bind,pem)
-            result={'success':True,'message':'HTTPS is ready. Open the phone address on your Wi-Fi and create a pairing code.'}
+                enable_remote_certificate(provider,hostname,bind,pem,auto_dns=auto_dns)
+            result={'success':True,'needsOperator':False,
+                    'message':'HTTPS is ready. Open the phone address on your Wi-Fi and create a pairing code.'}
         except ValueError as exc:
-            result={'success':False,'message':str(exc)}
+            result={'success':False,'needsOperator':False,'message':str(exc)}
         except Exception:
-            result={'success':False,'message':'HTTPS setup could not finish. Check the local certificate files and LAN service, then retry.'}
+            result={'success':False,'needsOperator':False,
+                    'message':'HTTPS setup could not finish. Check the local certificate files and LAN service, then retry.'}
         with _REMOTE_SETUP_LOCK:
             _REMOTE_SETUP.update(running=False,**result)
 

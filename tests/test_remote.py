@@ -1001,6 +1001,275 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(self.send(port,'action',{'action':action['id'],'confirmation':'EXECUTE'},auth=auth)[0],200)
             runner.assert_called_once()
 
+    def test_auto_dns_publish_supports_all_four_providers_and_rejects_unsafe_inputs(self):
+        acme = self.acme
+        lan_ip = '192.168.1.40'
+        token = 'super-secret-api-token-98765'
+
+        with patch.object(acme, '_verify_local_private_ipv4', return_value=lan_ip):
+            # 1. DuckDNS
+            calls = []
+            def duckdns_http(method, url, *, headers=None, json_body=None, timeout=10):
+                calls.append((method, url, headers, json_body))
+                return 200, b'OK'
+
+            with patch.object(acme, '_https_request', side_effect=duckdns_http):
+                self.assertEqual(acme.publish_private_ipv4('duckdns', 'my-pc.duckdns.org', token, lan_ip), lan_ip)
+            self.assertEqual(calls[0][0], 'GET')
+            self.assertIn('https://www.duckdns.org/update?', calls[0][1])
+            self.assertIn('domains=my-pc', calls[0][1])
+            self.assertIn('ip=192.168.1.40', calls[0][1])
+
+            with patch.object(acme, '_https_request', return_value=(200, b'KO')):
+                with self.assertRaises(acme.SetupError) as ctx:
+                    acme.publish_private_ipv4('duckdns', 'my-pc.duckdns.org', token, lan_ip)
+                self.assertNotIn(token, str(ctx.exception))
+
+            # 2. deSEC (both apex dedyn.io with minimum_ttl=60 and custom subdomain with minimum_ttl=3600)
+            calls.clear()
+            def desec_http(method, url, *, headers=None, json_body=None, timeout=10):
+                calls.append((method, url, headers, json_body))
+                if method == 'GET' and url == 'https://desec.io/api/v1/domains/':
+                    return 200, json.dumps([
+                        {'name': 'my-pc.dedyn.io', 'minimum_ttl': 60},
+                        {'name': 'example.net', 'minimum_ttl': 3600},
+                    ]).encode()
+                return 200, b'[]'
+
+            with patch.object(acme, '_https_request', side_effect=desec_http):
+                acme.publish_private_ipv4('desec', 'my-pc.dedyn.io', token, lan_ip)
+                acme.publish_private_ipv4('desec', 'bazzite.example.net', token, lan_ip)
+            self.assertEqual(calls[1][0], 'PUT')
+            self.assertEqual(calls[1][1], 'https://desec.io/api/v1/domains/my-pc.dedyn.io/rrsets/')
+            self.assertEqual(calls[1][2]['Authorization'], f'Token {token}')
+            self.assertEqual(calls[1][3], [{'subname': '', 'type': 'A', 'ttl': 60, 'records': [lan_ip]}])
+            self.assertEqual(calls[3][1], 'https://desec.io/api/v1/domains/example.net/rrsets/')
+            self.assertEqual(calls[3][3], [{'subname': 'bazzite', 'type': 'A', 'ttl': 3600, 'records': [lan_ip]}])
+
+            # 3. Cloudflare (create POST, update PUT, and reject multiple A records)
+            cf_existing = []
+            calls.clear()
+            def cf_http(method, url, *, headers=None, json_body=None, timeout=10):
+                calls.append((method, url, headers, json_body))
+                if method == 'GET' and '/zones?' in url:
+                    if 'name=example.net' in url:
+                        return 200, json.dumps({'success': True, 'result': [{'id': 'a1b2c3d4e5f6a7b8', 'name': 'example.net'}]}).encode()
+                    return 200, json.dumps({'success': True, 'result': []}).encode()
+                if method == 'GET' and '/dns_records?' in url:
+                    return 200, json.dumps({'success': True, 'result': cf_existing}).encode()
+                return 200, json.dumps({'success': True, 'result': {'id': '1122334455667788'}}).encode()
+
+            with patch.object(acme, '_https_request', side_effect=cf_http):
+                acme.publish_private_ipv4('cloudflare', 'bazzite.example.net', token, lan_ip)
+                self.assertEqual(calls[-1][0], 'POST')
+                self.assertEqual(calls[-1][3], {'type': 'A', 'name': 'bazzite.example.net', 'content': lan_ip, 'ttl': 60, 'proxied': False})
+                cf_existing = [{'id': '1122334455667788', 'type': 'A', 'name': 'bazzite.example.net', 'content': '192.168.1.9'}]
+                acme.publish_private_ipv4('cloudflare', 'bazzite.example.net', token, lan_ip)
+                self.assertEqual(calls[-1][0], 'PUT')
+                self.assertTrue(calls[-1][1].endswith('/dns_records/1122334455667788'))
+                cf_existing = [
+                    {'id': '1122334455667788', 'type': 'A', 'name': 'bazzite.example.net'},
+                    {'id': '8877665544332211', 'type': 'A', 'name': 'bazzite.example.net'},
+                ]
+                with self.assertRaisesRegex(acme.SetupError, 'Multiple A records'):
+                    acme.publish_private_ipv4('cloudflare', 'bazzite.example.net', token, lan_ip)
+
+            # 4. DigitalOcean (create POST for subdomain, update PUT for apex)
+            do_existing = []
+            calls.clear()
+            def do_http(method, url, *, headers=None, json_body=None, timeout=10):
+                calls.append((method, url, headers, json_body))
+                if method == 'GET' and url.endswith('/v2/domains?per_page=200'):
+                    return 200, json.dumps({'domains': [{'name': 'example.net'}]}).encode()
+                if method == 'GET' and '/records?' in url:
+                    return 200, json.dumps({'domain_records': do_existing}).encode()
+                return 201 if method == 'POST' else 200, b'{"domain_record":{"id":42}}'
+
+            with patch.object(acme, '_https_request', side_effect=do_http):
+                acme.publish_private_ipv4('digitalocean', 'bazzite.example.net', token, lan_ip)
+                self.assertEqual(calls[-1][0], 'POST')
+                self.assertEqual(calls[-1][3], {'type': 'A', 'name': 'bazzite', 'data': lan_ip, 'ttl': 60})
+                do_existing = [{'id': 42, 'type': 'A', 'name': '@', 'data': '192.168.1.9'}]
+                acme.publish_private_ipv4('digitalocean', 'example.net', token, lan_ip)
+                self.assertEqual(calls[-1][0], 'PUT')
+                self.assertTrue(calls[-1][1].endswith('/v2/domains/example.net/records/42'))
+                self.assertEqual(calls[-1][3], {'type': 'A', 'name': '@', 'data': lan_ip, 'ttl': 60})
+
+        # Reject non-private IPv4, non-local IPv4, and non-HTTPS API URLs.
+        with self.assertRaisesRegex(acme.SetupError, 'private LAN IPv4'):
+            acme.publish_private_ipv4('duckdns', 'my-pc.duckdns.org', token, '8.8.8.8')
+        with patch.object(acme.socket, 'socket') as mock_sock:
+            mock_sock.return_value.__enter__.return_value.bind.side_effect = OSError('cannot bind')
+            with self.assertRaisesRegex(acme.SetupError, 'not bound'):
+                acme.publish_private_ipv4('duckdns', 'my-pc.duckdns.org', token, lan_ip)
+        with self.assertRaisesRegex(acme.SetupError, 'non-HTTPS'):
+            acme._https_request('GET', 'http://www.duckdns.org/update')
+
+    def test_dns_rebinding_protection_detection_and_propagation_diagnosis(self):
+        acme = self.acme
+        host = 'my-pc.duckdns.org'
+        lan_ip = '192.168.1.40'
+
+        # Resolves cleanly on retry after publishing.
+        with patch.object(acme, 'local_address', side_effect=[acme.SetupError('not yet'), lan_ip]):
+            self.assertEqual(acme.resolve_or_diagnose(host, expected_ip=lan_ip, published=True, attempts=3, delay=0), lan_ip)
+
+        # Case A: Public DNS (Cloudflare DoH) has lan_ip, but local resolver is blocked -> DNS Rebinding Protection!
+        doh_ok = json.dumps({'Status': 0, 'Answer': [{'name': host, 'type': 1, 'data': lan_ip}]}).encode()
+        with patch.object(acme, 'local_address', side_effect=acme.SetupError('NXDOMAIN')), \
+             patch.object(acme, '_https_request', return_value=(200, doh_ok)):
+            with self.assertRaisesRegex(acme.SetupError, 'DNS Rebinding Protection.*Tailscale HTTPS'):
+                acme.resolve_or_diagnose(host, expected_ip=lan_ip, published=True, attempts=2, delay=0)
+
+        # Case A fallback: Cloudflare DoH unreachable -> falls back to Google DoH cleanly.
+        with patch.object(acme, 'local_address', side_effect=acme.SetupError('NXDOMAIN')), \
+             patch.object(acme, '_https_request', side_effect=[(0, b''), (200, doh_ok)]):
+            with self.assertRaisesRegex(acme.SetupError, 'DNS Rebinding Protection'):
+                acme.resolve_or_diagnose(host, expected_ip=lan_ip, published=False, attempts=1, delay=0)
+
+        # Case B: Public DNS does not have lan_ip yet -> propagation guidance.
+        doh_empty = json.dumps({'Status': 0, 'Answer': []}).encode()
+        with patch.object(acme, 'local_address', side_effect=acme.SetupError('NXDOMAIN')), \
+             patch.object(acme, '_https_request', return_value=(200, doh_empty)):
+            with self.assertRaisesRegex(acme.SetupError, 'has not propagated yet'):
+                acme.resolve_or_diagnose(host, expected_ip=lan_ip, published=True, attempts=1, delay=0)
+
+        # Case C: Both DoH endpoints unreachable -> generic local DNS guidance.
+        with patch.object(acme, 'local_address', side_effect=acme.SetupError('NXDOMAIN')), \
+             patch.object(acme, '_https_request', return_value=(0, b'')):
+            with self.assertRaisesRegex(acme.SetupError, 'could not resolve it locally yet'):
+                acme.resolve_or_diagnose(host, expected_ip=lan_ip, published=True, attempts=1, delay=0)
+
+    def test_manager_zero_router_auto_dns_setup_and_rebinding_error(self):
+        manager, access, acme = self.manager, self.access, self.acme
+        server = self.start_manager()
+        app = access.app_directory()
+        app.mkdir(parents=True)
+        for name in ('index.html', 'manifest.webmanifest', 'sw.js'):
+            (app / name).touch()
+        unit = manager.HOME / '.config/systemd/user' / access.UNIT
+        unit.parent.mkdir(parents=True)
+        unit.touch()
+        pem = manager.HOME / 'issued-auto-dns.pem'
+        pem.write_bytes(self.certificate.read_bytes() + self.key.read_bytes())
+        pem.chmod(0o600)
+
+        def call(method, path, body=None):
+            headers = {'X-Bazzite-Token': server.secret, 'Content-Type': 'application/json'}
+            with closing(HTTPConnection('127.0.0.1', server.server_port, timeout=3)) as connection:
+                connection.request(method, path, json.dumps(body) if body else None, headers)
+                reply = connection.getresponse()
+                return reply.status, json.load(reply)
+
+        with closing(acme.socket.socket()) as probe:
+            probe.bind(('127.0.0.1', 0))
+            test_port = probe.getsockname()[1]
+
+        # Happy path: initial local_address fails -> auto-publishes private LAN IP -> resolves -> succeeds.
+        with patch.object(manager, '_REMOTE_SETUP', {}), patch.object(access, 'DEFAULT_PORT', test_port), \
+             patch.object(access, 'private_ipv4', return_value=True), \
+             patch.object(manager, '_detect_lan_ip', return_value='127.0.0.1'), \
+             patch.object(acme, 'status', return_value={'available': True}), \
+             patch.object(acme, 'local_address', side_effect=[acme.SetupError('not resolved yet'), '127.0.0.1']), \
+             patch.object(acme, 'publish_private_ipv4', return_value='127.0.0.1') as publish, \
+             patch.object(acme, 'provision', return_value=pem), \
+             patch.object(manager, 'script_check', return_value={'code': 0, 'output': 'disabled'}), \
+             patch.object(manager, 'verify_remote_https'):
+            code, _ = call('POST', '/api/lan/remote', {
+                'operation': 'provision', 'provider': 'duckdns', 'hostname': 'example',
+                'suffix': 'duckdns.org', 'token': 'fixture-api-token-123',
+                'confirmed': True, 'autoPublishDns': True,
+            })
+            self.assertEqual(code, 200)
+            for _ in range(50):
+                code, state = call('GET', '/api/lan/remote/setup')
+                if not state['running']:
+                    break
+                time.sleep(0.02)
+            self.assertEqual((code, state['running'], state['success']), (200, False, True), state)
+            publish.assert_called_once_with('duckdns', 'example.duckdns.org', 'fixture-api-token-123', '127.0.0.1')
+            self.assertTrue(access.settings().get('acmeAutoDns'))
+
+        # Router DNS Rebinding Protection path: surfaces clear diagnosis through /api/lan/remote/setup.
+        doh_ok = json.dumps({'Status': 0, 'Answer': [{'type': 1, 'data': '127.0.0.1'}]}).encode()
+        with patch.object(manager, '_REMOTE_SETUP', {}), patch.object(access, 'private_ipv4', return_value=True), \
+             patch.object(manager, '_detect_lan_ip', return_value='127.0.0.1'), \
+             patch.object(acme, 'status', return_value={'available': True}), \
+             patch.object(acme, 'local_address', side_effect=acme.SetupError('blocked')), \
+             patch.object(acme, 'publish_private_ipv4', return_value='127.0.0.1'), \
+             patch.object(acme, '_https_request', return_value=(200, doh_ok)), \
+             patch.object(acme.time, 'sleep'):
+            code, _ = call('POST', '/api/lan/remote', {
+                'operation': 'provision', 'provider': 'duckdns', 'hostname': 'example',
+                'suffix': 'duckdns.org', 'token': 'fixture-api-token-123',
+                'confirmed': True, 'autoPublishDns': True,
+            })
+            self.assertEqual(code, 200)
+            for _ in range(50):
+                code, state = call('GET', '/api/lan/remote/setup')
+                if not state['running']:
+                    break
+                time.sleep(0.02)
+            self.assertEqual((code, state['running'], state['success']), (200, False, False))
+            self.assertIn('DNS Rebinding Protection', state['message'])
+
+    def test_lan_ip_drift_sync_and_server_rebind(self):
+        access, acme, backend = self.access, self.acme, self.backend
+        host = 'pc.duckdns.org'
+        directory = acme.profile_dir('duckdns', host)
+        directory.mkdir(parents=True, mode=0o700)
+        token_file = directory / 'dns-token'
+        token_file.write_text('fixture-api-token-123', encoding='ascii')
+        token_file.chmod(0o600)
+        pem = directory / 'server.pem'
+        pem.write_bytes(self.certificate.read_bytes() + self.key.read_bytes())
+        pem.chmod(0o600)
+
+        with closing(acme.socket.socket()) as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+
+        config = {
+            'enabled': True, 'transport': 'https', 'name': 'Test PC',
+            'bind': '192.168.1.12', 'endpoint': f'https://{host}:{port}',
+            'app': f'https://{host}:{port}/', 'origin': f'https://{host}:{port}',
+            'certificate': str(pem), 'key': str(pem),
+            'staticDirectory': '', 'acmeProvider': 'duckdns', 'acmeAutoDns': True,
+        }
+        access.write(access.SETTINGS, config)
+
+        # No-op when acmeAutoDns is False or IP unchanged.
+        self.assertIsNone(acme.sync_private_ipv4({**config, 'acmeAutoDns': False}, '192.168.1.40'))
+        self.assertIsNone(acme.sync_private_ipv4(config, '192.168.1.12'))
+
+        # Drift updates DNS record and atomically updates saved bind IP.
+        with patch.object(acme, 'publish_private_ipv4', return_value='192.168.1.40') as publish:
+            updated = acme.sync_private_ipv4(config, '192.168.1.40')
+        self.assertIsNotNone(updated)
+        self.assertEqual(updated['bind'], '192.168.1.40')
+        self.assertEqual(access.settings()['bind'], '192.168.1.40')
+        publish.assert_called_once_with('duckdns', host, 'fixture-api-token-123', '192.168.1.40')
+
+        # Startup drift sync in remote_server.start() updates bind before listening, and periodic drift requests rebind.
+        access.write(access.SETTINGS, {**config, 'bind': '192.168.1.99'})
+        ip_sequence = iter(['127.0.0.1', '127.0.0.2', '127.0.0.2'])
+        with patch.object(access, 'private_ipv4', return_value=True), \
+             patch.object(backend.bsm, '_detect_lan_ip', side_effect=lambda: next(ip_sequence, '127.0.0.2')), \
+             patch.object(acme, 'publish_private_ipv4', side_effect=lambda _p, _h, _t, ip: ip), \
+             patch.object(acme, 'renew', return_value=False), \
+             patch.object(backend, 'DNS_SYNC_INTERVAL', 0.05), \
+             patch.object(backend, 'RENEW_INTERVAL', 60):
+            srv = backend.start()
+            self.assertIsNotNone(srv)
+            self.assertEqual(srv.config['bind'], '127.0.0.1')
+            try:
+                srv.listen_thread.join(timeout=3)
+                self.assertTrue(srv.rebind_requested)
+                self.assertEqual(access.settings()['bind'], '127.0.0.2')
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == '__main__':
     unittest.main()
