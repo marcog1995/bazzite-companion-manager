@@ -74,10 +74,9 @@ def snapshot_paths(parts, directory, system_backups, extra_paths=()):
     privileged = []
     if 'displays' in parts:
         user.append(CONF/'displays.json')
-    if parts & {'lan-web','bsm-remote'}:
-        user.extend([USER_UNITS/LAN_UNIT,lan_http_marker(HOME)])
     if 'bsm-remote' in parts:
-        user.extend([APP/'remote-app',CONF/'remote-tls/imported',CONF/'remote-settings.json'])
+        user.extend([USER_UNITS/LAN_UNIT, lan_http_marker(HOME),
+                     APP/'remote-app', CONF/'remote-tls/imported', CONF/'remote-settings.json'])
     if 'controller-runtime' in parts:
         user.extend([APP/'controllers', CONF/'controllers/steam.json',
                      CONF/'controllers/generic.json', CONF/'preferences.json'])
@@ -132,7 +131,7 @@ def snapshot_paths(parts, directory, system_backups, extra_paths=()):
 
 def snapshot_services(parts, *, installing):
     user, system = [], []
-    if parts & {'lan-web','bsm-remote'}:
+    if 'bsm-remote' in parts:
         user.append(LAN_UNIT)
     if 'controller-runtime' in parts:
         user.extend(CONTROLLER_UNITS)

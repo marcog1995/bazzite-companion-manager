@@ -2,9 +2,9 @@
 
 ![Bazzite Shortcuts Manager icon](assets/bsm-icon.png)
 
-Use a keyboard chord, controller combination or SSH command to run the same action on Bazzite. Configure shortcuts in KDE Plasma, consult or edit controller mappings in Steam Game Mode with Decky Loader, or use the optional LAN interface from a browser. Install only the action modules and input methods you use.
+Use a keyboard chord, controller combination or SSH command to run the same action on Bazzite. Configure shortcuts in KDE Plasma, consult or edit controller mappings in Steam Game Mode with Decky Loader, or control your PC from a phone or desktop browser with **BSM Remote**. Install only the action modules and input methods you use.
 
-Install **BSM Remote** from **Optional interfaces** to edit shortcuts and control this PC from a phone. [BSM Remote guide](documentation/bsm_remote.md)
+Install **BSM Remote** from **Optional interfaces** to edit shortcuts and control this PC from a phone or desktop browser (Instant LAN HTTP or HTTPS with token pairing). [BSM Remote guide](documentation/bsm_remote.md)
 
 Wake compatible PCs from suspend with a controller. [Wake-on-Controller](documentation/controllers.md#wake-on-controller)
 

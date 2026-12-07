@@ -459,7 +459,27 @@ def main():
         """)
         wait_for(lambda: run("return document.querySelector('#banner').textContent") == 'Changes saved on this device.')
         assert run("return !document.querySelector('main details[open], [data-apply-profile]') && scrollY === 0") == 'true'
-        print('WebKitGTK verified display profile confirmations, in-app QR scanning, clipboard controls, direct display, action and audio selection, offline launch and independent drafts.')
+        http_ui = run("""
+          const ui = await import('./ui.js');
+          const settings = ui.settingsPage(null, {secureContext:false, theme:'auto'}, {theme:()=>{}, invitation:()=>{}, scan:()=>{}});
+          const clip = ui.clipboardPage({scopes:['clipboard']}, {secureContext:false}, {clipboard:async()=>({})});
+          const phoneBtn = [...clip.querySelectorAll('button')].find(b => b.textContent === 'Send Phone Clipboard');
+          return JSON.stringify({
+            httpBanner: settings.textContent.includes('Instant LAN (HTTP) mode'),
+            onlineOnly: settings.textContent.includes('Online-only (HTTP)'),
+            noCameraButton: ![...settings.querySelectorAll('button')].some(b => b.textContent === 'Scan QR code'),
+            expandedInvite: Boolean(settings.querySelector('input[type=url]')) && !settings.querySelector('details'),
+            phoneClipboardDisabled: Boolean(phoneBtn?.disabled),
+            clipboardHint: clip.textContent.includes('requires HTTPS'),
+            desktopNavCount: document.querySelectorAll('#desktop-nav a').length,
+          });
+        """)
+        assert json.loads(http_ui) == {
+            'httpBanner': True, 'onlineOnly': True, 'noCameraButton': True,
+            'expandedInvite': True, 'phoneClipboardDisabled': True,
+            'clipboardHint': True, 'desktopNavCount': 9,
+        }, http_ui
+        print('WebKitGTK verified display profile confirmations, in-app QR scanning, HTTP non-secure fallbacks, desktop navigation, clipboard controls, direct display, action and audio selection, offline launch and independent drafts.')
         page.destroy()
 
 

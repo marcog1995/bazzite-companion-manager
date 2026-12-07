@@ -1,5 +1,8 @@
 // jsQR 1.4.0 by Cosmo Wolfe, distributed under Apache-2.0.
 export async function scanInvitation(decode, signal) {
+  if (!globalThis.isSecureContext) {
+    throw Error('In-browser camera scanning requires HTTPS. Scan the QR code with your phone’s Camera app, or use the pairing link and code.');
+  }
   if (!navigator.mediaDevices?.getUserMedia) {
     throw Error('Camera access is unavailable. Use the pairing link and code.');
   }

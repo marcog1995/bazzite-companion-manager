@@ -1,4 +1,4 @@
-"""Desktop administration and credentials for the optional Remote HTTPS API."""
+"""Desktop administration and credentials for the unified BSM Remote API (HTTP and HTTPS)."""
 from __future__ import annotations
 
 import base64
@@ -67,6 +67,7 @@ def write(path, data):
 def settings():
     config = read(SETTINGS, {})
     config.pop('mac', None)
+    config.pop('remoteOnly', None)
     return config
 
 
@@ -100,6 +101,21 @@ def https_url(value, *, origin=False):
             parts.query or parts.fragment or any(ord(c) <= 32 for c in value) or
             parts.path and (origin or not re.fullmatch(r'/(?:[A-Za-z0-9_-]+/)*', parts.path))):
         raise ValueError('Use a canonical HTTPS address with a public DNS name (add a trailing slash to the app path)')
+    return value
+
+
+def http_url(value, *, origin=False):
+    if not isinstance(value, str) or len(value) > 320 or not value.isascii():
+        raise ValueError('Enter a valid private LAN HTTP address')
+    parts = urlsplit(value)
+    if not private_ipv4(parts.hostname or ''):
+        raise ValueError('Instant LAN HTTP requires this PC’s private IPv4 address')
+    if (parts.scheme != 'http' or parts.username or parts.password or
+            not parts.port or parts.port < 1024 or parts.port > 65535 or
+            parts.netloc != f'{parts.hostname}:{parts.port}' or
+            parts.query or parts.fragment or any(ord(c) <= 32 for c in value) or
+            (origin and parts.path) or (not origin and parts.path not in ('', '/'))):
+        raise ValueError('Use a canonical private LAN HTTP address on a port above 1023')
     return value
 
 
@@ -304,8 +320,13 @@ def install_addon(source, *, interactive=False):
             if backup.exists():
                 backup.rename(target)
             raise
-    if 'mac' in read(SETTINGS, {}):
+    raw_settings = read(SETTINGS, {})
+    if 'mac' in raw_settings or 'remoteOnly' in raw_settings:
         write(SETTINGS, config)
+    if config.get('transport') == 'http':
+        if config.get('staticDirectory'):
+            write(SETTINGS, {**config, 'staticDirectory': str(app_directory())})
+        return False
     if config.get('acmeProvider'):
         # Renewals keep using the managed certificate across component updates.
         return all(readable_file(Path(config.get(name, ''))) for name in ('certificate','key'))
@@ -317,33 +338,58 @@ def install_addon(source, *, interactive=False):
 
 
 def configure(data):
-    endpoint = https_url(data.get('endpoint'), origin=True)
-    app = https_url(data.get('app'))
+    transport = data.get('transport', 'https')
+    if transport not in ('http', 'https'):
+        raise ValueError('Choose HTTP or HTTPS transport')
     bind = ipaddress.IPv4Address(data.get('bind', ''))
-    port = urlsplit(endpoint).port or 443
-    if not private_ipv4(bind) or port < 1024 or port == 8765:
-        raise ValueError('Choose this PC’s private IPv4 address and an HTTPS port above 1023 other than 8765')
-    app_parts = urlsplit(app)
-    origin = f'https://{app_parts.netloc}'
-    config = {'enabled': True, 'endpoint': endpoint, 'app': app, 'origin': origin,
-              'bind': str(bind), 'name': label(data.get('name')),
-              'certificate': data.get('certificate', ''), 'key': data.get('key', ''),
-              'staticDirectory': data.get('staticDirectory', '')}
-    if origin == endpoint:
-        static = Path(config['staticDirectory'])
-        if app_parts.path not in ('', '/') or not static.is_absolute() or not (static / 'index.html').is_file():
-            raise ValueError('Same-origin hosting needs the installed BSM Remote app directory')
-    elif config['staticDirectory']:
-        raise ValueError('A local static directory requires the PWA address to match the endpoint')
-    tls_context(config)
+    if not private_ipv4(bind):
+        raise ValueError('Choose this PC’s private IPv4 address')
+    if transport == 'http':
+        endpoint = http_url(data.get('endpoint') or f'http://{bind}:{DEFAULT_PORT}', origin=True)
+        endpoint_parts = urlsplit(endpoint)
+        if endpoint_parts.hostname != str(bind):
+            raise ValueError('The Instant LAN HTTP address must match this PC’s private IPv4 address')
+        port = endpoint_parts.port
+        app = http_url(data.get('app') or endpoint + '/')
+        app_parts = urlsplit(app)
+        origin = f'http://{app_parts.netloc}'
+        if origin != endpoint or app_parts.path != '/':
+            raise ValueError('Instant LAN HTTP serves BSM Remote from the same origin root')
+        static_dir = data.get('staticDirectory') or str(app_directory())
+        static = Path(static_dir)
+        if not static.is_absolute() or not (static / 'index.html').is_file():
+            raise ValueError('Install BSM Remote under Optional interfaces first')
+        config = {'enabled': True, 'transport': 'http', 'endpoint': endpoint, 'app': app,
+                  'origin': origin, 'bind': str(bind), 'name': label(data.get('name')),
+                  'certificate': '', 'key': '', 'staticDirectory': str(static)}
+    else:
+        endpoint = https_url(data.get('endpoint'), origin=True)
+        app = https_url(data.get('app'))
+        port = urlsplit(endpoint).port or 443
+        if port < 1024:
+            raise ValueError('Choose this PC’s private IPv4 address and an HTTPS port above 1023')
+        app_parts = urlsplit(app)
+        origin = f'https://{app_parts.netloc}'
+        config = {'enabled': True, 'transport': 'https', 'endpoint': endpoint, 'app': app, 'origin': origin,
+                  'bind': str(bind), 'name': label(data.get('name')),
+                  'certificate': data.get('certificate', ''), 'key': data.get('key', ''),
+                  'staticDirectory': data.get('staticDirectory', '')}
+        if origin == endpoint:
+            static = Path(config['staticDirectory'])
+            if app_parts.path not in ('', '/') or not static.is_absolute() or not (static / 'index.html').is_file():
+                raise ValueError('Same-origin hosting needs the installed BSM Remote app directory')
+        elif config['staticDirectory']:
+            raise ValueError('A local static directory requires the PWA address to match the endpoint')
+        tls_context(config)
     old = settings()
-    if not old.get('enabled') or (old.get('bind'), urlsplit(old.get('endpoint','')).port or 443) != (config['bind'], port):
+    old_port = urlsplit(old.get('endpoint', '')).port or (80 if old.get('transport') == 'http' else 443)
+    if not old.get('enabled') or (old.get('bind'), old_port) != (config['bind'], port):
         try:
             with socket.socket() as probe:
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 probe.bind((str(bind), port))
         except OSError as error:
-            raise ValueError('Cannot bind the configured LAN address and HTTPS port') from error
+            raise ValueError('Cannot bind the configured LAN address and port') from error
     return config
 
 
@@ -353,8 +399,13 @@ def public_settings(*, lan_ip=None):
         {'id': key, 'name': entry['name'], 'scopes': entry['scopes']}
         for key, entry in devices().items()
     ], 'qrAvailable': qr_library() is not None}
-    if lan_ip is not None and not {'name', 'bind', 'endpoint', 'app', 'certificate', 'key', 'staticDirectory'} <= config.keys():
-        result['defaults'], result['setupHints'] = setup_defaults(lan_ip)
+    if lan_ip is not None:
+        bind = lan_ip if private_ipv4(lan_ip) else ''
+        result['lanIp'] = bind
+        result['httpEndpoint'] = f'http://{bind}:{DEFAULT_PORT}' if bind else ''
+        result['httpApp'] = f'http://{bind}:{DEFAULT_PORT}/' if bind else ''
+        if not {'name', 'bind', 'endpoint', 'app', 'certificate', 'key', 'staticDirectory'} <= config.keys():
+            result['defaults'], result['setupHints'] = setup_defaults(lan_ip)
     return result
 
 

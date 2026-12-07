@@ -1,4 +1,4 @@
-import {KINDS, LABELS, KEYS, MODIFIERS, equal, mergeDisplayEdit} from './model.js';
+import {KINDS, LABELS, KEYS, MODIFIERS, equal, mergeDisplayEdit, randomUuid} from './model.js';
 import './display-layout.js';
 
 export const SECTIONS = {
@@ -90,9 +90,11 @@ function stamp(value) { return value ? new Date(value).toLocaleString(undefined,
 function status(text, appearance = '') { return node('span', {class:'pill ' + appearance}, text); }
 
 export function chrome(pcs, selected, route, onSelect) {
-  document.getElementById('navigation').replaceChildren(...Object.entries(SECTIONS).map(([id, name]) =>
+  const navLinks = () => Object.entries(SECTIONS).map(([id, name]) =>
     node('a', {href:'#' + id, 'aria-current':route === id ? 'page' : null,
-      onclick:() => { document.getElementById('mobile-menu').open = false; }}, icon(id), name)));
+      onclick:() => { document.getElementById('mobile-menu').open = false; }}, icon(id), name));
+  document.getElementById('navigation').replaceChildren(...navLinks());
+  document.getElementById('desktop-nav')?.replaceChildren(...navLinks());
   const picker = select([['','Select a PC'], ...pcs.map(pc => [pc.id, pc.name]), ['add','+ Pair a PC']], selected || '',
     {'aria-label':'Selected PC', onchange:event => onSelect(event.target.value)});
   document.getElementById('pc-picker').replaceChildren(picker);
@@ -140,7 +142,7 @@ export function mappings(pc, state, h, kind) {
     'Edits are saved on this device. Sync to validate and apply them on the PC.');
   if (!pc?.draft) return node('div', {}, page, card(notice('Pair a PC and complete the first sync.')));
   const config = pc.draft;
-  const makeId = () => crypto.randomUUID().replaceAll('-', '');
+  const makeId = () => randomUuid().replaceAll('-', '');
   const rows = keyboard ? config.keyboard : config.controllers[kind];
   const pending = !equal(rows, keyboard ? pc.base.keyboard : pc.base.controllers[kind]);
   const actions = pc.snapshot.catalog.selectable.map(id => {
@@ -262,13 +264,16 @@ export function actionPage(pc, state, h, type) {
 
 export function clipboardPage(pc, state, h) {
   const allowed = pc?.scopes.includes('clipboard');
+  const directClipboard = state.secureContext !== false &&
+    (typeof navigator.clipboard?.readText === 'function' || typeof navigator.clipboard?.read === 'function');
   const box = node('textarea', {id:'clipboard-text', rows:6, spellcheck:'false', autocomplete:'off',
     autocapitalize:'off', maxlength:32768, placeholder:'Type or paste text here'});
   const access = node('output', {'aria-live':'polite', class:'small'});
   let busy = false;
   let noticeTimer;
   const update = () => {
-    read.disabled = phone.disabled = !allowed || busy;
+    read.disabled = !allowed || busy;
+    phone.disabled = !directClipboard || !allowed || busy;
     send.disabled = !allowed || busy || !box.value;
     copy.disabled = busy || !box.value;
     box.readOnly = busy;
@@ -333,7 +338,9 @@ export function clipboardPage(pc, state, h) {
   return node('div', {class:'stack'}, title('Clipboard'),
     card(!allowed && notice(pc ? 'Pair this device with clipboard permission in the Manager.' : 'Pair a PC to transfer text.'),
       row(read, phone), field('Text', box), row(send, copy), access,
-      notice('Select a text field on the PC. Send Phone Clipboard transfers the phone’s copied text directly.')));
+      notice(directClipboard ?
+        'Select a text field on the PC. Send Phone Clipboard transfers the phone’s copied text directly.' :
+        'Select a text field on the PC, paste text into the box above, and tap Send Text to PC. Automatic 1-tap phone clipboard reading requires HTTPS.')));
 }
 
 export function connectedDisplays(pc, state, h) {
@@ -525,6 +532,7 @@ export function displaysPage(pc, state, h) {
 }
 
 export function settingsPage(pc, state, h) {
+  const secure = state.secureContext !== false;
   const invitation = state.invitation;
   const code = input(invitation?.code || '', {type:'password', maxlength:43, spellcheck:'false', autocapitalize:'off'});
   const device = input(/iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
@@ -532,6 +540,8 @@ export function settingsPage(pc, state, h) {
     {maxlength:64});
   const invite = input('', {type:'url', spellcheck:'false', autocapitalize:'off'});
   const theme = select([['auto','System'],['light','Light'],['dark','Dark']], state.theme, {onchange:e => h.theme(e.target.value)});
+  const manualForm = node('div', {class:'stack'}, field('Pairing link', invite),
+    row(button('Continue', () => h.invitation(invite.value.trim()), {kind:secure ? '' : 'primary'})));
   const pair = card(node('div', {class:'toolbar spread'}, node('h2', {}, 'Pair a PC'),
     node('a', {class:'btn', href:'./guide.txt', target:'_blank', rel:'noopener'}, 'BSM Remote guide')),
     invitation ? node('div', {class:'stack'},
@@ -545,14 +555,18 @@ export function settingsPage(pc, state, h) {
       }, {kind:'primary', disabled:state.pairing}), button('Use another invitation', () => h.invitation(null))))
       : node('div', {class:'stack'},
         notice('In the desktop Manager, open BSM Remote and create a pairing invitation. Keep that section open until pairing finishes.'),
-        row(button('Scan QR code', h.scan, {kind:'primary', symbol:'clipboard'})),
-        node('details', {}, node('summary', {}, 'Use a pairing link and code'),
-          node('div', {class:'stack'}, field('Pairing link', invite),
-            row(button('Continue', () => h.invitation(invite.value.trim())))))));
-  return node('div', {class:'stack'}, title('Settings'), pair,
+        secure ? row(button('Scan QR code', h.scan, {kind:'primary', symbol:'clipboard'}))
+          : notice('In-browser camera scanning requires HTTPS. Point your phone’s native Camera app at the Manager’s QR code, or paste the pairing link and code below.'),
+        secure ? node('details', {}, node('summary', {}, 'Use a pairing link and code'), manualForm) : manualForm));
+  const httpNotice = !secure && card(
+    node('div', {class:'toolbar spread'}, node('h2', {}, 'Instant LAN (HTTP) mode'), status('Online-only (HTTP)', 'warn')),
+    notice('Running in Instant LAN (HTTP) mode. Enable Tailscale HTTPS or DNS HTTPS in the desktop Manager to unlock offline editing, in-app camera QR pairing, and 1-tap phone clipboard reading.'));
+  return node('div', {class:'stack'}, title('Settings'), httpNotice, pair,
     pc && pcSettings(pc),
     card(node('h2', {}, 'Appearance'), field('Theme',theme),
-      notice('BSM Remote __REMOTE_VERSION__'), state.offlineReady && notice('Offline interface ready on this device.'),
+      notice('BSM Remote __REMOTE_VERSION__'),
+      state.offlineReady && notice('Offline interface ready on this device.'),
+      !secure && notice('Offline sync cache: Online-only (HTTP).'),
       state.update && button('Install update', h.update, {kind:'primary'}),
       state.install && button('Install BSM Remote',h.install)));
 

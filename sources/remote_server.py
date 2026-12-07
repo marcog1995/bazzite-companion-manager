@@ -1,4 +1,4 @@
-"""Version 1 of the optional HTTPS listener hosted by the LAN service."""
+"""Version 1 of the unified BSM Remote listener (Instant LAN HTTP and HTTPS)."""
 from __future__ import annotations
 
 from collections import deque
@@ -29,10 +29,12 @@ ROUTES = {
 class RemoteServer(LimitedServer):
     def __init__(self, config):
         self.config = config
-        self.tls = access.tls_context(config)
+        self.transport = config.get('transport', 'https')
+        self.tls = access.tls_context(config) if self.transport == 'https' else None
         self.attempts = {'pair': deque(), 'auth': deque()}
         endpoint = urlsplit(config['endpoint'])
-        super().__init__((config['bind'], endpoint.port or 443), RemoteHandler)
+        default_port = access.DEFAULT_PORT if self.transport == 'http' else 443
+        super().__init__((config['bind'], endpoint.port or default_port), RemoteHandler)
         try:
             self.changes = sync.ConfigurationChanges()
         except OSError:
@@ -47,8 +49,11 @@ class RemoteServer(LimitedServer):
     def process_request_thread(self, request, client_address):
         try:
             request.settimeout(8)
-            with self.tls.wrap_socket(request, server_side=True) as secure:
-                self.finish_request(secure, client_address)
+            if self.tls is not None:
+                with self.tls.wrap_socket(request, server_side=True) as secure:
+                    self.finish_request(secure, client_address)
+            else:
+                self.finish_request(request, client_address)
         except (OSError, ssl.SSLError):
             pass
         finally:
@@ -160,8 +165,18 @@ class RemoteHandler(BaseHTTPRequestHandler):
         if payload:
             self.wfile.write(payload)
 
+    def client_allowed(self):
+        if self.server.config.get('transport', 'https') != 'http':
+            return True
+        client_ip = self.client_address[0] if self.client_address else ''
+        server_ip = (self.connection.getsockname()[0]
+                     if getattr(self, 'connection', None) is not None else self.server.config.get('bind', ''))
+        if access.private_ipv4(server_ip) and access.private_ipv4(client_ip):
+            return True
+        return server_ip == '127.0.0.1' and client_ip == '127.0.0.1' and self.server.config.get('bind') == '127.0.0.1'
+
     def host_allowed(self):
-        return self.headers.get_all('Host') == [urlsplit(self.server.config['endpoint']).netloc]
+        return self.client_allowed() and self.headers.get_all('Host') == [urlsplit(self.server.config['endpoint']).netloc]
 
     def request_origin_allowed(self):
         origin = self.headers.get_all('Origin') or []
@@ -269,6 +284,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
             return {'protocol':1, 'cursor':cursor}
         if route == 'status':
             return {'protocol': 1, 'manager': bsm.APP_VERSION, 'scopes': scopes,
+                    'transport': self.server.config.get('transport', 'https'),
                     'features': ['clipboard-send','clipboard-paste','clipboard-insert','display-audio'], 'cursor':cursor, **sync.version_info(device)}
         if route == 'snapshot':
             return {**sync.snapshot(device), 'cursor':cursor}
@@ -337,7 +353,7 @@ def start():
     server = RemoteServer(config)
     server.listen_thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 1}, daemon=True)
     server.listen_thread.start()
-    if config.get('acmeProvider'):
+    if config.get('transport', 'https') == 'https' and config.get('acmeProvider'):
         def renew_certificate():
             while server.listen_thread.is_alive():
                 try:

@@ -202,50 +202,116 @@ class RemoteTests(unittest.TestCase):
             _, changed, _ = self.send(port,'status',auth=auth)
             self.assertNotEqual(changed['revision'], status['revision'])
 
-    def test_overview_keeps_shared_listeners_independent(self):
+    def test_overview_reports_bsm_remote_for_http_and_https(self):
         with (patch.object(self.access,'addon_installed',return_value=True),
-              patch.object(self.manager.release_manager,'lan_web_installed',return_value=True),
               patch.object(self.manager,'status',return_value='active'),
-              patch.object(self.manager.lan_auth,'configured',return_value=True),
-              patch.object(self.manager,'listener_is_open',side_effect=lambda host, port:port==8766)):
-            self.access.write(self.access.SETTINGS,{**self.config,'remoteOnly':True})
-            self.assertEqual(self.manager.interface_states(), {'lan-web':'Disabled','bsm-remote':'Running'})
-            self.access.write(self.access.SETTINGS,{**self.config,'remoteOnly':False})
-            self.assertEqual(self.manager.interface_states(), {'lan-web':'Error','bsm-remote':'Running'})
+              patch.object(self.manager,'listener_is_open',side_effect=lambda host, port: port == 8766)):
+            self.access.write(self.access.SETTINGS,{**self.config,'transport':'https'})
+            self.assertEqual(self.manager.interface_states(), {'bsm-remote':'Running'})
+            http_cfg = {'enabled':True,'transport':'http','endpoint':'http://192.168.10.15:8766',
+                        'app':'http://192.168.10.15:8766/','origin':'http://192.168.10.15:8766',
+                        'bind':'192.168.10.15','name':'Test PC','certificate':'','key':'',
+                        'staticDirectory':str(self.access.app_directory())}
+            self.access.write(self.access.SETTINGS,http_cfg)
+            self.assertEqual(self.manager.interface_states(), {'bsm-remote':'Running'})
+            self.access.write(self.access.SETTINGS,{**http_cfg,'enabled':False})
+            self.assertEqual(self.manager.interface_states(), {'bsm-remote':'Disabled'})
 
-    def test_lan_shell_reuses_manager_with_authenticated_routes(self):
-        lan = importlib.import_module('lan_server')
-        listener = lan.LimitedServer(('127.0.0.1',0),lan.Handler)
-        worker = threading.Thread(target=listener.serve_forever,kwargs={'poll_interval':.05},daemon=True)
+    def test_instant_lan_http_serves_app_and_enforces_private_lan_and_token_auth(self):
+        app = self.access.app_directory()
+        app.mkdir(parents=True, exist_ok=True)
+        (app / 'index.html').write_text('<!doctype html><title>BSM Remote</title>', encoding='utf-8')
+        (app / 'sw.js').write_text('// worker', encoding='utf-8')
+
+        for bad in ('http://pc.example.test:8766', 'http://8.8.8.8:8766', 'http://192.168.1.50:80',
+                    'https://192.168.1.50:8766', 'http://192.168.1.50:8766/extra'):
+            with self.assertRaises(ValueError):
+                self.access.http_url(bad, origin=True)
+        self.assertEqual(self.access.http_url('http://192.168.1.50:8766', origin=True), 'http://192.168.1.50:8766')
+
+        with patch.object(self.access.socket, 'socket'):
+            cfg = self.access.configure({
+                'transport':'http','bind':'192.168.1.50','name':'Living Room PC',
+                'staticDirectory':str(app),
+            })
+        self.assertEqual(cfg['transport'], 'http')
+        self.assertEqual(cfg['endpoint'], 'http://192.168.1.50:8766')
+        self.assertEqual(cfg['app'], 'http://192.168.1.50:8766/')
+        self.assertEqual(cfg['certificate'], '')
+        self.assertEqual(cfg['key'], '')
+
+        # Exercise a live HTTP RemoteServer bound to loopback.
+        probe_cfg = {'enabled':True,'transport':'http','endpoint':'http://127.0.0.1:0',
+                     'app':'http://127.0.0.1:0/','origin':'http://127.0.0.1:0',
+                     'bind':'127.0.0.1','name':'Loopback PC','certificate':'','key':'',
+                     'staticDirectory':str(app)}
+        listener = self.backend.RemoteServer(probe_cfg)
+        port = listener.server_port
+        host = f'127.0.0.1:{port}'
+        origin = 'http://' + host
+        live_cfg = {**probe_cfg, 'endpoint':origin, 'app':origin + '/', 'origin':origin}
+        listener.config = live_cfg
+        self.access.write(self.access.SETTINGS, live_cfg)
+        worker = threading.Thread(target=listener.serve_forever, kwargs={'poll_interval':.05}, daemon=True)
         worker.start()
         self.addCleanup(listener.server_close)
         self.addCleanup(worker.join)
         self.addCleanup(listener.shutdown)
-        host = f'127.0.0.1:{listener.server_port}'
-        origin = 'http://' + host
-        token = 'fixture-session'
-        headers = {'Host':host,'Cookie':'bsm_session='+token,'X-Bazzite-Token':'lan',
-                   'Content-Type':'application/json','Origin':origin}
 
-        def call(method, path, *, overrides=None, body=None):
+        def call(method, path, body=None, *, headers=None):
+            req_headers = {'Host':host, 'Origin':origin, 'X-BSM-Remote':'1'}
+            payload = json.dumps(body).encode() if body is not None else None
+            if payload is not None:
+                req_headers['Content-Type'] = 'application/json'
+            if headers:
+                for key, value in headers.items():
+                    if value is None:
+                        req_headers.pop(key, None)
+                    else:
+                        req_headers[key] = value
             conn = HTTPConnection(host, timeout=3)
             try:
-                conn.request(method,path,body,{**headers,**(overrides or {})})
+                conn.request(method, path, payload, req_headers)
                 response = conn.getresponse()
-                return response.status,response.read()
+                return response.status, response.read(), dict(response.getheaders())
             finally:
                 conn.close()
 
-        self.assertIn(b'Sign in', call('GET','/')[1])
-        self.assertEqual(call('GET','/api/state')[0],401)
-        with patch.object(lan,'credential_stamp',return_value='fixture'):
-            listener.sessions[token] = (time.monotonic()+10,lan.credential_stamp())
-            self.assertIn(b'Overview',call('GET','/')[1])
-            self.assertIn(b'"interfaces"',call('GET','/api/state')[1])
-            self.assertEqual(call('GET','/api/state',overrides={'Host':'elsewhere.example.test'})[0],403)
-            self.assertEqual(call('POST','/api/hotkeys/defaults',body='{}',overrides={'Origin':'http://elsewhere.example.test'})[0],403)
-            self.assertEqual(call('POST','/api/lan/remote',body='{}')[0],404)
-            self.assertEqual(call('POST','/api/document',body='{"key":"start"}')[0],200)
+        code, body, hdrs = call('GET', '/', headers={'Origin':None, 'X-BSM-Remote':None})
+        self.assertEqual(code, 200)
+        self.assertIn(b'BSM Remote', body)
+        self.assertEqual(hdrs['X-Frame-Options'], 'DENY')
+        self.assertEqual(hdrs['Cache-Control'], 'no-store')
+        self.assertEqual(call('GET', '/remote/v1/status')[0], 401)
+        self.assertEqual(call('GET', '/remote/v1/status', headers={'Host':'elsewhere.example.test'})[0], 403)
+        self.assertEqual(call('GET', '/remote/v1/status', headers={'Origin':'http://elsewhere.example.test'})[0], 403)
+        self.assertEqual(call('GET', '/remote/v1/status', headers={'X-BSM-Remote':'0'})[0], 403)
+
+        invite = self.access.invite({'control':True})
+        self.assertTrue(invite['link'].startswith(origin + '/#pair='))
+        code, raw, _ = call('POST', '/remote/v1/pair', {'code':invite['code'], 'deviceName':'Phone HTTP'})
+        self.assertEqual(code, 200, raw)
+        paired = json.loads(raw)
+        auth = 'Bearer ' + paired['device'] + '.' + paired['token']
+
+        code, raw, _ = call('GET', '/remote/v1/status', headers={'Authorization':auth})
+        self.assertEqual(code, 200, raw)
+        status = json.loads(raw)
+        self.assertEqual((status['protocol'], status['transport']), (1, 'http'))
+        self.assertEqual(call('GET', '/remote/v1/snapshot', headers={'Authorization':auth})[0], 200)
+
+        # Verify non-private HTTP client IPv4 is rejected even with valid Host/Origin/token.
+        handler_stub = SimpleNamespace(
+            server=SimpleNamespace(config={**live_cfg, 'bind':'192.168.1.50'}),
+            client_address=('8.8.8.8', 54321),
+            connection=None,
+        )
+        self.assertFalse(self.backend.RemoteHandler.client_allowed(handler_stub))
+        handler_stub.client_address = ('192.168.1.99', 54321)
+        self.assertTrue(self.backend.RemoteHandler.client_allowed(handler_stub))
+
+        self.access.revoke(paired['device'])
+        self.assertEqual(call('GET', '/remote/v1/status', headers={'Authorization':auth})[0], 401)
 
     def test_clipboard_reads_and_sends_through_active_session(self):
         manager = self.manager
@@ -575,7 +641,7 @@ class RemoteTests(unittest.TestCase):
         self.assertTrue(original_chain.is_file() and original_key.is_file())
         self.assertFalse(access.SETTINGS.exists())
 
-    def test_remote_and_lan_have_independent_installation_state(self):
+    def test_bsm_remote_service_install_legacy_migration_and_manager_http_enable(self):
         manager, access = self.manager, self.access
         core = runpy.run_path(str(manager.CORE_INSTALLER))
         setup = core['setup_lan_service']
@@ -584,45 +650,60 @@ class RemoteTests(unittest.TestCase):
         backend = app/'backend'
         backend.mkdir(parents=True)
         (backend/'lan_server.py').touch()
-        (backend/'lan_auth.py').write_text('def configured(): return False\n')
         access.SETTINGS.unlink()
+        marker = manager.release_manager.lan_http_marker(home)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text('installed\n', encoding='ascii')
+
+        # Pre-unification LAN Web installs migrate cleanly to BSM Remote on upgrade.
+        unit = home/'.config/systemd/user'/access.UNIT
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_text('Description=Bazzite Shortcuts Manager - LAN editor\n', encoding='utf-8')
+        updater = importlib.import_module('update_install')
+        with patch.object(updater, 'HOME', home), patch.object(updater, 'CONF', home/'.config/bazzite-shortcuts-manager'), \
+             patch.object(updater, 'APP', home/'.local/share/bazzite-shortcuts-manager'):
+            self.assertIn('bsm-remote', updater.installed_components())
+
         with patch.dict(setup.__globals__, {'APP':app,'HOME':home,'run':lambda *_: None}), \
              patch.object(subprocess,'run',return_value=subprocess.CompletedProcess(command,1)):
-            setup(install_http=False)
-            unit = home/'.config/systemd/user'/access.UNIT
+            setup()
             self.assertTrue(unit.is_file())
-            self.assertFalse(manager.lan_settings()['installed'])
-            with self.assertRaisesRegex(ValueError,'Install LAN Web'):
-                manager.toggle_lan(True)
-            setup(install_http=True)
-            self.assertTrue(manager.lan_settings()['installed'])
-            setup(install_http=False)
-            self.assertTrue(manager.lan_settings()['installed'])
+            self.assertIn('Bazzite Shortcuts Manager - BSM Remote', unit.read_text(encoding='utf-8'))
+            self.assertFalse(marker.exists())
 
-        removal = importlib.import_module('selective_uninstall')
-        with patch.object(removal,'HOME',home), \
-             patch.object(subprocess,'run',return_value=subprocess.CompletedProcess(command,0)), \
-             patch.object(removal,'execute',return_value=True) as execute:
-            access.write(access.SETTINGS,{**self.config,'remoteOnly':False})
-            plan = {'selected':['lan-web'],'remaining':['bsm-remote']}
-            execute.return_value = False
-            with self.assertRaisesRegex(ValueError,'reload'):
-                removal.remove_web_interfaces(plan)
-            self.assertTrue(manager.lan_settings()['installed'])
-            self.assertFalse(access.settings()['remoteOnly'])
-            execute.return_value = True
-            removal.remove_web_interfaces(plan)
-            self.assertFalse(manager.lan_settings()['installed'])
-            self.assertTrue(access.settings()['enabled'])
-            self.assertTrue(access.settings()['remoteOnly'])
-            execute.assert_called_with(*command,'restart',access.UNIT)
+        # Manager API enables Instant LAN (HTTP) in one click without any TLS certificate.
+        bundle = access.app_directory()
+        bundle.mkdir(parents=True, exist_ok=True)
+        (bundle/'index.html').touch()
+        (bundle/'sw.js').touch()
+        server = self.start_manager()
 
-            manager.release_manager._atomic_bytes(manager.release_manager.lan_http_marker(home),b'installed\n',0o600)
-            access.write(access.SETTINGS,{**self.config,'remoteOnly':False})
-            removal.remove_web_interfaces({'selected':['bsm-remote'],'remaining':['lan-web']})
-            self.assertTrue(manager.lan_settings()['installed'])
-            self.assertFalse(access.settings()['enabled'])
-            execute.assert_called_with(*command,'restart',access.UNIT)
+        def call(method, path, body=None):
+            headers = {'X-Bazzite-Token':server.secret,'Content-Type':'application/json'}
+            with closing(HTTPConnection('127.0.0.1',server.server_port,timeout=3)) as connection:
+                connection.request(method,path,json.dumps(body) if body else None,headers)
+                reply = connection.getresponse()
+                return reply.status,json.load(reply)
+
+        with closing(self.acme.socket.socket()) as probe:
+            probe.bind(('127.0.0.1', 0))
+            test_port = probe.getsockname()[1]
+        with patch.object(access, 'DEFAULT_PORT', test_port), \
+             patch.object(manager, '_detect_lan_ip', return_value='127.0.0.1'), \
+             patch.object(access, 'private_ipv4', return_value=True), \
+             patch.object(manager, 'script_check', return_value={'code':0,'output':'disabled'}) as systemd:
+            code, info = call('GET', '/api/lan/remote')
+            self.assertEqual(code, 200)
+            self.assertEqual(info['lanIp'], '127.0.0.1')
+            self.assertEqual(info['httpApp'], f'http://127.0.0.1:{test_port}/')
+
+            code, result = call('POST', '/api/lan/remote', {'operation':'enable-http','name':'Desk PC'})
+            self.assertEqual(code, 200, result)
+            self.assertEqual(result['config']['transport'], 'http')
+            self.assertEqual(result['config']['endpoint'], f'http://127.0.0.1:{test_port}')
+            self.assertEqual(result['config']['name'], 'Desk PC')
+            self.assertTrue(result['config']['enabled'])
+            systemd.assert_any_call(['systemctl','--user','enable','--now',access.UNIT],12)
 
     def test_certificate_setup_checks_provider_and_local_address(self):
         acme = self.acme

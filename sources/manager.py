@@ -27,7 +27,6 @@ import threading
 import time
 import uuid
 import webbrowser
-import lan_auth
 import release_manager
 import remote_acme
 from release_manager import KEYBOARD_UNIT, KEYBOARD_UNITS
@@ -143,7 +142,7 @@ def installed_universal():
             (UNIVERSAL_CONF/'generic.json').is_file())
 
 
-COMPONENTS = ('ssh','clipboard','audio','displays','session','steam','power','system','lan-web','bsm-remote','keyboard','display-manager','decky')
+COMPONENTS = ('ssh','clipboard','audio','displays','session','steam','power','system','bsm-remote','keyboard','display-manager','decky')
 AUDIO_ACTIONS = ('cycle-output','volume-up','volume-down','volume-mute','microphone-cycle','microphone-mute','media-play-pause','media-next','media-previous')
 OPTIONAL_ACTIONS = tuple('audio:'+a for a in AUDIO_ACTIONS)
 CORE_INSTALLER = BASE/'Bazzite-Toolkit/install-components.py'
@@ -160,7 +159,7 @@ def display_manager_installed():
 
 
 def _detect_lan_ip():
-    """Best-effort local IPv4 address for the LAN Web status; sends no traffic."""
+    """Best-effort local IPv4 address for BSM Remote status; sends no traffic."""
     import socket
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -171,30 +170,6 @@ def _detect_lan_ip():
     except OSError:
         pass
     return '(use your PC local IP address)'
-
-
-def lan_settings():
-    import remote_access
-    try:
-        config=remote_access.settings()
-    except (ValueError,OSError):
-        config={}
-    installed=release_manager.lan_web_installed(HOME)
-    configured=lan_auth.configured()
-    is_active=(installed and configured and not config.get('remoteOnly')
-               and status('bazzite-shortcuts-lan.service')=='active'
-               and listener_is_open('127.0.0.1',8765))
-    username=''
-    if configured:
-        try:username=lan_auth.read_credentials()['username']
-        except ValueError:configured=False
-    host=_detect_lan_ip()
-    url=f'http://{host}:8765' if not host.startswith('(') else 'http://<PC-LAN-IP>:8765'
-    return {'active':is_active,
-            'installed':installed,
-            'configured':configured,'username':username,'port':8765,
-            'host':host,'url':url,
-            'note':'Use a strong password and a trusted local network. Do not expose port 8765 to the Internet.'}
 
 
 def listener_is_open(host, port):
@@ -210,14 +185,13 @@ def interface_states():
     import remote_access
     from urllib.parse import urlsplit
     unit = status(remote_access.UNIT)
-    lan = release_manager.lan_web_installed(HOME)
     remote = remote_access.addon_installed()
     try:
         config = remote_access.settings()
-        configured = lan_auth.configured() and not config.get('remoteOnly')
-        port = (urlsplit(config['endpoint']).port or 443) if config.get('enabled') else None
+        default_port = remote_access.DEFAULT_PORT if config.get('transport') == 'http' else 443
+        port = (urlsplit(config['endpoint']).port or default_port) if config.get('enabled') else None
     except (OSError,ValueError,KeyError,TypeError):
-        return {'lan-web':'Error' if lan else 'Not installed', 'bsm-remote':'Error' if remote else 'Not installed'}
+        return {'bsm-remote':'Error' if remote else 'Not installed'}
 
     def report(installed, enabled, host, port):
         if not installed:
@@ -232,25 +206,22 @@ def interface_states():
             return 'Starting'
         return 'Enabled' if script_check(['systemctl','--user','is-enabled','--quiet',remote_access.UNIT],2)['code']==0 else 'Disabled'
 
-    return {'lan-web':report(lan,configured,'127.0.0.1',8765),
-            'bsm-remote':report(remote,bool(port),config.get('bind'),port)}
+    return {'bsm-remote':report(remote,bool(port),config.get('bind'),port)}
 
 
 def change_remote_https(data, *, enabled, acme_provider=None):
-    """Apply one Remote listener configuration, preserving any legacy LAN session."""
+    """Apply one unified BSM Remote listener configuration (HTTP or HTTPS)."""
     import remote_access
     if not (HOME/'.config/systemd/user'/remote_access.UNIT).is_file():
         raise ValueError('Install BSM Remote under Optional interfaces first.')
     old=remote_access.settings()
     unit=remote_access.UNIT
     running=_fresh_status(unit,user=True)=='active'
-    keep_lan=(running and release_manager.lan_web_installed(HOME)
-              and not old.get('remoteOnly') and lan_auth.configured())
-    config=({**remote_access.configure(data),'remoteOnly':not keep_lan}
-            if enabled else {**old,'enabled':False})
+    config=(remote_access.configure(data) if enabled else {**old,'enabled':False})
     if acme_provider:
         config['acmeProvider']=acme_provider
-    elif enabled and old.get('acmeProvider') and all(config[key]==old.get(key) for key in ('certificate','key','endpoint')):
+    elif (enabled and config.get('transport','https')=='https' and old.get('acmeProvider') and
+          all(config[key]==old.get(key) for key in ('certificate','key','endpoint'))):
         config['acmeProvider']=old['acmeProvider']
     command=['systemctl','--user']
     installed_state=script_check([*command,'is-enabled',unit],5)['output'].strip()
@@ -260,12 +231,10 @@ def change_remote_https(data, *, enabled, acme_provider=None):
             result=script_check([*command,'enable','--now',unit],12)
             if not result['code'] and running:
                 result=script_check([*command,'restart',unit],12)
-        elif keep_lan:
-            result=script_check([*command,'restart',unit],12)
         else:
             result=script_check([*command,'disable','--now',unit],12)
         if result['code']:
-            raise ValueError('Could not apply the HTTPS configuration to the LAN user service.')
+            raise ValueError('Could not apply the BSM Remote configuration to the user service.')
         if acme_provider:
             verify_remote_https(config)
     except Exception:
@@ -282,6 +251,29 @@ def change_remote_https(data, *, enabled, acme_provider=None):
         raise
     remote_access.clear_invite()
     return config
+
+
+def enable_remote_http(data=None):
+    """Enable Instant LAN (HTTP) mode for BSM Remote on this PC's private LAN IPv4."""
+    import remote_access
+    data = data or {}
+    if not remote_access.addon_installed():
+        raise ValueError('Install BSM Remote under Optional interfaces first.')
+    lan_ip = (data.get('bind') or _detect_lan_ip()).strip()
+    if not remote_access.private_ipv4(lan_ip):
+        raise ValueError('Connect to a private Wi-Fi or Ethernet LAN, or enter your PC’s private IPv4 address under Advanced settings.')
+    defaults, _ = remote_access.setup_defaults(lan_ip)
+    endpoint = f'http://{lan_ip}:{remote_access.DEFAULT_PORT}'
+    name = (data.get('name') or remote_access.settings().get('name') or defaults['name']).strip()
+    fields = {
+        'transport': 'http',
+        'name': name,
+        'bind': lan_ip,
+        'endpoint': endpoint,
+        'app': endpoint + '/',
+        'staticDirectory': str(remote_access.app_directory()),
+    }
+    return change_remote_https(fields, enabled=True)
 
 
 def verify_remote_https(config):
@@ -358,58 +350,6 @@ def start_remote_setup(data):
     return remote_setup_status()
 
 
-def lan_save_credentials(username,password):
-    result=lan_auth.save_credentials(username,password)
-    # Running sessions become invalid when credential file timestamp changes.
-    return {'message':'LAN Web sign-in updated.',**result}
-
-
-def lan_reset_credentials():
-    """Revoke all web sessions and stop the optional LAN service if installed."""
-    lan_auth.reset_credentials()
-    import remote_access
-    if not release_manager.lan_web_installed(HOME):
-        return {'message':'LAN Web credentials cleared.',**lan_settings()}
-    if remote_access.settings().get('enabled'):
-        return {'message':'LAN Web credentials cleared.',**toggle_lan(False)}
-    service=HOME/'.config/systemd/user/bazzite-shortcuts-lan.service'
-    if service.is_file():
-        result=script_check(['systemctl','--user','disable','--now','bazzite-shortcuts-lan.service'],12)
-        if result['code']:
-            return {'message':'LAN Web credentials cleared, but service stop failed. Check the user service status.',
-                    **lan_settings()}
-    return {'message':'LAN Web credentials cleared. Web service disabled.',**lan_settings()}
-
-
-def toggle_lan(enabled):
-    """Enable/disable the optional user service without invoking a shell."""
-    if type(enabled) is not bool:
-        raise ValueError('Specify whether to enable LAN Web')
-    if not release_manager.lan_web_installed(HOME):
-        raise ValueError('Install LAN Web from Install before enabling it')
-    if enabled and not lan_auth.configured():
-        raise ValueError('Set a LAN username and password before enabling the web service')
-    import remote_access
-    config=remote_access.settings()
-    active_remote=config.get('enabled',False)
-    desired={**config,'remoteOnly':not enabled and active_remote} if config else {}
-    if desired!=config:
-        remote_access.write(remote_access.SETTINGS,desired)
-    if active_remote:
-        command=['systemctl','--user','enable',remote_access.UNIT]
-        result=script_check(command,12)
-        if not result['code']:
-            result=script_check(['systemctl','--user','restart',remote_access.UNIT],12)
-    else:
-        command=['systemctl','--user','enable' if enabled else 'disable','--now',remote_access.UNIT]
-        result=script_check(command,12)
-    if result['code']:
-        if desired!=config:
-            remote_access.write(remote_access.SETTINGS,config)
-        raise ValueError('LAN Web service operation failed: '+result['output'])
-    return lan_settings()
-
-
 def decky_plugin_installed():
     """Only treat this application's plugin directory as an installed plugin."""
     path=DECKY_PATH/'plugin.json'
@@ -438,7 +378,6 @@ def installed_components():
       'keyboard': any(status(unit) not in ('unknown','not-installed') for unit in KEYBOARD_UNITS),
       'display-manager': display_manager_installed(),
       'system': (BIN/'system-control').is_file(),
-      'lan-web': release_manager.lan_web_installed(HOME),
       'decky': decky_plugin_installed(),
       'bsm-remote': remote_access.addon_installed(),
     }
@@ -2926,7 +2865,6 @@ class Handler(BaseHTTPRequestHandler):
                 token=parse_qs(path.query).get('token',[''])[0]
                 data=component_job_status(token)
             elif path.path=='/api/update/log':data=manager_update_status(self.server)
-            elif path.path=='/api/lan/info':data=lan_settings()
             elif path.path=='/api/lan/remote':
                 import remote_access
                 data={**remote_access.public_settings(lan_ip=_detect_lan_ip()),
@@ -3007,17 +2945,17 @@ class Handler(BaseHTTPRequestHandler):
             data=json.loads(self.rfile.read(size).decode('utf-8'))
             if not isinstance(data,dict):raise ValueError('Invalid request data')
             path=urlparse(self.path).path
-            if path=='/api/lan/credentials':out=lan_save_credentials(data.get('username'),data.get('password'))
-            elif path in ('/api/lan/credentials/reset','/api/lan/toggle'):
-                with release_manager.installation_lock():
-                    out=lan_reset_credentials() if path.endswith('/reset') else toggle_lan(data.get('enabled'))
-            elif path=='/api/lan/remote':
+            if path=='/api/lan/remote':
                 import remote_access
                 operation=data.get('operation')
                 if operation in ('enable','disable'):
                     with release_manager.installation_lock():
                         change_remote_https(data, enabled=operation=='enable')
-                    out=remote_access.public_settings()
+                    out=remote_access.public_settings(lan_ip=_detect_lan_ip())
+                elif operation=='enable-http':
+                    with release_manager.installation_lock():
+                        enable_remote_http(data)
+                    out=remote_access.public_settings(lan_ip=_detect_lan_ip())
                 elif operation=='provision':
                     out=start_remote_setup(data)
                 elif operation=='invite':
@@ -3031,7 +2969,7 @@ class Handler(BaseHTTPRequestHandler):
                     out={}
                 elif operation=='revoke':
                     remote_access.revoke(data.get('id'))
-                    out=remote_access.public_settings()
+                    out=remote_access.public_settings(lan_ip=_detect_lan_ip())
                 else: raise ValueError('Unknown BSM Remote operation')
             elif path=='/api/profile/import':out=import_portable_profile(data.get('section'),data.get('document'))
             elif path=='/api/screens/save':out=save_screens(data['doc'], data.get('baseline'))

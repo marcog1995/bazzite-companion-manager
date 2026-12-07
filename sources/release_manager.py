@@ -84,7 +84,7 @@ REMOTE_13_ASSETS = REMOTE_ASSETS.copy()
 REMOTE_ASSETS['guide.txt'] = 'text/plain; charset=utf-8'
 MINIMUM_CONTENT = {
     '__main__.py','manager.py','release_manager.py','update_install.py',
-    'decky_installer.py','reset_tool.py','selective_uninstall.py','service_maintenance.py','lan_auth.py','lan_server.py','mobile.html','ui.html','button_glyphs.json',
+    'decky_installer.py','reset_tool.py','selective_uninstall.py','service_maintenance.py','lan_server.py','ui.html','button_glyphs.json',
     'assets/bsm-icon.png','Bazzite-Complete/Bazzite-Toolkit/install-components.py',
     'Bazzite-Complete/Bazzite-Controller-Shortcuts/install.sh',
     'Decky/BazziteShortcutsManager/plugin.json',
@@ -94,26 +94,24 @@ MINIMUM_CONTENT = {
 
 
 def lan_http_marker(home=None):
+    """Legacy LAN Web HTTP marker path retained only for upgrade migration and cleanup."""
     return (home or Path.home()) / '.config/bazzite-shortcuts-manager/lan-http-component'
 
 
-def lan_http_allowed(home=None):
+def legacy_lan_web_installed(home=None):
+    """Detect a pre-unification LAN Web installation during upgrades."""
+    home = home or Path.home()
+    if not (home / '.config/systemd/user/bazzite-shortcuts-lan.service').is_file():
+        return False
     marker = lan_http_marker(home)
     if marker.is_symlink():
         return False
     try:
         return marker.read_text(encoding='ascii').strip() == 'installed'
     except FileNotFoundError:
-        # Legacy releases had only the shared service unit and no separate marker.
-        return True
-    except (OSError,ValueError):
+        return (home / '.config/bazzite-shortcuts-manager/lan-credentials.json').is_file()
+    except (OSError, ValueError):
         return False
-
-
-def lan_web_installed(home=None):
-    home = home or Path.home()
-    return ((home / '.config/systemd/user/bazzite-shortcuts-lan.service').is_file()
-            and lan_http_allowed(home))
 
 
 def runtime_dir():

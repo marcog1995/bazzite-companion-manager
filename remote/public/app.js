@@ -1,9 +1,11 @@
-import {KINDS, equal, merge, request, httpsAddress, validateConfig, backup, importBackup} from './model.js';
+import {KINDS, equal, merge, request, endpointAddress, randomUuid, validateConfig, backup, importBackup} from './model.js';
 import {pcs, putPC, removePC, getSetting, putSetting} from './storage.js';
 import {node, SECTIONS, chrome, dashboard, mappings, actionPage, clipboardPage, displaysPage, connectedDisplays, canApplyDisplay,
   settingsPage, conflictPage} from './ui.js';
 import {referencePDF} from './pdf.js';
 import {scanInvitation} from './scanner.js';
+
+const SECURE_CONTEXT = globalThis.isSecureContext === true;
 
 const view = document.getElementById('view');
 const banner = document.getElementById('banner');
@@ -86,7 +88,7 @@ function draw(force = false) {
   const pc = current();
   const status = state();
   const local = {...status, invitation, pairing, theme, newMapping, newDisplay, offlineReady,
-    update:!!workerUpdate, install:!!installPrompt};
+    secureContext:SECURE_CONTEXT, update:!!workerUpdate, install:!!installPrompt};
   chrome(paired, selected, route, id => attempt(() => choose(id)));
   if (!force && !viewChanged && ((route === 'clipboard' && renderedClipboardPC === selected) ||
       (formRoutes.has(route) && (view.contains(document.activeElement) ||
@@ -150,7 +152,11 @@ async function save(pc) {
 }
 
 function message(error) {
-  if (error instanceof TypeError || error.name === 'AbortError') return 'PC unreachable. Check Wi-Fi, local network access, DNS and HTTPS, then retry.';
+  if (error instanceof TypeError || error.name === 'AbortError') {
+    return SECURE_CONTEXT ?
+      'PC unreachable. Check Wi-Fi, local network access, DNS and HTTPS, then retry.' :
+      'PC unreachable. Check Wi-Fi, local network access and that BSM Remote is enabled on the PC, then retry.';
+  }
   return error.message || 'Operation failed.';
 }
 
@@ -194,7 +200,7 @@ function decodeInvite(value) {
     const data = JSON.parse(atob(encoded));
     if (typeof data.name !== 'string' || !data.name.trim() || Array.from(data.name).length > 64 ||
         (data.code !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(data.code))) throw Error();
-    return {name:data.name, endpoint:httpsAddress(data.endpoint), code:data.code};
+    return {name:data.name, endpoint:endpointAddress(data.endpoint), code:data.code};
   } catch { throw Error('The pairing link is invalid. Create a fresh invitation in the Manager.'); }
 }
 
@@ -203,7 +209,7 @@ async function pair(fields) {
   if (!fields.name || !fields.deviceName || !/^[A-Za-z0-9_-]{43}$/.test(fields.code)) {
     throw Error('Enter the PC name, device name and one-time code.');
   }
-  const endpoint = httpsAddress(fields.endpoint);
+  const endpoint = endpointAddress(fields.endpoint);
   const old = paired.find(pc => pc.endpoint === endpoint);
   if (old && !confirm('Replace the pairing for this PC? Its local configuration and preferences will be kept.')) return;
   pairing = true;
@@ -217,7 +223,7 @@ async function pair(fields) {
     if (!/^[0-9a-f]{32}$/.test(reply.device) || !/^[\w-]{43}$/.test(reply.token) || !Array.isArray(reply.scopes)) {
       throw Error('The Manager returned invalid pairing data.');
     }
-    const saved = await save({...old, id:old?.id ?? crypto.randomUUID(), name:fields.name, endpoint,
+    const saved = await save({...old, id:old?.id ?? randomUuid(), name:fields.name, endpoint,
       device:reply.device, token:reply.token, scopes:reply.scopes,
       autoSync:old?.autoSync ?? true, favorites:old?.favorites ?? []});
     invitation = null;
@@ -288,7 +294,7 @@ async function synchronize(id, choices, expectedRevision, automatic = false) {
       const kinds = KINDS.filter(kind => !equal(result.config.controllers[kind],remote.controllers[kind]));
       const syncSource = result.config.controllerSync && kinds.length === 1 && !pc.restoreAll &&
         equal(base.controllers, remote.controllers) ? kinds[0] : undefined;
-      const transaction = crypto.randomUUID().replaceAll('-','');
+      const transaction = randomUuid().replaceAll('-','');
       pc = await save({...pc, pendingPush:{id:transaction, submitted:local}});
       try {
         const updated = await request(pc,'sync',{transaction, revision:current.revision,
@@ -637,6 +643,7 @@ const handlers = {
 };
 
 function installHooks() {
+  if (!SECURE_CONTEXT) return;
   window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); installPrompt = event; draw(); });
   if (!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.addEventListener('controllerchange', () => {

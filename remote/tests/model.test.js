@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
-import {KINDS, merge, mergeDisplayEdit, equal, backup, importBackup, validateConfig, request, httpsAddress} from '../public/model.js';
+import {KINDS, merge, mergeDisplayEdit, equal, backup, importBackup, validateConfig, request, httpsAddress, privateIpv4, endpointAddress, randomUuid} from '../public/model.js';
 import {referencePDF} from '../public/pdf.js';
 import '../public/display-layout.js';
 
@@ -127,6 +127,35 @@ test('enforces HTTPS origins and handles authentication or version rejection', a
     ({ok:false,status:401,json:async () => ({error:'revoked'})})),{status:401});
   await assert.rejects(() => request(pc,'status',undefined,async () =>
     ({ok:true,status:200,json:async () => ({protocol:9})})),{status:426});
+});
+
+test('allows same-origin private LAN HTTP endpoints while blocking public, cross-origin and downgraded HTTP', async () => {
+  for (const ip of ['10.0.0.5', '172.16.0.1', '172.31.255.254', '192.168.1.50']) {
+    assert.equal(privateIpv4(ip), true);
+  }
+  for (const bad of ['8.8.8.8', '172.15.0.1', '172.32.0.1', '100.64.0.1', '169.254.1.2', '127.0.0.1', '192.168.01.5', 'pc.local']) {
+    assert.equal(privateIpv4(bad), false);
+  }
+  assert.equal(endpointAddress('http://192.168.1.50:8766', {currentOrigin:'http://192.168.1.50:8766'}), 'http://192.168.1.50:8766');
+  assert.equal(endpointAddress('https://pc.example.org:8766', {currentOrigin:'https://app.example.org'}), 'https://pc.example.org:8766');
+  assert.throws(() => endpointAddress('http://pc.example.org:8766', {currentOrigin:'http://pc.example.org:8766'}));
+  assert.throws(() => endpointAddress('http://8.8.8.8:8766', {currentOrigin:'http://8.8.8.8:8766'}));
+  assert.throws(() => endpointAddress('http://192.168.1.50:8766', {currentOrigin:'https://app.example.org'}));
+  assert.throws(() => endpointAddress('http://192.168.1.51:8766', {currentOrigin:'http://192.168.1.50:8766'}));
+  assert.throws(() => endpointAddress('http://192.168.1.50:8766/sub', {currentOrigin:'http://192.168.1.50:8766'}));
+
+  const lanPc = {endpoint:'http://192.168.1.50:8766', device:id, token:'lan-device-token'};
+  const status = await request(lanPc, 'status', undefined, async (url, options) => {
+    assert.equal(url, 'http://192.168.1.50:8766/remote/v1/status');
+    assert.equal(options.headers['X-BSM-Remote'], '1');
+    assert.equal(options.headers.Authorization, 'Bearer ' + id + '.lan-device-token');
+    assert.equal(options.credentials, 'omit');
+    return {ok:true, status:200, json:async () => ({protocol:1, transport:'http'})};
+  });
+  assert.equal(status.transport, 'http');
+
+  const uuid = randomUuid();
+  assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });
 
 test('builds a searchable PDF with controller vectors and correct cross-reference positions', () => {

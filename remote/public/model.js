@@ -61,12 +61,53 @@ export function merge(base, local, remote, choices = {}) {
   return {config, conflicts};
 }
 
+export function randomUuid() {
+  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export function httpsAddress(value, originOnly = true) {
   const url = new URL(value.trim());
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
       (originOnly && url.pathname !== '/') || url.hostname.length > 253 ||
       !/^(?:[a-z0-9-]+\.)+[a-z0-9-]+$/.test(url.hostname) || /\.(local|internal|localhost)$/.test(url.hostname) ||
       /^\d+(?:\.\d+){3}$/.test(url.hostname)) throw Error('Use an HTTPS address with a DNS name and a trusted certificate.');
+  return originOnly ? url.origin : url.href;
+}
+
+export function privateIpv4(hostname) {
+  if (typeof hostname !== 'string' || !/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(hostname)) return false;
+  const [a, b, c, d] = hostname.split('.').map(Number);
+  if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+export function endpointAddress(value, {originOnly = true, currentOrigin = globalThis.location?.origin || ''} = {}) {
+  const url = new URL(String(value).trim());
+  if (url.protocol === 'https:') return httpsAddress(value, originOnly);
+  if (url.protocol !== 'http:' || url.username || url.password || url.search || url.hash ||
+      (originOnly && url.pathname !== '/')) {
+    throw Error('Use an HTTPS address with a DNS name or a private LAN HTTP address.');
+  }
+  const loopbackAllowed = url.hostname === '127.0.0.1' && currentOrigin.startsWith('http://127.0.0.1:');
+  if (!privateIpv4(url.hostname) && !loopbackAllowed) {
+    throw Error('Instant LAN HTTP is allowed only on private local network IPv4 addresses.');
+  }
+  if (currentOrigin.startsWith('https://')) {
+    throw Error('An HTTPS BSM Remote app requires an HTTPS PC address.');
+  }
+  if (currentOrigin.startsWith('http://') && url.origin !== currentOrigin) {
+    throw Error('Instant LAN HTTP requires opening BSM Remote directly from that PC’s LAN address.');
+  }
   return originOnly ? url.origin : url.href;
 }
 
@@ -181,7 +222,7 @@ function portableProfile(file, current) {
       result.controllers[kind] = Object.fromEntries(rows.map(row => {
         object(row, ['name','buttons','action','hold_ms','cooldown_ms','enabled','sync_id','remote_id']);
         const prior = currentRows.find(([, old]) => equal(old.buttons, row.buttons));
-        const key = row.remote_id || row.sync_id || prior?.[0] || crypto.randomUUID().replaceAll('-', '');
+        const key = row.remote_id || row.sync_id || prior?.[0] || randomUuid().replaceAll('-', '');
         delete row.remote_id;
         return [key,row];
       }));
@@ -224,7 +265,7 @@ export async function request(pc, route, body, fetcher = fetch, signal) {
   const wait = route.startsWith('changes?') ? 60_000 : route === 'sync' ? 45_000 : route === 'status' ? 5_000 : 30_000;
   const timeout = setTimeout(abort, wait);
   try {
-    const response = await fetcher(httpsAddress(pc.endpoint) + '/remote/v1/' + route, {
+    const response = await fetcher(endpointAddress(pc.endpoint) + '/remote/v1/' + route, {
       method: body === undefined ? 'GET' : 'POST',
       headers, body: body === undefined ? undefined : JSON.stringify(body),
       credentials:'omit', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer', signal:controller.signal,

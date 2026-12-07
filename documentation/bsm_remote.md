@@ -1,15 +1,19 @@
 # BSM Remote
 
-BSM Remote is the Manager’s optional phone app. It can open saved settings offline and synchronize edits when the PC is available. Use LAN Web Interface for browser access to the Manager on a trusted local network. Basic LAN Web use needs a sign-in and the PC’s LAN address. BSM Remote uses trusted HTTPS for Home Screen installation, offline storage, camera pairing and clipboard access.
+BSM Remote is the Manager’s unified remote web app for smartphones and desktop browsers. All access uses one-time pairing links/codes and per-device tokens — no username or password is needed.
+
+- **Instant LAN (HTTP):** Works immediately on your trusted local Wi-Fi or Ethernet network (`http://<PC-LAN-IP>:8766/`) with zero router or certificate setup. Ideal for quick live control, display/audio switching, mapping edits while the PC is online, and sending text via the clipboard box.
+- **Trusted HTTPS:** Unlocks full Home Screen PWA installation, offline editing and sync, in-app camera QR scanning, and 1-tap phone clipboard reading.
 
 ## Prepare the PC
 
 1. Open **Install & updates → Optional interfaces** in the KDE Manager. Select **BSM Remote** and finish the installation. Select **Clipboard** as well if you plan to transfer text.
-2. Open **BSM Remote → HTTPS Setup**. Install certificate support if prompted and restart Bazzite if the Manager asks.
-3. Choose a DNS provider and get its API token. DuckDNS and deSEC offer free subdomains. For a domain you manage with Cloudflare, deSEC or DigitalOcean, create a token with DNS access to that zone. Keep the token private.
-4. Make the hostname resolve to this PC’s private IPv4 address on your Wi-Fi. If needed, copy **LAN IPv4 bind address** from **Advanced settings**. Add a local DNS **A** record on your router or LAN DNS server. Enter the full hostname and this PC’s LAN IPv4 address. A DHCP reservation can keep that address stable.
-5. For **DuckDNS**, enter the subdomain, such as `my-bazzite`. The Manager adds `.duckdns.org`. For **deSEC**, choose `dedyn.io` and enter the subdomain, or choose **Custom domain** for a name you manage. For **Cloudflare** and **DigitalOcean**, enter the full hostname. You can also paste a full hostname or a web address without a path. Check the HTTPS address shown by the Manager.
-6. Enter the DNS token, review and accept the **Let’s Encrypt Subscriber Agreement**, then select **Set up HTTPS**. Wait until the Manager shows that HTTPS is ready.
+2. **Fastest option — Instant LAN (HTTP):** Open **BSM Remote** and select **Enable Instant LAN (HTTP)**. Use only on a trusted local network. Open the shown `http://<PC-LAN-IP>:8766/` address on your phone or desktop browser, then skip ahead to **Pair a PC**.
+3. **Optional — Trusted HTTPS Setup:** Open **BSM Remote → HTTPS Setup**. Install certificate support if prompted and restart Bazzite if the Manager asks.
+4. Choose a DNS provider and get its API token. DuckDNS and deSEC offer free subdomains. For a domain you manage with Cloudflare, deSEC or DigitalOcean, create a token with DNS access to that zone. Keep the token private.
+5. Make the hostname resolve to this PC’s private IPv4 address on your Wi-Fi. If needed, copy **LAN IPv4 bind address** from **Advanced settings**. Add a local DNS **A** record on your router or LAN DNS server. Enter the full hostname and this PC’s LAN IPv4 address. A DHCP reservation can keep that address stable.
+6. For **DuckDNS**, enter the subdomain, such as `my-bazzite`. The Manager adds `.duckdns.org`. For **deSEC**, choose `dedyn.io` and enter the subdomain, or choose **Custom domain** for a name you manage. For **Cloudflare** and **DigitalOcean**, enter the full hostname. You can also paste a full hostname or a web address without a path. Check the HTTPS address shown by the Manager.
+7. Enter the DNS token, review and accept the **Let’s Encrypt Subscriber Agreement**, then select **Set up HTTPS**. Wait until the Manager shows that HTTPS is ready.
 
 The Manager checks the local DNS address, uses a temporary DNS record to prove control of the name, installs the trusted certificate and renews it while the service runs. DNS-01 works without router port forwarding or changes to your phone’s security settings. [Let’s Encrypt DNS-01](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge)
 
@@ -24,7 +28,7 @@ If you already have a trusted certificate, use **Advanced settings**. Enter the 
 ## Pair a PC
 
 1. On the PC, open **BSM Remote**, select the permissions you want to grant, and choose **Create pairing QR and code**. Keep the page open. The invitation expires after five minutes, after use or when you leave the page.
-2. Open **Settings → Pair a PC** on the phone. Choose **Scan QR code** and grant camera access, or choose **Use a pairing link and code** and paste the link followed by the separate code. If a link opens Safari separately on iPhone or iPad, paste it into the installed app.
+2. **In HTTPS mode**, open **Settings → Pair a PC** on the phone and choose **Scan QR code**, or paste the pairing link and code. **In Instant LAN (HTTP) mode**, point your phone’s native Camera app at the QR code on the PC screen to open the pre-filled pairing page directly in Safari or Chrome, or paste the pairing link and code in **Settings → Pair a PC** on any phone or desktop browser.
 3. Tap **Pair and synchronize**. Check **Online** and **Last sync** on the Dashboard.
 
 Use the PC picker to switch between paired computers. **Remove PC from this device** clears the phone’s local association and drafts for that PC. **Revoke** in the Manager invalidates that device’s access.
