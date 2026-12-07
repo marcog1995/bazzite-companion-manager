@@ -7,10 +7,10 @@ LAN HTTP is intended only for trusted networks; do not expose to the Internet.
 from __future__ import annotations
 import argparse
 from http.cookies import SimpleCookie, CookieError
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 import json
+import ipaddress
 import os
-from pathlib import Path
 import secrets
 import threading
 import time
@@ -21,6 +21,19 @@ import manager
 LOCK=threading.RLock()
 MAX_BODY=96*1024
 SESSION_LIFETIME=8*60*60
+MANAGER_READS = {
+    '/api/state','/api/lan/info','/api/screens','/api/screens/detect',
+    '/api/screens/audio','/api/controllers','/api/controller/preference','/api/controller/wake',
+    '/api/hotkeys','/api/actions','/api/aliases','/api/supported-actions','/api/reference',
+    '/api/ssh-commands','/api/actions-test','/api/profile/export',
+}
+MANAGER_WRITES = {
+    '/api/screens/save','/api/screens/preview','/api/screens/apply','/api/screens/status',
+    '/api/screens/audio/test','/api/controller/save','/api/controller/preference',
+    '/api/controller/defaults','/api/hotkeys/save','/api/hotkeys/defaults','/api/aliases/save',
+    '/api/aliases/defaults','/api/profile/import','/api/reference/pdf','/api/diagnose',
+    '/api/document',
+}
 
 
 class LimitedServer(ThreadingHTTPServer):
@@ -64,7 +77,7 @@ class LimitedServer(ThreadingHTTPServer):
         finally:self.slots.release()
 
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(manager.Handler):
     server_version='BSM-LAN/'+manager.APP_VERSION
     timeout=10
     def log_message(self,fmt,*args):
@@ -85,6 +98,21 @@ class Handler(BaseHTTPRequestHandler):
         origin=self.headers.get('Origin','')
         host=self.headers.get('Host','')
         return bool(host) and (not origin or origin=='http://'+host)
+    def host_allowed(self):
+        hosts=self.headers.get_all('Host') or []
+        if len(hosts) != 1:
+            return False
+        ip, port = self.connection.getsockname()[:2]
+        try:
+            address=ipaddress.IPv4Address(ip)
+            client=ipaddress.IPv4Address(self.client_address[0])
+        except ValueError:
+            return False
+        if not address.is_private or not client.is_private:
+            return False
+        return hosts[0] == f'{address}:{port}' or (port == 80 and hosts[0] == str(address))
+    def _authorized(self):
+        return self.headers.get('X-Bazzite-Token') == 'lan' and self.authorized()
     def session_id(self):
         # Support both browser cookies and Bearer/header tokens for native mobile apps.
         header_token=self.headers.get('X-BSM-Session','').strip()
@@ -123,21 +151,22 @@ class Handler(BaseHTTPRequestHandler):
         return data
     def do_GET(self):
         path=urlsplit(self.path).path
-        if path=='/icon.png':
-            data=Path(__file__).parent.joinpath('assets/bsm-icon.png').read_bytes()
-            self.send_response(200)
-            self.send_header('Content-Type','image/png')
-            self.send_header('Content-Length',str(len(data)))
-            self.headers_common();self.end_headers();self.wfile.write(data);return
+        if not self.host_allowed():
+            return self.send_json(403,{'error':'Open the LAN address shown in the desktop Manager.'})
+        if path in ('/icon.png','/favicon.png'):
+            return self.send_icon(path)
         if path=='/':
-            data=manager.render_web_page('mobile.html').encode('utf-8')
+            document = 'ui.html' if self.authorized() else 'mobile.html'
+            data=manager.render_web_page(document).replace('__SESSION_TOKEN__','lan').encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type','text/html; charset=utf-8')
             self.send_header('Content-Length',str(len(data)))
-            self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+            self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
             self.headers_common();self.end_headers();self.wfile.write(data);return
         if not path.startswith('/api/'):return self.send_json(404,{'error':'Not found'})
         if not self.authorized():return self.send_json(401,{'error':'Sign in required'})
+        if path in MANAGER_READS and self.headers.get('X-Bazzite-Token') == 'lan':
+            return super().do_GET()
         try:
             with LOCK:
                 if path=='/api/overview':
@@ -165,6 +194,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400,{'error':str(e)})
     def do_POST(self):
         path=urlsplit(self.path).path
+        if not self.host_allowed() or not self.check_origin():
+            return self.send_json(403,{'error':'Request denied'})
+        if self.headers.get('X-Bazzite-Token') == 'lan' and path in MANAGER_WRITES:
+            if not self._authorized():
+                return self.send_json(401,{'error':'Sign in required'})
+            if self.headers.get('Origin') != 'http://' + self.headers['Host']:
+                return self.send_json(403,{'error':'Cross-origin writes denied'})
+            return super().do_POST()
         if path not in ['/api/login','/api/logout','/api/hotkeys','/api/reference/pdf',
                         '/api/controller/preference',
                         '/api/actions-test/preview','/api/actions-test/run'] + ['/api/controllers/'+x for x in ('steam','dualsense','dualshock4','xbox')]:
@@ -197,6 +234,8 @@ class Handler(BaseHTTPRequestHandler):
                 'bsm_session='+cookie+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+str(SESSION_LIFETIME))
         if not self.authorized():return self.send_json(401,{'error':'Sign in required'})
         if path=='/api/logout':
+            if self.headers.get('X-Bazzite-Token') == 'lan' and self.headers.get('Origin') != 'http://' + self.headers['Host']:
+                return self.send_json(403,{'error':'Cross-origin sign-out denied'})
             with self.server.session_lock:self.server.sessions.pop(self.session_id(),None)
             return self.send_json(200,{'authenticated':False},
                 'bsm_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
@@ -239,8 +278,11 @@ class Handler(BaseHTTPRequestHandler):
                             'base64':base64.b64encode(manager.reference_pdf(selected)).decode('ascii')}
                 else:
                     kind=path.rsplit('/',1)[1]
-                    result=(manager.save_controller_synchronized(kind,data['bindings'])
-                            if data.get('sync',True) else manager.save_controller(kind,data['bindings']))
+                    sync = data.get('sync',manager.controller_sync_preference()) is True
+                    with manager.controller_config_lock():
+                        result=(manager.save_controller_synchronized(kind,data['bindings'])
+                                if sync else manager.save_controller(kind,data['bindings']))
+                        manager.save_controller_sync_preference(sync)
             return self.send_json(200,result)
         except (ValueError,TypeError,OSError,KeyError,json.JSONDecodeError) as e:
             return self.send_json(400,{'error':str(e)})
@@ -262,12 +304,40 @@ def main():
     ap.add_argument('--port',type=int,default=8765)
     args=ap.parse_args()
     if os.geteuid()==0:raise SystemExit('Do not run LAN service as root')
-    if not lan_auth.configured():
-        raise SystemExit('Set LAN Web username and password in the desktop Manager before starting the service')
-    server=LimitedServer((args.bind,args.port),Handler)
-    print(f'BSM LAN manager listening on {args.bind}:{args.port} (login required)',flush=True)
-    try:server.serve_forever()
-    except KeyboardInterrupt:pass
-    finally:server.server_close()
+    # BSM Remote can reuse the user unit without enabling the legacy HTTP listener.
+    import remote_access
+    import remote_server
+    try:
+        config = remote_access.settings()
+    except (ValueError, OSError):
+        config = {}
+    legacy = manager.release_manager.lan_http_allowed() and not config.get('remoteOnly') and lan_auth.configured()
+    server = None
+    if legacy:
+        try:
+            server = LimitedServer((args.bind, args.port), Handler)
+        except OSError:
+            print('LAN Web could not bind its HTTP port.', flush=True)
+    remote = None
+    try:
+        try:
+            remote = remote_server.start()
+        except (ValueError, TypeError, OSError, KeyError):
+            print('BSM Remote HTTPS could not start. Check its certificate, bind address and port.', flush=True)
+        if server:
+            print(f'BSM LAN manager listening on {args.bind}:{args.port} (login required)', flush=True)
+            server.serve_forever()
+        elif remote:
+            remote.listen_thread.join()
+        else:
+            raise SystemExit('Configure LAN Web credentials or enable BSM Remote HTTPS in the Manager')
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if remote:
+            remote.shutdown()
+            remote.server_close()
+        if server:
+            server.server_close()
 
 if __name__=='__main__':main()

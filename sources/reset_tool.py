@@ -23,6 +23,7 @@ import zipfile
 
 import wake_on_controller
 import wake_on_lan
+import host_dependencies
 
 from release_manager import KEYBOARD_UNITS
 
@@ -63,6 +64,9 @@ def managed_app(home: Path) -> bool:
 
 
 def files_for_user(home: Path, *, uninstall: bool = False) -> list[Path]:
+    # BSM Remote's installed assets, pairing records, and imported TLS copies
+    # are kept under the same owned roots. The original certificate remains
+    # at its provider's path outside the installation.
     paths = [home/'.config/bazzite-shortcuts-manager',
              home/'.local/share/bazzite-shortcuts-manager',
              home/'.cache/bazzite-shortcuts-manager']
@@ -198,7 +202,7 @@ def remove_shell_path(home: Path) -> None:
         Path(tmp).unlink(missing_ok=True)
 
 
-def preview(mode: str, home: Path, username: str) -> str:
+def preview(mode: str, home: Path, username: str, dependencies=None) -> str:
     uninstall = mode == 'uninstall'
     files = files_for_user(home,uninstall=uninstall)
     admin = admin_removals(username)
@@ -223,12 +227,16 @@ def preview(mode: str, home: Path, username: str) -> str:
         lines.append('PRESERVED: the permanent KDE app, KDE shortcut and its icon, if installed.')
     else:
         lines.append('REMOVED: the permanent KDE app, its managed launcher and icon, if present.')
-    lines.append('ALWAYS PRESERVED: Decky Loader, Steam, KDE Plasma, system packages, SSH server settings, firewall and unrelated files.')
+    if dependencies is not None:
+        lines.append(host_dependencies.description(dependencies))
+    else:
+        lines.append('Existing system packages and SSH service and firewall settings will be kept.')
+    lines.append('Decky Loader, Steam, KDE Plasma and unrelated files will be kept.')
     lines.append('No change has been made. This operation cannot be undone after confirmation.')
     return '\n'.join(lines)
 
 
-def apply(mode: str, home: Path, username: str) -> int:
+def apply(mode: str, home: Path, username: str, *, dependencies=None, include_unknown=False) -> int:
     uninstall = mode == 'uninstall'
     user_paths = files_for_user(home,uninstall=uninstall)
     admin_paths = admin_removals(username)
@@ -260,6 +268,10 @@ def apply(mode: str, home: Path, username: str) -> int:
     if failed:
         print('Removal stopped before deleting files: '+', '.join(failed),file=sys.stderr)
         return 1
+    if dependencies is not None:
+        if not uninstall:
+            raise ValueError('Dependency removal requires a full uninstall.')
+        host_dependencies.remove(home,dependencies,include_unknown=include_unknown)
     try:
         remove_shell_path(home)
     except OSError as exc:
@@ -297,7 +309,7 @@ def apply(mode: str, home: Path, username: str) -> int:
         print('FULL UNINSTALL COMPLETE. All detected Manager components, plugin, permanent KDE application, launcher and icon were removed.')
     else:
         print('COMPONENT RESET COMPLETE. The permanent KDE application and its launcher remain installed and can be used to reinstall components.')
-    print('System packages, SSH settings, Decky Loader, KDE Plasma and Steam were preserved.')
+    print('Decky Loader, KDE Plasma and Steam were preserved.')
     return 0
 
 
@@ -309,26 +321,33 @@ def main() -> int:
     group.add_argument('--uninstall',action='store_true')
     parser.add_argument('--mode',choices=['reset','uninstall'],default='reset',
                         help='Preview scope; used only with --preview')
+    parser.add_argument('--remove-dependencies',action='store_true')
     args=parser.parse_args()
     if os.geteuid()==0:
         raise SystemExit('Run as the desktop user, without sudo.')
     if not args.preview and args.mode!='reset':
         parser.error('--mode is for --preview only')
     mode = ('uninstall' if args.uninstall else 'reset') if not args.preview else args.mode
+    if args.remove_dependencies and mode != 'uninstall':
+        parser.error('Dependency removal requires a full uninstall.')
     home=Path.home()
     username=pwd.getpwuid(os.getuid()).pw_name
-    print(preview(mode,home,username),flush=True)
+    dependencies = host_dependencies.plan(home) if args.remove_dependencies else None
+    print(preview(mode,home,username,dependencies),flush=True)
     if args.preview or not (args.reset or args.uninstall):
         return 0
     required='UNINSTALL' if mode=='uninstall' else 'RESET'
     if input(f'Type {required} to confirm: ').strip()!=required:
         print('Cancelled; no changes made.')
         return 1
+    include_unknown = False
+    if dependencies and dependencies['unknown']:
+        include_unknown = input('To also unlayer the packages marked unknown above, type REMOVE UNKNOWN. Press Enter to keep them: ').strip()=='REMOVE UNKNOWN'
     from release_manager import installation_lock
     try:
         with installation_lock():
-            return apply(mode,home,username)
-    except (OSError,ValueError) as exc:
+            return apply(mode,home,username,dependencies=dependencies,include_unknown=include_unknown)
+    except (OSError,ValueError,subprocess.SubprocessError) as exc:
         print('ERROR:',exc,file=sys.stderr)
         return 1
 

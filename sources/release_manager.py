@@ -6,6 +6,7 @@ Only the desktop application lives under ~/.local/opt.
 from __future__ import annotations
 from contextlib import contextmanager
 import fcntl
+import base64
 import hashlib
 import json
 import os
@@ -17,7 +18,7 @@ import stat
 import tempfile
 import zipfile
 
-VERSION = '1.1.0'
+VERSION = '1.4.5'
 CHANNEL = 'stable'
 APP_ID = 'org.bazzite.ShortcutsManager'
 APP_DIR = Path.home()/'.local/opt/bazzite-shortcuts-manager'
@@ -64,6 +65,23 @@ def remove_obsolete_managed_icons(current):
 MAX_ARCHIVE_BYTES = 24*1024*1024
 MAX_TOTAL_UNCOMPRESSED = 70*1024*1024
 MAX_MEMBERS = 1800
+REMOTE_ASSETS = {
+    'index.html': 'text/html; charset=utf-8', 'styles.css': 'text/css; charset=utf-8',
+    'app.js': 'text/javascript', 'model.js': 'text/javascript', 'storage.js': 'text/javascript',
+    'ui.js': 'text/javascript', 'pdf.js': 'text/javascript', 'sw.js': 'text/javascript',
+    'manifest.webmanifest': 'application/manifest+json',
+    'icons/icon-192.png': 'image/png', 'icons/icon-512.png': 'image/png',
+    'icons/apple-touch-icon.png': 'image/png',
+}
+REMOTE_LEGACY_ASSETS = REMOTE_ASSETS.copy()
+REMOTE_ASSETS.update({
+    'scanner.js':'text/javascript', 'vendor/jsQR-1.4.0.js':'text/javascript',
+    'vendor/jsQR-LICENSE.txt':'text/plain; charset=utf-8', 'icons/favicon.png':'image/png',
+})
+REMOTE_12_ASSETS = REMOTE_ASSETS.copy()
+REMOTE_ASSETS['display-layout.js'] = 'text/javascript'
+REMOTE_13_ASSETS = REMOTE_ASSETS.copy()
+REMOTE_ASSETS['guide.txt'] = 'text/plain; charset=utf-8'
 MINIMUM_CONTENT = {
     '__main__.py','manager.py','release_manager.py','update_install.py',
     'decky_installer.py','reset_tool.py','selective_uninstall.py','service_maintenance.py','lan_auth.py','lan_server.py','mobile.html','ui.html','button_glyphs.json',
@@ -73,6 +91,29 @@ MINIMUM_CONTENT = {
     'Decky/BazziteShortcutsManager/package.json',
     'Decky/BazziteShortcutsManager/dist/index.js', 'release.json',
 }
+
+
+def lan_http_marker(home=None):
+    return (home or Path.home()) / '.config/bazzite-shortcuts-manager/lan-http-component'
+
+
+def lan_http_allowed(home=None):
+    marker = lan_http_marker(home)
+    if marker.is_symlink():
+        return False
+    try:
+        return marker.read_text(encoding='ascii').strip() == 'installed'
+    except FileNotFoundError:
+        # Legacy releases had only the shared service unit and no separate marker.
+        return True
+    except (OSError,ValueError):
+        return False
+
+
+def lan_web_installed(home=None):
+    home = home or Path.home()
+    return ((home / '.config/systemd/user/bazzite-shortcuts-lan.service').is_file()
+            and lan_http_allowed(home))
 
 
 def runtime_dir():
@@ -156,6 +197,29 @@ def inspect_pyz(pyz):
                 'wake_on_controller.py','wake_on_lan.py'
             }.issubset(names):
                 raise ValueError('Missing Wake-on-Controller or Wake-on-LAN helper')
+            if version_tuple(version)>=(1,1,4):
+                if not {'remote_access.py','remote_server.py','remote_sync.py'}.issubset(names):
+                    raise ValueError('Missing BSM Remote integration files')
+            if version_tuple(version)>=(1,1,4):
+                assets = (REMOTE_ASSETS if version_tuple(version)>=(1,4,3) else
+                          REMOTE_13_ASSETS if version_tuple(version)>=(1,3,0) else
+                          REMOTE_12_ASSETS if version_tuple(version)>=(1,2,0) else REMOTE_LEGACY_ASSETS)
+                remote = {'BSM-Remote/'+name for name in (*assets,'LICENSE')}
+                if not remote.issubset(names):
+                    raise ValueError('Missing BSM Remote component files')
+                worker = z.read('BSM-Remote/sw.js').decode('utf-8')
+                if f"const VERSION = '{version}-" not in worker:
+                    raise ValueError('BSM Remote version does not match the Manager release')
+                for asset in assets.keys() - {'sw.js'}:
+                    checksum = base64.b64encode(hashlib.sha256(z.read('BSM-Remote/'+asset)).digest()).decode('ascii')
+                    if json.dumps(asset)+':'+json.dumps('sha256-'+checksum) not in worker:
+                        raise ValueError('BSM Remote asset integrity mismatch: '+asset)
+            if version_tuple(version)>=(1,1,5) and 'remote_acme.py' not in names:
+                raise ValueError('Missing BSM Remote automatic HTTPS setup module')
+            if version_tuple(version)>=(1,2,0) and 'assets/favicon.png' not in names:
+                raise ValueError('Missing Manager favicon')
+            if version_tuple(version)>=(1,3,0) and 'host_dependencies.py' not in names:
+                raise ValueError('Missing Manager dependency ownership helper')
             if (plugin.get('version')!=version or identity.get('name')!='BazziteShortcutsManager'):
                 raise ValueError('Manager and Decky release identifiers do not match')
             source=z.read('release_manager.py').decode('utf-8')

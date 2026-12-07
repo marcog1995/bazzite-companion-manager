@@ -14,6 +14,23 @@ import release_manager
 
 
 class BackendPackagingTests(unittest.TestCase):
+    def test_bundled_remote_assets_are_required_and_checked(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        archive = build_pyz(current_version(), directory)
+        for asset, error in (('index.html','Missing BSM Remote'), ('app.js','integrity mismatch'),
+                             ('scanner.js','integrity mismatch'), ('vendor/jsQR-1.4.0.js','integrity mismatch')):
+            with self.subTest(asset=asset), ZipFile(archive) as source:
+                candidate=directory/(Path(asset).name+'.pyz')
+                with ZipFile(candidate,'w') as target:
+                    for member in source.infolist():
+                        if member.filename == 'BSM-Remote/'+asset:
+                            if asset != 'index.html':
+                                target.writestr(member,b'Invalid web app bytes')
+                        else:
+                            target.writestr(member,source.read(member))
+                with self.assertRaisesRegex(ValueError,error):
+                    release_manager.inspect_pyz(candidate)
+
     def test_release_requires_both_wake_helpers(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         archive = build_pyz(current_version(), directory)
@@ -103,4 +120,63 @@ with patch.dict(os.environ, {'HOME': home}), patch.object(runpy, 'run_path', exe
             sys.executable, '-I', '-B', '-c',
             'import sys; sys.path.insert(0, sys.argv[1]); import lan_server',
             str(backend),
+        ], check=True)
+
+    def test_manager_update_terminal_closes_and_log_survives_restart(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        archive = build_pyz(current_version(), directory)
+        payload = directory / 'payload'
+        release_manager.extract_payload(archive, payload)
+        subprocess.run([
+            sys.executable, '-I', '-B', '-c', '''
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+from types import SimpleNamespace
+from unittest.mock import patch
+
+root = Path(sys.argv[1])
+sys.path.insert(0,str(root))
+import manager
+
+start = subprocess.Popen
+def launch_shell(command, **options):
+    assert '--separate' in command and '--hold' not in command
+    return start(command[command.index('-e')+1:], **options)
+
+for code in (0, 7):
+    script = root / 'fixture.sh'
+    script.write_text(f'echo update-output; exit {code}\\n')
+    finished = threading.Event()
+    stopped = threading.Event()
+    http = SimpleNamespace(update_lock=threading.Lock(), update_job_token=None, update_report=None,
+                           stop_requested=False, restart_after_shutdown=False, shutdown=stopped.set)
+    def on_completion(status):
+        manager.finish_manager_update(http, status)
+        finished.set()
+    with patch.object(manager.release_manager, 'APP_FILE', script), \\
+         patch.object(manager.shutil, 'which', return_value='/fixture/konsole'), \\
+         patch.object(manager.subprocess, 'Popen', side_effect=launch_shell):
+        with http.update_lock:
+            job = manager.terminal(script, 'Fixture update', on_completion=on_completion)
+            http.update_job_token = job['jobToken']
+        assert finished.wait(5)
+    report = manager.manager_update_status(http)
+    assert report['success'] == (code == 0)
+    assert report['exitCode'] == code and report['output'] == 'update-output\\n'
+    assert stopped.is_set() == (code == 0)
+
+    def inspect_handoff(command, **options):
+        descriptor = int(options['env']['BSM_UPDATE_REPORT_FD'])
+        assert descriptor in options['pass_fds']
+        with patch.dict(os.environ, {'BSM_UPDATE_REPORT_FD':str(os.dup(descriptor))}):
+            assert manager.inherit_update_report() == http.update_report
+    if report['success']:
+        with patch.object(manager.subprocess,'Popen',side_effect=inspect_handoff):
+            manager.restart_installed_manager(http,dedicated_window=True)
+    http.update_report['expires'] = 0
+    assert manager.manager_update_status(http) == {}
+''', str(payload),
         ], check=True)

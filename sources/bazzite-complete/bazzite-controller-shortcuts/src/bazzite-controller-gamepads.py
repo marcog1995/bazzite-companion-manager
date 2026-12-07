@@ -9,12 +9,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import fcntl
+import importlib.util
 import json
 import logging
 import os
 from pathlib import Path
 import struct
 import sys
+import threading
 import time
 
 from steam_hid import schedule_action
@@ -313,6 +315,8 @@ class InputNode:
 async def run(args):
     actions,configs=load_config(args.config)
     loop=asyncio.get_running_loop(); opened={}; tasks=set(); lock=asyncio.Lock()
+    if args.run:
+        start_wake_switch()
     # BCS_SHARED_ACTION_DEDUP_V1
     # Physical controllers and Steam Input virtual controllers may mirror one press.
     # Apply one cooldown PER ACTION across ALL nodes, including in monitor mode.
@@ -378,6 +382,21 @@ async def run(args):
     finally:
         for node in list(opened.values()):node.close()
         if tasks:await asyncio.gather(*tasks,return_exceptions=True)
+
+
+def start_wake_switch():
+    home = Path.home()
+    path = home/'.local/share/bazzite-shortcuts-manager/backend/wake_on_controller.py'
+    def monitor():
+        try:
+            spec = importlib.util.spec_from_file_location('bsm_controller_wake', path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = module
+            spec.loader.exec_module(module)
+            module.run_wake_switch(home, LOG)
+        except Exception as error:
+            LOG.warning('Controller wake session monitor unavailable: %s', error)
+    threading.Thread(target=monitor, name='controller-wake-monitor', daemon=True).start()
 
 
 def self_test():

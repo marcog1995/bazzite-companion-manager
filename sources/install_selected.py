@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-from release_manager import KEYBOARD_UNITS, LEGACY_KEYBOARD_UNITS, installation_lock
+from release_manager import KEYBOARD_UNITS, LEGACY_KEYBOARD_UNITS, installation_lock, lan_http_marker
 
 HOME = Path.home()
 APP = HOME / '.local/share/bazzite-shortcuts-manager'
@@ -74,8 +74,10 @@ def snapshot_paths(parts, directory, system_backups, extra_paths=()):
     privileged = []
     if 'displays' in parts:
         user.append(CONF/'displays.json')
-    if 'lan-web' in parts:
-        user.append(USER_UNITS/LAN_UNIT)
+    if parts & {'lan-web','bsm-remote'}:
+        user.extend([USER_UNITS/LAN_UNIT,lan_http_marker(HOME)])
+    if 'bsm-remote' in parts:
+        user.extend([APP/'remote-app',CONF/'remote-tls/imported',CONF/'remote-settings.json'])
     if 'controller-runtime' in parts:
         user.extend([APP/'controllers', CONF/'controllers/steam.json',
                      CONF/'controllers/generic.json', CONF/'preferences.json'])
@@ -130,7 +132,7 @@ def snapshot_paths(parts, directory, system_backups, extra_paths=()):
 
 def snapshot_services(parts, *, installing):
     user, system = [], []
-    if 'lan-web' in parts:
+    if parts & {'lan-web','bsm-remote'}:
         user.append(LAN_UNIT)
     if 'controller-runtime' in parts:
         user.extend(CONTROLLER_UNITS)
@@ -250,7 +252,8 @@ def install(steps, preferred):
     if packages and not shutil.which('rpm-ostree'):
         raise ValueError('rpm-ostree required for missing system packages')
 
-    with component_transaction(parts, changes_firewall=True) as attempted:
+    import host_dependencies
+    with component_transaction(parts, changes_firewall=True, extra_paths=(host_dependencies.ledger_path(HOME),)) as attempted:
         run([sys.executable, manager.CORE_INSTALLER, '--components',
              ','.join(expanded), '--defer-packages'])
         if choice == 'universal':
@@ -263,7 +266,7 @@ def install(steps, preferred):
         # Package layering is the final step. No later installer can fail
         # after rpm-ostree has staged a deployment.
         if packages:
-            run(['sudo', 'rpm-ostree', 'install', *packages])
+            host_dependencies.stage(HOME,packages,run)
             print('System packages staged. Reboot may be required.', flush=True)
 
 

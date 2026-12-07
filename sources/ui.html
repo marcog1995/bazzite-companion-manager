@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bazzite Shortcuts Manager</title>
-<link rel="icon" type="image/png" href="/icon.png">
+<link rel="icon" type="image/png" href="/favicon.png">
 <style>
 :root{color-scheme:dark;font:87.5%/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;--bg:#10141c;--panel:#1a202b;--panel2:#222a37;--border:#333f4f;--fg:#f0f3fa;--muted:#a5afbf;--accent:#8bb8ff;--good:#72d4a4;--bad:#ffad97}
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--fg)}button,input,select,textarea{font:inherit}button{cursor:pointer}a{color:var(--accent)}.layout{display:grid;grid-template-columns:clamp(196px,13vw,252px) minmax(0,1fr);min-height:100vh}nav{background:#151a24;padding:18px 12px;border-right:1px solid var(--border);display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh}nav h1{font-size:1.33rem;letter-spacing:-.5px;margin:3px 8px 0}nav small{color:var(--muted);margin:0 8px 28px}nav button{background:transparent;border:0;text-align:left;padding:.55rem .65rem;border-radius:10px;color:var(--muted);font-weight:600}nav button:hover,nav button.active{background:#2a3444;color:white}nav .bottom{margin-top:auto}.content{min-width:0;padding:1.75rem clamp(16px,2vw,40px) 3rem;width:100%}h2{font-size:1.8rem;letter-spacing:-.9px;margin:0 0 4px}h3{font-size:1.2rem;margin:0 0 12px}h4{font-size:1rem;margin:0 0 12px}p{color:var(--muted);margin:0 0 18px}.lead{max-width:74ch;margin-bottom:16px}.view{display:none}.view.visible{display:block}.panel{padding:1.2rem;border:1px solid var(--border);background:var(--panel);border-radius:15px;margin:14px 0;box-shadow:0 10px 30px #0001}.controls,.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0}.btn{border:1px solid #455771;background:#2f3b50;color:white;border-radius:8px;padding:.44rem .75rem;font-weight:600;min-height:2.35rem}.btn:hover{filter:brightness(1.2)}.btn.primary{background:#4574bd;border-color:#658ed0}.btn.warning{border-color:#8d6b5d}.btn.ghost{background:transparent}.btn.tiny{padding:5px 9px;min-height:28px;font-size:0.85rem}input,select,textarea{background:#111720;border:1px solid #455166;border-radius:8px;color:white;padding:.45rem .6rem;min-width:0;max-width:100%}input:focus,select:focus,textarea:focus{outline:2px solid #638fce}input[type=checkbox],input[type=radio]{width:1.2rem;height:1.2rem;accent-color:#8ab6ff}label{display:flex;gap:7px;align-items:center;color:#d6dce7}small,.hint{color:var(--muted);font-size:0.8rem}.dim{color:var(--muted)}.chip{display:inline-flex;font-size:0.8rem;border-radius:30px;background:#334156;padding:4px 10px;color:#bcd5ff}.success{color:var(--good)}.error{color:var(--bad)}pre{font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;background:#0b1119;color:#cfdaf0;border:1px solid #26374a;border-radius:10px;padding:14px;white-space:pre-wrap;word-break:break-word;max-height:390px;overflow:auto}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}.field{display:flex;flex-direction:column;align-items:stretch;gap:6px;min-width:0}.field label{font-size:0.8rem;color:var(--muted)}.field input,.field select{width:100%}.table-wrap{width:100%;overflow-x:auto}.table{border-collapse:collapse;width:100%;font-size:0.867rem;min-width:650px}.table th{text-align:left;color:var(--muted);font-size:0.733rem;letter-spacing:.08em;text-transform:uppercase;border-bottom:1px solid var(--border);padding:10px 8px}.table td{padding:10px 8px;border-bottom:1px solid #2b3645}.table input,.table select{width:100%}.table td.actions{width:65px}.empty{padding:25px;color:var(--muted)}.notice{padding:12px 15px;background:#2a3446;border-left:3px solid var(--accent);border-radius:6px;color:#dce5f1;font-size:0.867rem;margin:14px 0}.mini-note{color:var(--muted);font-size:0.8rem}.topline{display:flex;justify-content:space-between;align-items:center;gap:14px}.rowcard{background:#222b38;border:1px solid var(--border);padding:16px;border-radius:11px;margin:9px 0}.rowcard .grid{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:10px}.displayitem{display:grid;grid-template-columns:repeat(4,minmax(95px,1fr));gap:11px}.displayitem .wide{grid-column:span 2}.displayitem .check{padding-top:18px}.tag{color:var(--accent);font-size:0.8rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase}.muted-sep{border:0;border-top:1px solid var(--border);margin:22px 0}.alertbox{padding:12px 16px;background:#4c302f;border:1px solid #734c47;border-radius:9px;margin:12px 0}.header-bar{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}.toast{position:fixed;bottom:20px;right:20px;max-width:500px;z-index:5;padding:14px 18px;border-radius:9px;background:#315443;color:#e7fff4;border:1px solid #547d67;box-shadow:0 10px 38px #0007;display:none}.toast.bad{background:#613630;border-color:#b76f68}.compact{max-width:560px}.select-inline{min-width:190px}.clip{overflow:hidden;text-overflow:ellipsis}.nav-icon{display:inline-block;width:17px;height:17px;flex:none;color:var(--accent);margin-right:9px;vertical-align:-5px}nav button[data-tab]{display:flex;align-items:center;gap:10px}nav button[data-tab] .nav-icon{margin-right:0}nav button[data-tab][hidden]{display:none!important}.filename{font-family:ui-monospace,monospace;color:#b8d3fa;font-size:0.867rem}.check-row{display:flex;gap:20px;flex-wrap:wrap;margin:10px 0}
@@ -74,6 +74,7 @@
 .panel[data-install-group]>.topline{flex-wrap:wrap}.panel[data-install-group]>.topline h3{margin:0}.optional-interface-list{display:grid;grid-template-columns:minmax(0,1fr)}.optional-interface-row{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}.optional-interface-row .btn{justify-self:start}.optional-interface-row .component-choice{width:100%}
 
 .layout-preview{margin:15px 0;padding:14px;border:1px solid var(--border);background:#131d2a;border-radius:11px}
+.layout-output{touch-action:none;cursor:grab}.layout-output:focus rect{stroke:#fff;stroke-width:5}
 #displayLayoutSvg{width:100%;height:auto;min-height:170px;max-height:min(42vh,520px);display:block;background:#0f1723;border-radius:8px}
 .reference-view{display:grid;gap:12px;margin-top:14px}.ref-group{padding:14px;border:1px solid var(--border);border-radius:10px;background:var(--panel2)}.ref-group h4{margin:0 0 12px;font-size:1.07rem;color:#b7d4ff}.ref-row{display:grid;grid-template-columns:minmax(160px,1fr) minmax(150px,1.3fr) 65px;gap:12px;padding:8px 0;border-bottom:1px solid #334153;font-size:0.867rem}.ref-row:last-child{border-bottom:0}.ref-key{font-weight:700;color:#e5f6ff;overflow-wrap:anywhere}.reference-button{display:inline-flex;align-items:center;justify-content:center;width:30px;height:29px;border:1px solid #607d9f;background:#263b55;border-radius:6px;color:#fff;vertical-align:middle}.reference-button .key-symbol{display:inline-flex;align-items:center}.reference-plus{margin:0 5px;color:#99aecd}.ssh-entry{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border)}.ssh-entry:last-child{border-bottom:0}.ssh-entry p{margin:5px 0}.ssh-command,.ref-ssh-row code{display:block;padding:8px;background:#101d2a;border:1px solid #36485e;border-radius:6px;overflow-wrap:anywhere;color:#e5f1ff}.ref-ssh-row{padding:8px 0;border-bottom:1px solid #334153}.ref-ssh-row strong{font-size:0.867rem;display:block;margin-bottom:6px}.ref-ssh-row small{display:block;color:#b5c8dc;font-size:0.733rem;padding-top:6px}.ref-choice{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--border);border-radius:7px;padding:8px 11px;background:var(--panel2);cursor:pointer}
 @media(max-width:750px){.ref-row{grid-template-columns:1fr 1fr}.ref-row span:last-child{display:none}}
@@ -102,12 +103,35 @@
 .controller-reference-panel .key-symbol svg{width:32px;height:32px}
 .controller-reference-panel .reference-plus{margin:0 4px}
 @media(max-width:800px){.controller-reference-panel .ref-row{grid-template-columns:minmax(0,1fr)}.controller-reference-panel .ref-row span:last-child{display:inline}}
-.chord-warning{background:#46391f;border:1px solid #a98b38;color:#ffe4a1;padding:11px 13px;border-radius:9px;margin:12px 0;font-size:0.867rem}</style></head>
+.chord-warning{background:#46391f;border:1px solid #a98b38;color:#ffe4a1;padding:11px 13px;border-radius:9px;margin:12px 0;font-size:0.867rem}
+.lan-mode [data-tab="bsm-remote"],.lan-mode #install input[type="checkbox"],
+.lan-mode #lanEnable,.lan-mode #lanDisable,.lan-mode .panel:has(#lanUsername),.lan-mode [data-lan-wake-action],
+.lan-mode #chooseManagerUpdate,.lan-mode #applyManagerUpdate,.lan-mode #resetPanel,.lan-mode #overviewReset,
+.lan-mode #installKdeLauncher,.lan-mode #refreshKdeMenu,.lan-mode #installNow,.lan-mode #uninstallDecky,
+.lan-mode #installPreview,.lan-mode #componentSelectionNote,.lan-mode #selectedUninstallNow,.lan-mode #selectedUninstallPreview,
+.lan-mode [data-select-group],.lan-mode [data-clear-group],.lan-mode #restartManagedServices,.lan-mode #controllerTest,
+.lan-mode #controllerWake,.lan-mode #custom > .panel:has(#registerCustom,#customImportSlug),
+.lan-mode [data-remove-custom],.lan-mode #actionTestCommandPreview,.lan-mode #actionTestCommandExecute,
+.lan-mode .panel:has(#actionTestCommand) > .muted-sep,.lan-mode #actionTestCommand,
+.lan-mode #lanWakePanel{display:none!important}
+.lan-mode label[for="actionTestCommand"]{display:none!important}
+@media(max-width:780px){.lan-mode button,.lan-mode select{min-height:44px}.lan-mode .content{min-width:0}}
+
+.remote-section{width:100%;margin:12px 0;border:1px solid var(--border,#34445e);border-radius:11px;background:#141e2e}
+.remote-section>summary{cursor:pointer;padding:12px 15px;font-weight:650}
+.remote-section-content{padding:0 15px 15px;display:grid;gap:12px;min-width:0}
+.remote-section-content .controls,.remote-section-content .field,.remote-section-content p{margin:0}
+.remote-section-content .grid2{align-items:start}
+.remote-section-content code{overflow-wrap:anywhere}
+.remote-consent{display:flex;align-items:center;gap:8px}
+#remoteQr{max-width:100%;height:auto}
+</style></head>
 <body><div class="layout">
 <nav><div class="brand"><img src="/icon.png" alt="" width="48" height="48"><div><h1>Bazzite Shortcuts</h1><small>Controller &amp; System Shortcuts</small></div></div>
 <button class="active" data-tab="overview"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Overview</button>
 <button data-tab="install"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4"/><path d="M4 17v4h16v-4"/></svg> Install &amp; updates</button>
 <button data-tab="lan"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg> LAN Web</button>
+<button data-tab="bsm-remote"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg> BSM Remote</button>
 <button data-tab="screens"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="19" height="14" rx="2"/><path d="M8 21h8m-4-3.5V21"/></svg> Displays</button>
 <button data-tab="controllers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8h10c2.5 0 4 2 4.5 6.5.3 2.3-1 4-3 3.5l-3.5-2H9l-3.5 2c-2 .5-3.3-1.2-3-3.5C3 10 4.5 8 7 8Z"/><path d="M7 11v5m-2.5-2.5h5m7.5-.5h.01m2 2h.01"/></svg> Controllers</button>
 <button data-tab="keyboard"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M5 8h.01M9 8h.01M13 8h.01M17 8h.01M5 11h.01M9 11h.01M13 11h.01M17 11h.01M6 15h12"/></svg> Keyboard shortcuts</button>
@@ -120,10 +144,12 @@
 <button class="bottom" id="quit">Exit manager</button></nav>
 <main class="content">
 <input type="file" id="configurationFileInput" accept=".json,application/json" hidden>
-<section class="view visible" id="overview"><div class="topline"><div><h2>Shortcuts Manager</h2><p class="lead">Configure shortcuts for controllers, keyboard and SSH.</p></div><span class="chip">Local only · 127.0.0.1</span></div>
+<section class="view visible" id="overview"><div class="topline"><div><h2>Shortcuts Manager</h2><p class="lead">Configure shortcuts for controllers, keyboard and SSH.</p></div><span class="chip" id="overviewMode">Local only · 127.0.0.1</span></div>
 <div id="selfUpdateBanner" class="panel" style="border-color:#658ed0;background:#1e2b3e" hidden><div class="topline"><div><h3 style="margin:0 0 4px">Update available</h3><p class="mini-note" id="selfUpdateBannerText" style="margin:0">Update the permanent KDE application and all installed components to this version while keeping your settings.</p></div><button class="btn primary" id="overviewSelfUpdate" type="button">Update Installed Manager</button></div></div>
 <p role="status">KDE application · <strong id="overviewAppStatus">Checking…</strong></p>
 <div class="controls"><button class="btn primary" data-goto="install">Install components</button><button class="btn" data-goto="screens">Configure displays</button><button class="btn warning" id="overviewReset">Cleanup &amp; Restore</button></div>
+<div class="grid2"><div class="panel"><h3>LAN Web Interface</h3><span id="overviewLanStatus">Checking…</span></div>
+<div class="panel"><h3>BSM Remote</h3><span id="overviewRemoteStatus">Checking…</span></div></div>
 <div class="topline service-heading"><h3>Services</h3><button class="btn tiny" id="refreshState">Refresh status</button></div>
 <div class="grid2 service-panels">
   <section class="panel" aria-labelledby="managedServicesTitle">
@@ -152,7 +178,7 @@
   <input type="file" id="managerUpdateZip" accept=".zip,.pyz,application/zip,application/octet-stream" hidden>
   <div class="controls"><button class="btn primary" id="selfUpdateNow" type="button" hidden>Update Installed Manager</button><button class="btn" id="chooseManagerUpdate">Choose Release ZIP / PYZ…</button><button class="btn primary" id="applyManagerUpdate" disabled>Install Selected Update</button></div>
   <pre id="managerUpdatePreview" hidden></pre>
-  <p class="mini-note">Follow the result in Konsole. The Manager reloads after a successful update. Reboot if Bazzite requests it for system packages.</p>
+  <p class="mini-note">Use Konsole for prompts. It closes when the update finishes. The Manager shows the result in the Operation log for five minutes. Reboot if Bazzite requests it for system packages.</p>
 </div>
 <div class="panel" data-install-group="features"><div class="topline"><h3>Features</h3><div class="controls"><button class="btn tiny" type="button" data-select-group="features">Select All</button><button class="btn tiny ghost" type="button" data-clear-group="features">Clear Selection</button></div></div><p class="mini-note">Choose the features you need.</p><div class="component-grid">
 
@@ -173,9 +199,10 @@
 <label class="component-choice"><input id="controllerInstall" type="checkbox"><span><strong>Controllers</strong><small>Shortcut readers for Steam Controller, DualSense, DualShock 4 and Xbox controllers.</small></span><em data-installed="controllers">Optional</em></label>
 </div>
 </div>
-<div class="panel" data-install-group="interfaces"><div class="topline"><h3>Optional interfaces</h3><div class="controls"><button class="btn tiny" type="button" data-select-group="interfaces">Select All</button><button class="btn tiny ghost" type="button" data-clear-group="interfaces">Clear Selection</button></div></div><p class="mini-note">Decky and LAN Web share the same saved settings. Both update with the complete Manager.</p>
+<div class="panel" data-install-group="interfaces"><div class="topline"><h3>Optional interfaces</h3><div class="controls"><button class="btn tiny" type="button" data-select-group="interfaces">Select All</button><button class="btn tiny ghost" type="button" data-clear-group="interfaces">Clear Selection</button></div></div><p class="mini-note">Decky, LAN Web and BSM Remote share saved Manager settings and update with the Manager.</p>
 <div class="component-grid optional-interface-list">
 <label class="component-choice"><input type="checkbox" data-component="lan-web"><span><strong>LAN Web Interface</strong><small>Manage mappings and run registered commands from a browser. Configure access under LAN Web in the menu.</small></span><em data-installed="lan-web">Not installed</em></label>
+<label class="component-choice"><input type="checkbox" data-component="bsm-remote"><span><strong>BSM Remote</strong><small>Install the phone app for secure access.</small></span><em data-installed="bsm-remote">Not installed</em></label>
 <div class="optional-interface-row"><label class="component-choice"><input type="checkbox" data-component="decky"><span><strong>Decky Loader Plugin</strong><small>View and edit controller shortcuts in Steam Game Mode. Requires Decky Loader.</small></span><em data-installed="decky">Not installed</em></label><button class="btn warning" id="uninstallDecky" type="button">Uninstall Decky Plugin</button></div>
 </div><p class="mini-note">Removes the plugin only; Decky Loader and your mappings remain.</p></div>
 <div class="panel"><div id="componentSelectionNote" class="notice">No optional components selected.</div><div class="controls"><button class="btn" id="installPreview">Preview selected components</button><button class="btn primary" id="installNow" disabled>Install selected components</button></div><p class="mini-note">The installation opens in Konsole. Unselected components are unchanged.</p><pre id="installLog" hidden></pre></div>
@@ -183,8 +210,8 @@
 <div class="panel" id="resetPanel" style="border-color:#785354"><h3>Cleanup &amp; Restore</h3>
 <p><strong>Reset Components</strong> removes managed components and settings but keeps the KDE application.</p>
 <p><strong>Uninstall Everything</strong> also removes the permanent app, launcher and icon.</p>
-<div class="notice">Both operations permanently erase Manager-managed settings and imported custom actions. Preview the exact targets before confirming. Decky Loader, Steam, KDE, system packages, SSH server and unrelated files are never removed.</div>
-<div class="controls"><button id="resetPreview" class="btn">Preview Component Reset</button><button id="uninstallPreview" class="btn warning">Uninstall Everything…</button></div>
+<div class="notice">Both operations permanently erase Manager-managed settings and imported custom actions. Preview the exact targets before confirming. Decky Loader, Steam, KDE and unrelated files are kept. System dependencies are kept unless you opt in to dependency removal.</div>
+<div class="controls"><button id="resetPreview" class="btn">Preview Component Reset</button><button id="uninstallPreview" class="btn warning">Uninstall Everything…</button><label class="check"><input id="removeDependencies" type="checkbox"> Remove Installed Dependencies</label></div>
 <pre id="resetLog" hidden></pre>
 <div id="resetConfirmArea" hidden>
   <p class="mini-note" id="cleanupDescription"></p>
@@ -207,13 +234,72 @@
  <p class="mini-note" id="lanWakeMessage" role="status" hidden></p>
 </div>
 </section>
+<section class="view" id="bsm-remote">
+<h2>BSM Remote</h2>
+<div class="panel" id="remotePanel">
+<div class="topline"><h3>Setup and pairing</h3><div class="toolbar"><button class="btn tiny" type="button" data-doc="remote" data-doc-jump="diagnostics">BSM Remote guide</button></div></div>
+<p>LAN Web opens in a browser while the PC is on. BSM Remote installs on your phone, saves edits offline and syncs when the PC returns. Trusted HTTPS enables offline use and direct clipboard access.</p>
+<div class="notice" id="remoteInstallNotice" hidden>Install BSM Remote under Optional interfaces. <button class="btn tiny" type="button" data-goto="install">Open Install &amp; updates</button></div>
+<p class="mini-note" id="remotePhoneAddress" hidden>Open in Safari or Chrome on your phone <code id="remotePhoneUrl"></code></p>
+<details id="remoteAutomatic" class="remote-section" open>
+<summary>HTTPS Setup</summary>
+<div class="remote-section-content">
+<div class="notice" id="remoteDependency" hidden>
+  <span id="remoteDependencyStatus" role="status"></span>
+  <button class="btn tiny" type="button" id="remoteInstallCertificates" hidden>Install certificate support</button>
+</div>
+<div class="grid2">
+<label class="field">DNS provider<select id="remoteProvider"></select></label>
+<label class="field" id="remoteSuffixField" hidden>DNS suffix<select id="remoteSuffix"></select></label>
+<label class="field"><span id="remoteDnsLabel">DuckDNS subdomain</span><input id="remoteDnsName" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+<label class="field">DNS API token<input id="remoteDnsToken" type="password" autocomplete="off" spellcheck="false"></label>
+</div>
+<p class="mini-note">The name must already point to this PC on your LAN. The Manager uses the token to obtain and renew a trusted certificate. DNS-01 checks ownership through your DNS provider, so no router port forwarding is needed.</p>
+<p class="mini-note" id="remoteGenerated" hidden>HTTPS address <code id="remoteGeneratedUrl"></code></p>
+<p class="mini-note" id="remoteDnsPreviewError" role="status" hidden>Could not check the DNS name. Edit the name to retry.</p>
+<div class="controls"><a id="remoteAgreementLink" href="https://letsencrypt.org/repository/#let-s-encrypt-subscriber-agreement" rel="noopener noreferrer" target="_blank">Read the Let’s Encrypt Subscriber Agreement</a></div>
+<label class="remote-consent"><input type="checkbox" id="remoteAgreement"> I accept the Let’s Encrypt Subscriber Agreement.</label>
+<div class="controls"><button class="btn primary" type="button" id="remoteProvision" disabled>Set up HTTPS</button></div>
+<p class="mini-note" role="status" id="remoteProvisionStatus"></p>
+</div></details>
+<details id="remoteAdvanced" class="remote-section">
+<summary>Advanced settings</summary><div class="remote-section-content">
+<ul id="remoteSetupHints" class="mini-note" hidden></ul>
+<div class="grid2">
+<label class="field">PC name<input id="remoteName" maxlength="64" placeholder="Bazzite PC"></label>
+<label class="field">LAN IPv4 bind address<input id="remoteBind" spellcheck="false" placeholder="Private IPv4 address of this PC"></label>
+<label class="field">HTTPS API origin<input id="remoteEndpoint" spellcheck="false"></label>
+<label class="field">BSM Remote app URL<input id="remoteApp" spellcheck="false"></label>
+<label class="field">Certificate chain path<input id="remoteCertificate" spellcheck="false"></label>
+<label class="field">Private key path<input id="remoteKey" spellcheck="false"></label>
+<label class="field">App directory (same-origin only)<input id="remoteStaticDirectory" spellcheck="false"></label>
+</div>
+<div class="controls"><button class="btn" type="button" id="remoteEnable">Apply manual HTTPS settings</button></div>
+</div></details>
+<div class="controls"><button class="btn warning" id="remoteDisable">Disable BSM Remote</button></div>
+<details class="remote-section"><summary>Pair a device</summary><div class="remote-section-content">
+<div class="controls"><label><input id="remoteControl" type="checkbox"> Run PC actions</label>
+<label><input id="remoteClipboard" type="checkbox"> Transfer clipboard text</label>
+<label><input id="remoteCustom" type="checkbox"> Run registered custom actions</label></div>
+<div class="controls"><button class="btn" id="remoteInvite">Create pairing QR and code</button></div>
+<p class="mini-note" id="remoteStatus" role="status"></p><canvas id="remoteQr" hidden aria-label="One-time pairing QR code"></canvas>
+<div id="remoteInviteField" hidden>
+<label class="field">Pairing link<input id="remoteLink" readonly spellcheck="false" autocomplete="off"></label>
+<label class="field">Pairing code<input id="remoteCode" readonly spellcheck="false" autocomplete="off"></label>
+</div>
+<div id="remoteDevices" class="controls"></div>
+</div></details>
+</div>
+</section>
 <section class="view" id="screens"><h2>Display profiles</h2><p class="lead">Create up to 10 display profiles, detect outputs and preview layouts before applying them.</p>
-<div class="panel"><div class="toolbar"><label>Profile <select id="screenSelect" class="select-inline"></select></label><button class="btn" id="screenNew">New profile</button><button class="btn" id="screenCapture">Capture current layout</button><button class="btn warning" id="screenRemove">Delete profile</button></div><div class="field compact"><label>Profile description</label><input id="screenDescription" placeholder="Describe this layout"><small id="screenAlias" class="mini-note">Profile aliases can be reviewed and edited under Action aliases.</small></div><div class="display-detail" id="screenAudioPanel" style="margin-top:12px"><div class="topline"><strong>Audio output (applied with layout)</strong><span class="chip" id="screenAudioStatusChip">Automatic</span></div><div class="grid2" style="margin-top:10px"><div class="field"><label for="screenAudioMode">Audio behavior</label><select id="screenAudioMode"><option value="auto">Automatic (captured output, fallback to display HDMI/DP)</option><option value="display">Follow enabled display audio (HDMI / DisplayPort)</option><option value="device">Selected audio device only</option><option value="keep">Keep current audio (do not switch)</option></select></div><div class="field"><label for="screenAudioDevice">Target audio output</label><select id="screenAudioDevice"><option value="">Auto-detect display HDMI/DP audio</option></select></div></div><div class="controls" style="margin:10px 0 6px"><button class="btn tiny" type="button" id="screenAudioCapture">Capture current audio</button><button class="btn tiny" type="button" id="screenAudioRefresh">Refresh audio outputs</button><button class="btn tiny" type="button" id="screenAudioTest">Test audio switch</button><label class="mini-note"><input type="checkbox" id="screenAudioMoveStreams" checked> Move active audio streams</label></div><div class="mini-note" id="screenAudioSummary">Automatic mode uses resilient hardware &amp; EDID matching when Linux renumbers sinks or card profiles. Also available via SSH: <code>display-profiles capture &lt;name&gt;</code>.</div></div><div id="screenOutputs"></div><div class="layout-preview"><div class="topline"><strong>Layout preview</strong><span class="mini-note">Live preview · does not modify displays</span></div><svg id="displayLayoutSvg" viewBox="0 0 740 240" role="img" aria-label="Relative display positions"></svg><div id="displayLayoutDetails" class="mini-note"></div></div><div class="controls"><label class="field">Available display <select id="screenOutputChoice" class="select-inline"><option value="">Detect displays first</option></select></label><button class="btn" id="screenAddOutput">Add selected display</button><button class="btn" id="screenArrangeH">Arrange side by side</button><button class="btn" id="screenArrangeV">Stack vertically</button><button class="btn primary" id="screenSave">Save profiles</button><button class="btn" id="screenExport">Export all profiles</button><button class="btn" id="screenImport">Import profiles</button><button class="btn" id="screenPreview">Preview commands</button><button class="btn warning" id="screenApply">Apply this layout</button></div><pre id="screenLog" hidden></pre></div>
+<div class="panel"><div class="toolbar"><label>Profile <select id="screenSelect" class="select-inline"></select></label><button class="btn" id="screenNew">New profile</button><button class="btn" id="screenCapture">Capture current layout</button><button class="btn warning" id="screenRemove">Delete profile</button></div><div class="field compact"><label>Profile description</label><input id="screenDescription" placeholder="Describe this layout"><small id="screenAlias" class="mini-note">Profile aliases can be reviewed and edited under Action aliases.</small></div><div class="display-detail" id="screenAudioPanel" style="margin-top:12px"><div class="topline"><strong>Audio output (applied with layout)</strong><span class="chip" id="screenAudioStatusChip">Automatic</span></div><div class="grid2" style="margin-top:10px"><div class="field"><label for="screenAudioMode">Audio behavior</label><select id="screenAudioMode"><option value="auto">Automatic (captured output, fallback to display HDMI/DP)</option><option value="display">Follow enabled display audio (HDMI / DisplayPort)</option><option value="device">Selected audio device only</option><option value="keep">Keep current audio (do not switch)</option></select></div><div class="field"><label for="screenAudioDevice">Target audio output</label><select id="screenAudioDevice"><option value="">Auto-detect display HDMI/DP audio</option></select></div></div><div class="controls" style="margin:10px 0 6px"><button class="btn tiny" type="button" id="screenAudioCapture">Capture current audio</button><button class="btn tiny" type="button" id="screenAudioRefresh">Refresh audio outputs</button><button class="btn tiny" type="button" id="screenAudioTest">Test audio switch</button><label class="mini-note"><input type="checkbox" id="screenAudioMoveStreams" checked> Move active audio streams</label></div><div class="mini-note" id="screenAudioSummary">Automatic mode uses resilient hardware &amp; EDID matching when Linux renumbers sinks or card profiles. Also available via SSH: <code>display-profiles capture &lt;name&gt;</code>.</div></div><div id="screenOutputs"></div><div class="layout-preview"><div class="topline"><strong>Layout preview</strong><span class="mini-note">Live preview · does not modify displays</span></div><svg id="displayLayoutSvg" viewBox="0 0 740 300" role="group" aria-label="Arrange displays"></svg><label class="check"><input id="screenSnap" type="checkbox" checked> Snap to edges</label><div id="displayLayoutDetails" class="mini-note"></div></div><div class="controls"><label class="field">Available display <select id="screenOutputChoice" class="select-inline"><option value="">Detect displays first</option></select></label><button class="btn" id="screenAddOutput">Add selected display</button><button class="btn" id="screenArrangeH">Arrange side by side</button><button class="btn" id="screenArrangeV">Stack vertically</button><button class="btn primary" id="screenSave">Save profiles</button><button class="btn" id="screenExport">Export all profiles</button><button class="btn" id="screenImport">Import profiles</button><button class="btn" id="screenPreview">Preview commands</button><button class="btn warning" id="screenApply">Apply this layout</button></div><pre id="screenLog" hidden></pre></div>
 <div class="panel"><h3>Connected displays</h3><div id="displayDiscovery" class="mini-note">Detection runs automatically in KDE Plasma.</div><div class="controls"><button class="btn" id="screenStatus">Refresh detected displays</button></div><p class="mini-note">Connected displays and supported resolution/refresh-rate options are read from KDE Plasma automatically. Start this manager from KDE Plasma to configure outputs.</p><pre id="screenStatusLog" hidden></pre></div></section>
 <section class="view" id="controllers"><h2>Controllers</h2>
 <details class="controller-card wake-panel" id="controllerWake">
  <summary>Wake-on-Controller</summary>
  <div class="controller-card-body">
+ <div class="controls"><label><input id="wakeGameMode" type="checkbox" disabled> Switch to Game Mode on Controller Wake</label></div>
+ <p class="mini-note" id="wakeGameModeStatus">Checking prerequisites…</p>
   <div class="wake-toolbar">
    <p class="mini-note">Wake-on-Controller availability depends on your controller, Bluetooth/USB adapter, system firmware and supported sleep states. Enabling this option does not guarantee that your PC can wake from suspend.</p>
    <button class="btn tiny" type="button" id="wakeRefresh">Refresh Devices</button>
@@ -223,7 +309,7 @@
   <button class="btn tiny wake-dependencies" type="button" id="wakeInstallDependencies" hidden>Install Missing Dependencies</button>
   <div id="wakeDevices" class="wake-devices" aria-live="polite"><p class="mini-note">Looking for controllers…</p></div>
   <div class="wake-adapters" id="wakeAdapters" hidden>
-   <h4>Bluetooth adapter wake</h4>
+   <h4>Bluetooth adapters and USB hubs</h4>
    <div id="wakeAdapterRows" class="wake-devices"></div>
   </div>
   <p class="mini-note" id="wakeMessage" role="status" hidden></p>
@@ -268,9 +354,10 @@
 <div class="field"><label for="actionTestCommand">Command</label><input id="actionTestCommand" spellcheck="false" autocomplete="off" placeholder="~/.local/share/bazzite-shortcuts-manager/bin/audio-control volume-up"></div>
 <div class="controls"><button class="btn primary" id="actionTestCommandPreview">Preview command</button><button class="btn warning" id="actionTestCommandExecute">Execute command</button></div><p class="mini-note">Ordinary actions run immediately. Only Display Manager restart, power-off and reboot ask for confirmation in the browser. Preview never runs a command.</p><pre id="actionTestLog" hidden></pre></div></section>
 <section class="view" id="diagnostics"><h2>Diagnostics &amp; documentation</h2><p class="lead">Review the dependencies, systemd services and installed scripts. Run safe checks without changing your system.</p><div class="panel"><h3>Diagnostics</h3><div class="controls"><button class="btn primary" id="runDiagnostic">Run checks</button><button class="btn" id="refreshDiagnosticState">Refresh services</button></div><pre id="diagnosticLog" hidden></pre></div>
-<div class="panel"><h3>Guides</h3><div class="controls"><button class="btn" data-doc="start">Installation quick start</button><button class="btn" data-doc="iphone">iPhone SSH guide</button><button class="btn" data-doc="android">Android SSH guide</button><button class="btn" data-doc="controllers">Controller guide</button></div><pre id="docLog" hidden></pre></div><div class="panel"><h3>Safety</h3><p>The KDE interface is local to this PC. LAN Web needs a login and should be used only on trusted networks. Install or update from trusted release ZIPs.</p></div></section>
+<div class="panel"><h3>Guides</h3><div class="controls"><button class="btn" data-doc="start">Installation quick start</button><button class="btn" data-doc="iphone">iPhone SSH guide</button><button class="btn" data-doc="android">Android SSH guide</button><button class="btn" data-doc="controllers">Controller guide</button><button class="btn" data-doc="remote">BSM Remote guide</button></div><pre id="docLog" hidden></pre></div><div class="panel"><h3>Safety</h3><p>The KDE interface is local to this PC. LAN Web needs a login and should be used only on trusted networks. Install or update from trusted release ZIPs.</p></div></section>
 </main></div><div class="toast" id="toast"></div>
 <script>
+__DISPLAY_LAYOUT__
 // Shared 32x32 controller glyphs: the same vectors are used in KDE, LAN Web,
 // printable PDF; avoid font-dependent View/Menu symbols.
 const BSM_GLYPHS = __CONTROLLER_GLYPHS__;
@@ -310,15 +397,17 @@ function initCategoryPickers(){
 initCategoryPickers();
 
 const TOKEN='__SESSION_TOKEN__';
+const LAN_MODE=TOKEN==='lan';
+if(LAN_MODE)document.body.classList.add('lan-mode');
 const $=id=>document.getElementById(id);
 let preferredController='steam',controllerPreferenceInitialized=false,controllersInstalled=false;const CONTROLLER_ORDER=['steam','dualsense','dualshock4','xbox'];
-let screens=null,curScreen='',detectedDisplays=[],detectedAudio={available:false,outputs:[],current:null},audioOptionTargets=new Map();let controller=null,controllerKind='steam';let keyboard=null;let customRegistry={actions:{}},aliasRegistry=null,refDoc=null,refSelected=new Set();
+let screens=null,screenBaseline=null,curScreen='',detectedDisplays=[],detectedAudio={available:false,outputs:[],current:null},audioOptionTargets=new Map();let controller=null,controllerKind='steam';let keyboard=null;let customRegistry={actions:{}},aliasRegistry=null,refDoc=null,refSelected=new Set();
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function notify(message,bad=false){let t=$('toast');t.textContent=message;t.className='toast'+(bad?' bad':'');t.style.display='block';clearTimeout(notify.h);notify.h=setTimeout(()=>t.style.display='none',5000)}
-async function api(path,data){const opts={headers:{'X-Bazzite-Token':TOKEN}};if(data!==undefined){opts.method='POST';opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(data)}let res=await fetch(path,opts),r=await res.json();if(!res.ok)throw Error(r.error||'Request failed');return r}
+async function api(path,data,keepalive=false){const opts={keepalive,headers:{'X-Bazzite-Token':TOKEN}};if(LAN_MODE)opts.headers['X-BSM-Request']='1';if(data!==undefined){opts.method='POST';opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(data)}let res=await fetch(path,opts),r=await res.json();if(LAN_MODE&&res.status===401)location.reload();if(!res.ok)throw Error(r.error||'Request failed');return r}
 async function run(fn){try{await fn()}catch(e){notify(e.message,true)}}
-function output(id,txt){$(id).hidden=false;$(id).textContent=txt}
-let currentTab='';
+function output(id,txt){const el=$(id);if(!el.closest('.view')?.classList.contains('visible'))return;el.hidden=false;el.textContent=txt}
+let currentTab='overview';
 let installedModules={};
 function updateCategoryChoices(){
  document.querySelectorAll('[data-category-picker]').forEach(picker=>{
@@ -369,6 +458,7 @@ function resetInstallDraft(){
   $('resetConfirmArea').hidden=true;
   $('resetWord').value='';
   $('resetCheck').checked=false;
+  $('removeDependencies').checked=false;
   $('resetNow').disabled=true;
   $('resetNow').textContent='Confirm Component Reset';
   $('cleanupWordLabel').textContent='Confirmation phrase';
@@ -381,7 +471,68 @@ function resetLanDraft(){
   $('lanShowPassword').setAttribute('aria-pressed','false');
   $('lanPassword').type='password';
 }
-function tab(which){if(NAV_GATES[which]&&!installedModules[NAV_GATES[which]]){notify('Install the required component from Install & updates first.');return;}if(currentTab!==which){if(currentTab==='install')resetInstallDraft();if(currentTab==='lan')resetLanDraft();document.querySelectorAll('.view details.command-section:not(#operationResult)').forEach(el=>el.open=false);currentTab=which;}document.querySelectorAll('.view').forEach(e=>e.classList.toggle('visible',e.id===which));document.querySelectorAll('nav button[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===which));if(which==='screens')run(loadScreens);if(which==='controllers'){if($('controllerWake').open)run(loadWakeDevices);if(installedModules.controllers){$('controllerSelect').value=preferredController;run(loadController);}}if(which==='keyboard')run(loadKeyboard);if(which==='overview'||which==='install')run(loadState);if(which==='lan'){run(refreshLan);run(refreshLanWake);}if(which==='custom')run(loadCustomActions);if(which==='reference')run(loadReference);if(which==='ssh')run(loadSshCatalog);if(which==='aliases')run(loadAliases);if(which==='steam')run(loadActionsTest)}
+const changedSections=new Set();
+const draftControls='#controllerRows input,#controllerRows select,#controllerSync,#keyboardRows input,#keyboardRows select,#aliasActionRows input,#screenDescription,#screenOutputs input,#screenOutputs select,#displayAudioPanel input,#displayAudioPanel select,#custom input:not([type=hidden]),#remoteAdvanced input,#remoteDnsName,#remoteDnsToken';
+function trackDraft(event){
+ if(event.target.matches(draftControls))changedSections.add(event.target.closest('.view').id);
+}
+document.addEventListener('input',trackDraft);
+document.addEventListener('change',trackDraft);
+function resetSection(which){
+ if(!which)return;
+ if(which==='install')resetInstallDraft();
+ if(which==='lan')resetLanDraft();
+ if(which==='bsm-remote'){
+  clearRemoteInvite();
+  remoteEdited.clear();
+  $('remoteDnsToken').value='';
+  $('remoteAgreement').checked=false;
+  remoteDnsEdited=false;
+  for(const id of ['remoteControl','remoteClipboard','remoteCustom'])$(id).checked=false;
+ }
+ if(which==='reference')refSelected.clear();
+ if(which==='screens'){curScreen='';$('screenSnap').checked=true;$('displayLayoutSvg').replaceChildren();$('displayLayoutDetails').textContent='';}
+ if(which==='steam'){
+  for(const id of ['actionTestCategory','actionTestOperation','actionTestText','actionTestCommand'])$(id).value='';
+ }
+ if(which==='custom'){
+  $(which).querySelectorAll('input:not([type=hidden])').forEach(el=>{el.value='';});
+  $(which).querySelectorAll('[data-category-picker]').forEach(picker=>picker.querySelector('[data-category-value="custom"]').click());
+ }
+ const section=$(which);
+ section.querySelectorAll('details').forEach(el=>{el.open=false;});
+ section.querySelectorAll('pre[id$="Log"]').forEach(el=>{el.textContent='';el.hidden=true;});
+ section.querySelectorAll('.category-options').forEach(el=>{el.hidden=true;});
+ section.querySelectorAll('.category-current').forEach(el=>el.setAttribute('aria-expanded','false'));
+ $('toast').style.display='none';
+ changedSections.delete(which);
+}
+function tab(which){
+ if(NAV_GATES[which]&&!installedModules[NAV_GATES[which]]){
+  notify('Install the required component from Install & updates first.');return false;
+ }
+ if(currentTab===which)return true;
+ if(changedSections.has(currentTab)&&!confirm('Leave this section and discard unsaved changes?'))return false;
+ resetSection(currentTab);
+ currentTab=which;
+ document.querySelectorAll('.view').forEach(e=>e.classList.toggle('visible',e.id===which));
+ document.querySelectorAll('nav button[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===which));
+ if(which==='screens')run(loadScreens);
+ if(which==='controllers'&&installedModules.controllers){$('controllerSelect').value=preferredController;run(loadController);}
+ if(which==='keyboard')run(loadKeyboard);
+ if(which==='overview'||which==='install')run(loadState);
+ if(which==='lan'){run(refreshLan);run(refreshLanWake);}
+ if(which==='bsm-remote'){
+  $('remoteAutomatic').open=true;
+  run(async()=>{await loadState();await refreshRemote();await watchRemoteSetup();});
+ }
+ if(which==='custom')run(loadCustomActions);
+ if(which==='reference')run(loadReference);
+ if(which==='ssh')run(loadSshCatalog);
+ if(which==='aliases')run(loadAliases);
+ if(which==='steam')run(loadActionsTest);
+ return true;
+}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>tab(b.dataset.tab));document.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>tab(b.dataset.goto));
 function reorderControllerSelect(select,order){
  if(!select)return;
@@ -425,6 +576,8 @@ async function loadState(){
   el.textContent=found?'Installed':'Not installed';
   el.classList.toggle('installed',found);
  });
+ $('overviewLanStatus').textContent=s.interfaces?.['lan-web']||'Unknown';
+ $('overviewRemoteStatus').textContent=s.interfaces?.['bsm-remote']||'Unknown';
  renderServices(s.services);
  return s;
 }
@@ -453,7 +606,7 @@ const SERVICE_LABELS={
  'bazzite-session-hotkey.service':'Session hotkey (legacy)',
  'bazzite-controller-steam.service':'Steam Controller shortcuts',
  'bazzite-controller-gamepads.service':'Gamepad shortcuts',
- 'bazzite-shortcuts-lan.service':'LAN Web interface',
+ 'bazzite-shortcuts-lan.service':'Shared LAN and BSM Remote service',
 };
 const ALTERNATIVE_SERVICE_PAIRS=[
  ['system:sshd.service','system:sshd.socket'],
@@ -514,8 +667,319 @@ async function refreshLan(){
  $('lanDisable').disabled=!info.installed;
  if(info.username&&!$('lanUsername').value)$('lanUsername').value=info.username;
 }
+const remoteFields=['name','bind','endpoint','app','certificate','key','staticDirectory'];
+const remoteField=key=>$('remote'+key[0].toUpperCase()+key.slice(1));
+const remoteEdited=new Set();
+const remoteOrigin=value=>value.trim().replace(/\/+$/,'');
+function remoteApp(value){
+ const origin=remoteOrigin(value);
+ return origin?origin+'/':'';
+}
+function remoteHostname(value){
+ try{return new URL(value).hostname;}catch{return '';}
+}
+function updateRemotePhoneAddress(){
+ const address=remoteField('app').value.trim();
+ $('remotePhoneUrl').textContent=address;
+ $('remotePhoneAddress').hidden=!remoteHostname(address);
+}
+let lastRemoteEndpoint='';
+let remoteInviteTimeout, remoteInviteVersion=0, remoteInviteBusy=false;
+let remoteIdleStatus='';
+window.addEventListener('pagehide',()=>{if(currentTab==='bsm-remote')clearRemoteInvite();});
+let remoteProvisionTimer;
+let remoteProvisionRunning=false;
+let remoteCertificateSupport;
+let remoteCertificateInstalling=false;
+let remoteCertificateError='';
+let remoteDnsEdited=false;
+function providerDomains(){
+ return remoteCertificateSupport?.domains?.[$('remoteProvider').value]||
+   ($('remoteProvider').value==='duckdns'?{suffixes:['duckdns.org'],custom:false}:{suffixes:[],custom:true});
+}
+let verifiedHostname='';
+let hostnameRequest=0;
+let hostnameTimer;
+function automaticHostname(){return verifiedHostname}
+function showSuffixes(useEndpoint=false){
+ const {suffixes,custom}=providerDomains();
+ const select=$('remoteSuffix');
+ const hostname=useEndpoint?remoteHostname(lastRemoteEndpoint):'';
+ const choices=[...suffixes,...(custom?['']:[])];
+ const match=suffixes.find(suffix=>hostname.endsWith('.'+suffix));
+ const selected=match??(hostname&&custom?'':choices[0]??'');
+ select.replaceChildren(...choices.map(value=>new Option(value||'Custom domain',value)));
+ select.value=selected;
+ $('remoteSuffixField').hidden=choices.length<=1;
+}
+function renderHostnamePreview(){
+ const suffix=$('remoteSuffix').value;
+ $('remoteDnsLabel').textContent=suffix?'Subdomain':'DNS hostname';
+ $('remoteDnsName').placeholder=suffix?'example':'pc.example.net';
+ const port=remoteCertificateSupport?.port||8766;
+ $('remoteGenerated').hidden=!verifiedHostname;
+ $('remoteGeneratedUrl').textContent=verifiedHostname?'https://'+verifiedHostname+(port===443?'':':'+port):'';
+ updateRemoteProvisionButton();
+}
+function refreshHostnamePreview(infer=false){
+ $('remoteDnsPreviewError').hidden=true;
+ verifiedHostname='';
+ renderHostnamePreview();
+ clearTimeout(hostnameTimer);
+ const generation=++hostnameRequest;
+ const provider=$('remoteProvider').value;
+ const hostname=$('remoteDnsName').value;
+ const suffix=$('remoteSuffix').value;
+ if(!provider||!hostname.trim())return;
+ hostnameTimer=setTimeout(async()=>{
+  try{
+   const result=await api('/api/lan/remote/hostname',{provider,hostname,suffix,infer});
+   if(generation!==hostnameRequest||currentTab!=='bsm-remote')return;
+   if(infer&&result.hostname&&[...$('remoteSuffix').options].some(option=>option.value===result.suffix)){
+    $('remoteSuffix').value=result.suffix;
+   }
+   verifiedHostname=result.hostname;
+   renderHostnamePreview();
+  }catch(_){
+   if(generation===hostnameRequest&&currentTab==='bsm-remote')$('remoteDnsPreviewError').hidden=false;
+  }
+ },140);
+}
+$('remoteDnsName').addEventListener('input',()=>{
+ remoteDnsEdited=true;
+ refreshHostnamePreview(true);
+});
+$('remoteProvider').addEventListener('change',()=>{
+ showSuffixes();
+ if(!remoteDnsEdited)setAutomaticHostname();
+ refreshHostnamePreview();
+});
+$('remoteSuffix').addEventListener('change',()=>{
+ remoteDnsEdited=true;
+ refreshHostnamePreview();
+});
+$('remoteAgreement').addEventListener('change',updateRemoteProvisionButton);
+$('remoteAgreementLink').addEventListener('click',event=>{
+ if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.shiftKey)return;
+ event.preventDefault();
+ run(()=>api('/api/lan/remote/agreement',{}));
+});
+function setAutomaticHostname(){
+ const hostname=remoteHostname(lastRemoteEndpoint);
+ const suffix=$('remoteSuffix').value;
+ const ending='.'+suffix;
+ $('remoteDnsName').value=suffix?(hostname.endsWith(ending)?hostname.slice(0,-ending.length):''):hostname;
+}
+function updateRemoteProvisionButton(){
+ $('remoteProvision').disabled=remoteProvisionRunning||remoteCertificateInstalling||!remoteCertificateSupport?.available||!$('remoteAgreement').checked||!automaticHostname();
+}
+function renderRemoteCertificateSupport(){
+ const support=remoteCertificateSupport;
+ const status=$('remoteDependencyStatus');
+ $('remoteDependency').hidden=!support;
+ $('remoteInstallCertificates').hidden=remoteCertificateInstalling||support?.state!=='missing';
+ status.classList.toggle('success',!remoteCertificateInstalling&&Boolean(support?.available));
+ status.textContent=remoteCertificateInstalling?'Installing certificate support… Follow any prompts in Konsole.':
+  (support?.state==='missing'&&remoteCertificateError)||support?.message||'';
+ updateRemoteProvisionButton();
+}
+for(const key of remoteFields){
+ remoteField(key).addEventListener('input',()=>{
+  remoteEdited.add(key);
+  if(key==='app')updateRemotePhoneAddress();
+  if(key!=='endpoint')return;
+  updateRemoteOrigin();
+  if(!remoteDnsEdited)setAutomaticHostname();
+  refreshHostnamePreview();
+ });
+}
+function updateRemoteOrigin(){
+ const endpoint=remoteField('endpoint').value;
+ const app=remoteField('app');
+ if(!app.value || app.value===remoteApp(lastRemoteEndpoint)){
+  app.value=remoteApp(endpoint);
+  remoteEdited.add('app');
+ }
+ lastRemoteEndpoint=endpoint;
+ updateRemotePhoneAddress();
+}
+function cancelRemoteInvite(code){
+ return api('/api/lan/remote',{operation:'cancel-invite',code},true);
+}
+function clearRemoteInvite(){
+ ++remoteInviteVersion;
+ const code=$('remoteCode').value;
+ if(code)run(()=>cancelRemoteInvite(code));
+ clearTimeout(remoteInviteTimeout);
+ $('remoteInviteField').hidden=$('remoteQr').hidden=true;
+ $('remoteCode').value=$('remoteLink').value='';
+ $('remoteQr').width=1;
+ $('remoteStatus').textContent=remoteIdleStatus;
+}
+async function refreshRemote(){
+ const {config,defaults={},setupHints=[],devices,qrAvailable,installed,automaticSetup}=await api('/api/lan/remote');
+ if(currentTab!=='bsm-remote')return;
+ $('remoteInstallNotice').hidden=installed;
+ $('remoteEnable').disabled=remoteProvisionRunning||(!installed&&!config.enabled);
+ remoteCertificateSupport=installed?automaticSetup:null;
+ renderRemoteCertificateSupport();
+ const providers=$('remoteProvider');
+ const initialSetup=!providers.options.length;
+ if(initialSetup){
+  for(const [value,name] of Object.entries(automaticSetup?.providers||{})){
+   const option=document.createElement('option');
+   option.value=value;option.textContent=name;providers.append(option);
+  }
+  providers.value=config.acmeProvider||'duckdns';
+ }
+ for(const key of remoteFields){
+  if(!remoteEdited.has(key))remoteField(key).value=config[key]??defaults[key]??'';
+ }
+ lastRemoteEndpoint=remoteField('endpoint').value;
+ if(initialSetup||!remoteDnsEdited)showSuffixes(true);
+ if(!remoteDnsEdited)setAutomaticHostname();
+ refreshHostnamePreview();
+ updateRemotePhoneAddress();
+ const hints=$('remoteSetupHints');
+ hints.replaceChildren(...setupHints.map(message=>{
+  const item=document.createElement('li');
+  item.textContent=message;
+  return item;
+ }));
+ hints.hidden=!setupHints.length;
+ remoteIdleStatus=(config.enabled?'Open BSM Remote on your phone and choose Pair a PC.':'BSM Remote is disabled.')+
+   (qrAvailable?'':' Pair with the link and code.');
+ if(!$('remoteCode').value)$('remoteStatus').textContent=remoteIdleStatus;
+ $('remoteDisable').disabled=remoteProvisionRunning||!config.enabled;
+ $('remoteInvite').disabled=$('remoteDisable').disabled||remoteInviteBusy;
+ $('remoteDevices').replaceChildren(...devices.map(device=>{
+  const button=document.createElement('button');
+  button.className='btn warning';
+  button.textContent='Revoke '+device.name;
+  button.onclick=()=>run(async()=>{
+   if(!confirm('Revoke access for '+device.name+'?'))return;
+   await api('/api/lan/remote',{operation:'revoke',id:device.id});
+   await refreshRemote();
+  });
+  return button;
+ }));
+}
+async function watchRemoteSetup(){
+ clearTimeout(remoteProvisionTimer);
+ const result=await api('/api/lan/remote/setup');
+ if(!result.message)return;
+ const wasRunning=remoteProvisionRunning;
+ remoteProvisionRunning=result.running;
+ updateRemoteProvisionButton();
+ $('remoteEnable').disabled=result.running||!installedModules['bsm-remote'];
+ $('remoteProvisionStatus').textContent=result.message;
+ if(result.running){
+  $('remoteDisable').disabled=$('remoteInvite').disabled=true;
+  remoteProvisionTimer=setTimeout(()=>run(watchRemoteSetup),1500);
+ }else if(wasRunning){
+  if(result.success)remoteEdited.clear();
+  await refreshRemote();
+  if(result.success)notify(result.message);
+ }
+}
+$('remoteInstallCertificates').onclick=()=>run(async()=>{
+ if(remoteCertificateInstalling||remoteCertificateSupport?.state!=='missing')return;
+ remoteCertificateInstalling=true;
+ remoteCertificateError='';
+ renderRemoteCertificateSupport();
+ try{
+  const result=await api('/api/install/start',{components:['bsm-remote'],choice:'none',confirmed:true});
+  const completed=await watchComponentOperation(result,'Certificate support installation',{announce:false});
+  if(!completed?.success)remoteCertificateError=completed?
+   'Certificate support installation failed. See the operation log in Install & updates.':
+   'Could not confirm the installation. Check Konsole and reopen BSM Remote.';
+ }catch(e){
+  remoteCertificateError=e.message;
+ }finally{
+  remoteCertificateInstalling=false;
+  renderRemoteCertificateSupport();
+ }
+});
+$('remoteProvision').onclick=()=>run(async()=>{
+ const token=$('remoteDnsToken');
+ if(!token.value.trim()){
+  token.focus();
+  throw Error('Enter the DNS API token.');
+ }
+ if(!automaticHostname()){
+  $('remoteDnsName').focus();
+  throw Error('Enter your DNS name.');
+ }
+ $('remoteProvision').disabled=true;
+ try{
+  await api('/api/lan/remote',{operation:'provision',provider:$('remoteProvider').value,
+      hostname:automaticHostname(),suffix:$('remoteSuffix').value,token:token.value,confirmed:$('remoteAgreement').checked});
+  token.value='';
+  $('remoteAgreement').checked=false;
+  remoteDnsEdited=false;
+  changedSections.delete('bsm-remote');
+  remoteProvisionRunning=true;
+  await watchRemoteSetup();
+ }finally{
+  updateRemoteProvisionButton();
+ }
+});
+$('remoteEnable').onclick=()=>run(async()=>{
+ const fields=Object.fromEntries(remoteFields.map(key=>[key,remoteField(key).value.trim()]));
+ if(fields.endpoint.includes('<dns-name>')){
+  $('remoteDnsName').focus();
+  throw Error('Enter the DNS name on your HTTPS certificate.');
+ }
+ fields.endpoint=remoteOrigin(fields.endpoint);
+ if(!confirm('Apply these BSM Remote HTTPS settings?'))return;
+ clearRemoteInvite();
+ await api('/api/lan/remote',{operation:'enable',...fields});
+ remoteEdited.clear();
+ changedSections.delete('bsm-remote');
+ await refreshRemote();
+});
+$('remoteDisable').onclick=()=>run(async()=>{
+ if(!confirm('Disable BSM Remote access?'))return;
+ clearRemoteInvite();
+ await api('/api/lan/remote',{operation:'disable'});
+ await refreshRemote();
+});
+$('remoteInvite').onclick=()=>run(async()=>{
+ if(remoteInviteBusy)return;
+ clearRemoteInvite();
+ const version=remoteInviteVersion;
+ remoteInviteBusy=$('remoteInvite').disabled=true;
+ let invite;
+ try{
+  invite=await api('/api/lan/remote',{operation:'invite',control:$('remoteControl').checked,
+     clipboard:$('remoteClipboard').checked,custom:$('remoteCustom').checked});
+ }finally{
+  remoteInviteBusy=false;
+  $('remoteInvite').disabled=$('remoteDisable').disabled;
+ }
+ if(currentTab!=='bsm-remote'||version!==remoteInviteVersion){
+  await cancelRemoteInvite(invite.code);
+  return;
+ }
+ $('remoteCode').value=invite.code;
+ $('remoteLink').value=invite.link;
+ $('remoteInviteField').hidden=false;
+ $('remoteStatus').textContent='In BSM Remote, choose Scan QR code or use the pairing link and code below. Keep this section open until pairing finishes. Each code works once and expires in five minutes.';
+ if(invite.qr.length){
+  const canvas=$('remoteQr'), size=(invite.qr.length+8)*4;
+  canvas.width=canvas.height=size;
+  canvas.style.maxWidth='100%';
+  const context=canvas.getContext('2d');
+  context.fillStyle='#fff';context.fillRect(0,0,size,size);
+  context.fillStyle='#000';
+  invite.qr.forEach((row,y)=>row.forEach((bit,x)=>{if(bit)context.fillRect((x+4)*4,(y+4)*4,4,4)}));
+  canvas.hidden=false;
+ }
+ remoteInviteTimeout=setTimeout(clearRemoteInvite,300000);
+});
 let lanWakeBusy=false;
 async function refreshLanWake(){
+ if(LAN_MODE)return;
  const payload=await api('/api/lan/wake');
  if(currentTab!=='lan')return;
  $('lanWakeDiagnostics').innerHTML=payload.diagnostics.map(message=>'<p class="mini-note">'+esc(message)+'</p>').join('');
@@ -553,7 +1017,7 @@ $('lanSaveCredentials').onclick=()=>run(async()=>{
  $('lanPassword').value='';notify(r.message);await refreshLan();
 });
 $('lanShowPassword').onclick=()=>{const input=$('lanPassword'),shown=input.type==='password';input.type=shown?'text':'password';$('lanShowPassword').textContent=shown?'Hide':'Show';$('lanShowPassword').setAttribute('aria-pressed',shown?'true':'false')};
-$('lanResetCredentials').onclick=()=>run(async()=>{if(!confirm('Clear LAN Web credentials and stop the web service? All phone sessions will be signed out.'))return;const r=await api('/api/lan/credentials/reset',{});$('lanUsername').value='';$('lanPassword').value='';notify(r.message);await refreshLan()});
+$('lanResetCredentials').onclick=()=>run(async()=>{if(!confirm('Clear LAN Web credentials and sign out LAN Web sessions?'))return;const r=await api('/api/lan/credentials/reset',{});$('lanUsername').value='';$('lanPassword').value='';notify(r.message);await refreshLan()});
 $('lanRefresh').onclick=()=>run(refreshLan);
 $('lanEnable').onclick=()=>run(async()=>{
  const username=$('lanUsername').value.trim(),password=$('lanPassword').value;
@@ -596,28 +1060,31 @@ async function reportWakeJob(path,data,statusId){
   output(statusId,status.output.trim()||'Wake settings updated.');
  }catch(e){output(statusId,e.message);notify(e.message,true);}
 }
-async function watchComponentOperation(result,label){
+async function watchComponentOperation(result,label,{announce=true}={}){
  const token=result?.jobToken;
  if(!token){await loadState();return;}
  const epoch=installDraftEpoch;
  // Konsole runs independently; refresh only after the command actually exits.
  let status;
  try{status=await waitForComponentJob(token);}
- catch(e){notify('Could not check the operation: '+e.message,true);await loadState();return;}
+ catch(e){if(announce)notify('Could not check the operation: '+e.message,true);await loadState();return;}
  if(!status){
   await loadState();
-  notify('Operation is still running or its status is unavailable. Check Konsole and use Overview → Refresh status.',true);
+  if(announce)notify('Operation is still running or its status is unavailable. Check Konsole and use Overview → Refresh status.',true);
   return;
  }
  const summary=status.success?label+' finished':label+' failed (exit '+status.exitCode+')';
  $('operationSummary').textContent=summary+' · Operation log';
+ $('operationResult').dataset.source='component';
  $('operationResult').hidden=false;
  $('operationResult').open=!status.success;
  output('operationLog',status.output||summary);
- notify(summary+'. See the operation log in Install & updates.',!status.success);
+ if(announce)notify(summary+'. See the operation log in Install & updates.',!status.success);
  await loadState();
  if(currentTab==='install'&&epoch===installDraftEpoch)resetInstallDraft();
  if(currentTab==='lan')await refreshLan();
+ if(currentTab==='bsm-remote')await refreshRemote();
+ return status;
 }
 function watchOperation(result,label){void watchComponentOperation(result,label).catch(e=>notify(e.message,true));}
 function selectedComponents(){return [...document.querySelectorAll('[data-component]:checked')].map(x=>x.dataset.component)}
@@ -678,24 +1145,50 @@ $('uninstallDecky').onclick=()=>run(async()=>{
 });
 let pendingManagerRelease=null;
 let updateRefreshTimer=null;
-function awaitUpdatedManager(expectedVersion){
-  if(updateRefreshTimer)clearTimeout(updateRefreshTimer);
-  const deadline=Date.now()+120000;
-  const attempt=async()=>{
-    try{
-      const res=await fetch('/api/state',{cache:'no-store',headers:{'X-Bazzite-Token':TOKEN}});
-      if(res.ok){
-        const state=await res.json();
-        if(state.version===expectedVersion){
-          window.location.replace('/?token='+encodeURIComponent(TOKEN));
-          return;
-        }
-      }
-    }catch(_){ /* The old server has stopped and the new version is starting. */ }
-    if(Date.now()<deadline){updateRefreshTimer=setTimeout(attempt,1200);return}
-    notify('The update window has not reported the new Manager yet. Check Konsole; reopen the application from KDE if necessary.',true);
-  };
-  updateRefreshTimer=setTimeout(attempt,1200);
+let updateLogTimer=null;
+function showManagerUpdate(status){
+ const result=$('operationResult');
+ const summary=status.running?'Manager update in progress':status.success?'Manager update finished':'Manager update failed (exit '+status.exitCode+')';
+ result.dataset.source='update';
+ result.hidden=false;
+ result.open=true;
+ $('operationSummary').textContent=summary+' · Operation log';
+ output('operationLog',status.output||summary);
+ clearTimeout(updateLogTimer);
+ if(status.expires)updateLogTimer=setTimeout(()=>{
+  if(result.dataset.source==='update'){
+   result.hidden=true;
+   $('operationLog').textContent='';
+  }
+ },Math.max(0,status.expires*1000-Date.now()));
+}
+async function watchManagerUpdate({reload=false,deadline=Date.now()+60*60*1000}={}){
+ clearTimeout(updateRefreshTimer);
+ try{
+  const status=await api('/api/update/log');
+  if(status.running || status.restarting){
+   reload=true;
+   if($('operationResult').hidden)tab('install');
+   showManagerUpdate(status);
+  }else if(status.finished){
+   if(reload && status.success){
+    window.location.reload();
+    return;
+   }
+   tab('install');
+   showManagerUpdate(status);
+   return;
+  }else if(!reload){
+   return;
+  }
+ }catch(error){
+  if(!reload)return;
+ }
+ if(Date.now()<deadline){
+  updateRefreshTimer=setTimeout(()=>watchManagerUpdate({reload,deadline}),1500);
+ }else{
+  notify('Update status is unavailable. Reopen the Manager from KDE to check the installed version.',true);
+ }
 }
 async function selectManagerRelease(){
  const epoch=installDraftEpoch;
@@ -716,8 +1209,9 @@ async function triggerSelfUpdate(){
  const currentVer=$('runningVersion')?.textContent||'this release';
  if(!confirm(`Update the installed Manager and all installed components to v${currentVer}?\n\nExisting settings and service paths will be preserved.`))return;
  const result=await api('/api/update/self',{confirmed:true});
- notify(result.message+' Waiting for the updated Manager to restart.');
- awaitUpdatedManager(result.plan?.version||currentVer);
+ tab('install');
+ showManagerUpdate({running:true,output:result.message});
+ void watchManagerUpdate({reload:true});
 }
 if($('selfUpdateNow'))$('selfUpdateNow').onclick=()=>run(triggerSelfUpdate);
 if($('overviewSelfUpdate'))$('overviewSelfUpdate').onclick=()=>run(triggerSelfUpdate);
@@ -725,14 +1219,14 @@ $('chooseManagerUpdate').onclick=()=>$('managerUpdateZip').click();
 $('managerUpdateZip').onchange=()=>run(selectManagerRelease);
 $('applyManagerUpdate').onclick=()=>run(async()=>{
  const prepared=pendingManagerRelease;if(!prepared)throw Error('Select and validate a release ZIP first');
- if(!confirm(`Install release ${prepared.version} and update the Manager and all installed components?\n\nExisting settings and service paths will be preserved. Installation details will appear in Konsole.`))return;
+ if(!confirm(`Install release ${prepared.version} and update the Manager and all installed components?\n\nExisting settings and service paths will be preserved. Follow any prompts in Konsole. The Manager will show the operation log.`))return;
  const result=await api('/api/update/start',{token:prepared.token,confirmed:true});
  $('applyManagerUpdate').disabled=true;pendingManagerRelease=null;
- notify(result.message+' Waiting for the updated Manager to take over this page.');
- awaitUpdatedManager(prepared.version);
+ showManagerUpdate({running:true,output:result.message});
+ void watchManagerUpdate({reload:true});
 });
 
-function screenChoices(){let keys=Object.keys(screens.profiles);$('screenNew').disabled=keys.length>=10;$('screenCapture').disabled=keys.length>=10;$('screenSelect').innerHTML=keys.length?keys.map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join(''):'<option value="">No profiles yet</option>';if(!screens.profiles[curScreen])curScreen=keys[0]||'';$('screenSelect').value=curScreen||''}
+function screenChoices(){let keys=Object.keys(screens.profiles);$('screenNew').disabled=keys.length>=10;$('screenCapture').disabled=keys.length>=10;$('screenSelect').innerHTML=keys.length?keys.map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join(''):'<option value="">No profiles yet</option>';if(!Object.hasOwn(screens.profiles,curScreen))curScreen=keys[0]||'';$('screenSelect').value=curScreen||''}
 function currentDisplay(id){return detectedDisplays.find(d=>d.name===id)}
 function canonicalScreenMode(id,setting){
  const raw=String(setting||''); if(!raw)return '';
@@ -817,38 +1311,43 @@ function readScreen(){if(!screens||!screens.profiles[curScreen])return;screens.p
  }
  document.querySelectorAll('[data-output]').forEach(row=>{const id=row.dataset.output;const p=screens.profiles[curScreen].outputs[id];p.enabled=row.querySelector('[data-f="enabled"]').checked;if(!p.enabled){screens.profiles[curScreen].outputs[id]={enabled:false};return}const v={enabled:true};let raw=row.querySelector('[data-f="mode"]').value.trim();if(raw)v.mode=canonicalScreenMode(id,raw);v.scale=Number(row.querySelector('[data-f="scale"]').value);v.orientation=row.querySelector('[data-f="orientation"]').value;v.position=`${Number(row.querySelector('[data-f="posX"]').value)||0},${Number(row.querySelector('[data-f="posY"]').value)||0}`;v.hdr=row.querySelector('[data-f="hdr"]').checked;v.primary=row.querySelector('[data-f="primary"]').checked;screens.profiles[curScreen].outputs[id]=v;})}
 
-function layoutPreview(){const svg=$('displayLayoutSvg');if(!svg)return;
- const profile=screens?.profiles?.[curScreen];if(!profile){svg.innerHTML='<text x="34" y="120" fill="#94a9c5">Create a display profile to see its layout.</text>';$('displayLayoutDetails').textContent='';return}
- const active=[],inactive=[];for(const [id,d] of Object.entries(profile.outputs)){
- if(!d.enabled){inactive.push(id);continue}
- let mode=currentDisplay(id)?.modes?.find(m=>m.value===d.mode);let resolution=(mode?.resolution||String(d.mode||'')).match(/(\d+)x(\d+)/);
- let w=resolution?Number(resolution[1]):1920,h=resolution?Number(resolution[2]):1080;
- if(d.orientation==='left'||d.orientation==='right') [w,h]=[h,w];w/=Number(d.scale)||1;h/=Number(d.scale)||1;
- let pos=String(d.position||'0,0').split(',');active.push({id,x:Number(pos[0])||0,y:Number(pos[1])||0,w,h,primary:!!d.primary,vertical:h>w})}
- if(!active.length){svg.innerHTML='<text x="34" y="120" fill="#94a9c5">No enabled displays in this profile.</text>';return}
- const minX=Math.min(...active.map(v=>v.x)),minY=Math.min(...active.map(v=>v.y)),maxX=Math.max(...active.map(v=>v.x+v.w)),maxY=Math.max(...active.map(v=>v.y+v.h));
- const scale=Math.min(680/Math.max(1,maxX-minX),185/Math.max(1,maxY-minY)),offsetX=(740-(maxX-minX)*scale)/2,offsetY=(240-(maxY-minY)*scale)/2;
- svg.innerHTML=active.map((d,i)=>{const x=offsetX+(d.x-minX)*scale,y=offsetY+(d.y-minY)*scale,w=d.w*scale,h=d.h*scale;const label=esc(d.id);
- return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="5" fill="${d.primary?'#25567c':'#233b5b'}" stroke="${d.primary?'#92dfdc':'#6593c4'}" stroke-width="3"/><text x="${(x+w/2).toFixed(1)}" y="${(y+h/2).toFixed(1)}" text-anchor="middle" fill="white" font-family="system-ui" font-size="${Math.max(11,Math.min(18,w/Math.max(4,label.length)*1.5))}">${label}</text>`}).join('');
- $('displayLayoutDetails').textContent=(inactive.length?'Disabled: '+inactive.join(', ')+' · ':'')+'Positions show the saved X,Y layout; rectangle size accounts for resolution, orientation and scale.';
+function layoutPreview(){
+ window.BSMDisplayLayout?.render($('displayLayoutSvg'),$('displayLayoutDetails'),
+  screens?.profiles?.[curScreen]?.outputs,detectedDisplays,(id,x,y)=>{
+   const row=[...$('screenOutputs').querySelectorAll('[data-output]')].find(item=>item.dataset.output===id);
+   if(!row)return;
+   row.querySelector('[data-f="posX"]').value=x;
+   row.querySelector('[data-f="posY"]').value=y;
+   changedSections.add('screens');
+   readScreen();
+   layoutPreview();
+  },()=>$('screenSnap').checked);
 }
 
-function displayScreen(){screenChoices();const p=screens.profiles[curScreen];$('screenAlias').textContent=p?`SSH command: ${curScreen.split(/[-_]+/).filter(Boolean).map(x=>x[0].toUpperCase()+x.slice(1)).join('')} · Uniqueness is checked when you save the profile.`:'Profile aliases can be reviewed and edited under Action aliases.';
+function displayScreen(){screenChoices();const p=screens.profiles[curScreen];$('screenAlias').textContent=p?`SSH command: ${curScreen.split(/[-_ ]+/).filter(Boolean).map(x=>x[0].toUpperCase()+x.slice(1)).join('')} · Uniqueness is checked when you save the profile.`:'Profile aliases can be reviewed and edited under Action aliases.';
  for(const id of ['screenDescription','screenRemove','screenAddOutput','screenPreview','screenApply','screenArrangeH','screenArrangeV'])$(id).disabled=!p;
  $('screenOutputChoice').innerHTML=detectedDisplays.length?detectedDisplays.map(d=>`<option value="${esc(d.name)}">${esc(d.name)} (${esc(d.currentMode||'connected')})</option>`).join(''):'<option value="">No detected displays</option>';
  renderAudioControls(p);
  if(!p){$('screenDescription').value='';$('screenOutputs').innerHTML='<div class="empty">No profiles created. Click <strong>Capture current layout</strong> to start from KDE settings, or use <strong>New profile</strong>.</div>';layoutPreview();return;}
  $('screenDescription').value=p.description||'';
- $('screenOutputs').innerHTML=Object.entries(p.outputs).map(([k,v])=>{let pos=(v.position||'0,0').split(',');let d=currentDisplay(k);return `<div class="display-detail" data-output="${esc(k)}"><div class="topline"><strong>${esc(k)} ${d?'· connected':'· not currently detected'}</strong><button class="btn tiny ghost" data-del-output="${esc(k)}">Remove</button></div>
- <div class="displayitem"><label class="check"><input data-f="enabled" type="checkbox" ${v.enabled?'checked':''}> Enabled</label><label class="check"><input data-f="primary" type="checkbox" ${v.primary?'checked':''}> Primary</label><label class="check"><input data-f="hdr" type="checkbox" ${v.hdr?'checked':''}> HDR</label><div class="field"><label>Rotation</label><select data-f="orientation">${['normal','left','right','inverted'].map(x=>`<option ${x===(v.orientation||'normal')?'selected':''} value="${x}">${x}</option>`).join('')}</select></div>
- <div class="field wide"><label>Resolution and refresh rate</label><select data-f="mode">${screenOptions(k,v.mode)}</select></div><div class="field"><label>Scale</label><select data-f="scale">${scaleOptions(v.scale)}</select></div><div class="field"><label>Horizontal position</label><input data-f="posX" type="number" step="10" value="${Number(pos[0])||0}"></div><div class="field"><label>Vertical position</label><input data-f="posY" type="number" step="10" value="${Number(pos[1])||0}"></div></div></div>`}).join('')||'<div class="empty">This profile has no displays. Add a detected display from the list below.</div>';
- document.querySelectorAll('[data-del-output]').forEach(b=>b.onclick=()=>{readScreen();delete screens.profiles[curScreen].outputs[b.dataset.delOutput];displayScreen()});document.querySelectorAll('[data-output] input,[data-output] select').forEach(el=>el.addEventListener('input',()=>{readScreen();layoutPreview()}));layoutPreview();}
+ $('screenOutputs').innerHTML=Object.entries(p.outputs).map(([k,v])=>{let d=currentDisplay(k);let pos=(v.position||d?.position||'0,0').split(',');return `<div class="display-detail" data-output="${esc(k)}"><div class="topline"><strong>${esc(k)} ${d?'· connected':'· not currently detected'}</strong><button class="btn tiny ghost" data-del-output="${esc(k)}">Remove</button></div>
+ <div class="displayitem"><label class="check"><input data-f="enabled" type="checkbox" ${v.enabled?'checked':''}> Enabled</label><label class="check"><input data-f="primary" type="checkbox" ${v.primary?'checked':''}> Primary</label><label class="check"><input data-f="hdr" type="checkbox" ${v.hdr?'checked':''}> HDR</label><div class="field"><label>Rotation</label><select data-f="orientation">${['normal','left','right','inverted'].map(x=>`<option ${x===(v.orientation||d?.orientation||'normal')?'selected':''} value="${x}">${x}</option>`).join('')}</select></div>
+ <div class="field wide"><label>Resolution and refresh rate</label><select data-f="mode">${screenOptions(k,v.mode)}</select></div><div class="field"><label>Scale</label><select data-f="scale">${scaleOptions(v.scale??d?.scale)}</select></div><div class="field"><label>Horizontal position</label><input data-f="posX" type="number" step="1" value="${Number(pos[0])||0}"></div><div class="field"><label>Vertical position</label><input data-f="posY" type="number" step="1" value="${Number(pos[1])||0}"></div></div></div>`}).join('')||'<div class="empty">This profile has no displays. Add a detected display from the list below.</div>';
+ document.querySelectorAll('[data-del-output]').forEach(b=>b.onclick=()=>{readScreen();delete screens.profiles[curScreen].outputs[b.dataset.delOutput];displayScreen()});document.querySelectorAll('[data-output] input,[data-output] select').forEach(el=>el.addEventListener('input',()=>{
+ if(el.dataset.f==='primary'&&el.checked){
+  $('screenOutputs').querySelectorAll('[data-f="primary"]').forEach(item=>{if(item!==el)item.checked=false;});
+ }
+ readScreen();layoutPreview();
+}));layoutPreview();}
 async function loadDetectedAudio(){try{detectedAudio=await api('/api/screens/audio')}catch(_){detectedAudio={available:false,outputs:[],current:null}}if(screens)renderAudioControls(screens.profiles[curScreen]);return detectedAudio}
-async function loadDetected(){let r=await api('/api/screens/detect');detectedDisplays=r.displays||[];$('displayDiscovery').innerHTML=`<p>${esc(r.message)}</p>`+(detectedDisplays.length?`<div class="display-detected">${detectedDisplays.map(d=>`<div class="display-token"><strong>${esc(d.name)}</strong><div>${esc(d.currentMode||'No mode')} · ${d.modes.length} modes · ${d.enabled?'enabled':'disabled'}</div></div>`).join('')}</div>`:'');if(screens)displayScreen();return r}
-async function loadScreens(){const r=await api('/api/screens');if(r.recoveredModes?.length)notify('Updated outdated display modes to the active monitor settings. Review the profiles before applying.');screens=r.doc;curScreen=curScreen&&screens.profiles[curScreen]?curScreen:Object.keys(screens.profiles)[0]||'';await Promise.all([loadDetected(),loadDetectedAudio()]);displayScreen()}
-function sanitizeName(v){return (v||'').trim().toLowerCase().replace(/[^a-z0-9_-]+/g,'-').replace(/^-+/, '').slice(0,40)}
+async function loadDetected(refreshEditor=true){let r=await api('/api/screens/detect');detectedDisplays=r.displays||[];$('displayDiscovery').innerHTML=`<p>${esc(r.message)}</p>`+(detectedDisplays.length?`<div class="display-detected">${detectedDisplays.map(d=>`<div class="display-token"><strong>${esc(d.name)}</strong><div>${esc(d.currentMode||'No mode')} · ${d.modes.length} modes · ${d.enabled?'enabled':'disabled'}</div></div>`).join('')}</div>`:'');if(screens&&refreshEditor&&currentTab==='screens'){readScreen();displayScreen()}return r}
+async function loadScreens(){const r=await api('/api/screens');if(r.recoveredModes?.length)notify('Updated outdated display modes to the active monitor settings. Review the profiles before applying.');screens=r.doc;screenBaseline=JSON.parse(JSON.stringify(r.doc));curScreen=Object.hasOwn(screens.profiles,curScreen)?curScreen:Object.keys(screens.profiles)[0]||'';await Promise.all([loadDetected(false),loadDetectedAudio()]);if(currentTab==='screens')displayScreen()}
+function validNewProfile(name){
+ return name.trim()===name&&/^[A-Za-z](?:[A-Za-z0-9 _-]{0,39}[A-Za-z0-9_-])?$/.test(name)&&
+   !Object.keys(screens.profiles).some(saved=>saved.toLowerCase()===name.toLowerCase());
+}
 function fromLive(d){return {enabled:d.enabled, ...(d.enabled?{mode:d.currentMode,position:d.position,scale:d.scale,orientation:d.orientation,hdr:d.hdr,primary:d.primary}:{})}}
-function uniqueProfile(prefix){let i=1,n=prefix;while(screens.profiles[n])n=prefix+'-'+(++i);return n}
+function uniqueProfile(prefix){let i=1,n=prefix;while(!validNewProfile(n))n=prefix+'-'+(++i);return n}
 $('screenSelect').onchange=()=>{readScreen();curScreen=$('screenSelect').value;displayScreen()};
 if($('screenAudioMode'))$('screenAudioMode').onchange=()=>{readScreen();renderAudioControls(screens?.profiles?.[curScreen])};
 if($('screenAudioDevice'))$('screenAudioDevice').onchange=()=>{readScreen();renderAudioControls(screens?.profiles?.[curScreen])};
@@ -856,16 +1355,29 @@ if($('screenAudioMoveStreams'))$('screenAudioMoveStreams').onchange=()=>{readScr
 if($('screenAudioRefresh'))$('screenAudioRefresh').onclick=()=>run(async()=>{readScreen();const inv=await loadDetectedAudio();notify(inv.available?inv.message:'Audio daemon unavailable.',!inv.available)});
 if($('screenAudioCapture'))$('screenAudioCapture').onclick=()=>run(async()=>{readScreen();if(!screens?.profiles?.[curScreen])throw Error('Select a display profile first.');const inv=await loadDetectedAudio();if(!inv.available||!inv.current?.target)throw Error('No active audio output detected on this PC.');const curMode=$('screenAudioMode').value;screens.profiles[curScreen].audio={mode:curMode==='device'?'device':'auto',move_streams:$('screenAudioMoveStreams').checked,target:JSON.parse(JSON.stringify(inv.current.target))};displayScreen();notify('Captured active audio output: '+inv.current.label+'. Click Save profiles to keep it.')});
 if($('screenAudioTest'))$('screenAudioTest').onclick=()=>run(async()=>{readScreen();if(!screens?.profiles?.[curScreen])throw Error('Select a display profile first.');const r=await api('/api/screens/audio/test',{name:curScreen,doc:screens});output('screenLog',r.message);notify(r.message,r.status==='warning'||r.status==='unavailable')});
-$('screenNew').onclick=()=>run(async()=>{readScreen();if(Object.keys(screens.profiles).length>=10)throw Error('Maximum 10 display profiles.');let name=prompt('Choose a short profile name:',uniqueProfile('my-layout'));if(!name)return;name=sanitizeName(name);if(!/^[a-z][a-z0-9_-]{0,40}$/.test(name)||screens.profiles[name])throw Error('Invalid or duplicate profile name');screens.profiles[name]={description:'',outputs:{},audio:{mode:'auto',move_streams:true}};curScreen=name;displayScreen()});
-$('screenCapture').onclick=()=>run(async()=>{readScreen();if(Object.keys(screens.profiles).length>=10)throw Error('Maximum 10 display profiles.');if(!detectedDisplays.length)await loadDetected();if(!detectedDisplays.length)throw Error('No connected KDE displays. Open this manager in Plasma and refresh.');const inv=await loadDetectedAudio();let name=prompt('Name for the captured KDE layout:',uniqueProfile('current-layout'));if(!name)return;name=sanitizeName(name);if(!/^[a-z][a-z0-9_-]{0,40}$/.test(name)||screens.profiles[name])throw Error('Invalid or duplicate profile name');const audioCfg={mode:'auto',move_streams:true};if(inv.available&&inv.current?.target)audioCfg.target=JSON.parse(JSON.stringify(inv.current.target));screens.profiles[name]={description:'Captured from KDE Plasma',outputs:Object.fromEntries(detectedDisplays.map(d=>[d.name,fromLive(d)])),audio:audioCfg};curScreen=name;displayScreen();notify(audioCfg.target?`Current KDE layout and audio (${audioCfg.target.label||audioCfg.target.sink_name}) captured. Click Save profiles to keep them.`:'Current KDE layout captured (Automatic display audio). Click Save profiles to keep it.')});
-$('screenRemove').onclick=()=>run(async()=>{readScreen();if(!confirm(`Remove profile "${curScreen}" from this editor? Save to persist.`))return;delete screens.profiles[curScreen];curScreen=Object.keys(screens.profiles)[0]||'';displayScreen()});
-$('screenAddOutput').onclick=()=>run(async()=>{readScreen();let name=$('screenOutputChoice').value;if(!name)throw Error('Refresh detected displays from KDE first.');if(screens.profiles[curScreen].outputs[name])throw Error('That display is already in the profile.');let d=currentDisplay(name);screens.profiles[curScreen].outputs[name]={...fromLive(d),position:'0,0'};if(!d.enabled)screens.profiles[curScreen].outputs[name]={enabled:true,mode:d.currentMode,scale:d.scale,orientation:d.orientation,position:'0,0',hdr:d.hdr,primary:false};displayScreen()});
-function arrangeScreens(vertical){readScreen();let out=screens?.profiles[curScreen]?.outputs||{},offset=0;Object.entries(out).filter(([_,v])=>v.enabled).forEach(([k,v],i)=>{v.position=vertical?`0,${offset}`:`${offset},0`;let chosen=v.mode||currentDisplay(k)?.currentMode||'';let selectedMode=currentDisplay(k)?.modes?.find(m=>m.value===chosen);let mode=(selectedMode?.resolution||chosen||'1920x1080@60').match(/^(\d+)x(\d+)/);if(!mode)throw Error('Choose a supported resolution for each display first.');let [w,h]=[Number(mode[1]),Number(mode[2])];if(['left','right'].includes(v.orientation)) [w,h]=[h,w];offset+=Math.round((vertical?h:w)/(Number(v.scale)||1));});displayScreen();notify('Positions arranged in the editor. Save to keep the layout. No changes applied yet.')}
+$('screenNew').onclick=()=>run(async()=>{readScreen();if(Object.keys(screens.profiles).length>=10)throw Error('Maximum 10 display profiles.');let name=prompt('Choose a short profile name:',uniqueProfile('my-layout'));if(!name)return;if(!validNewProfile(name))throw Error('Invalid or duplicate profile name');screens.profiles[name]={description:'',outputs:{},audio:{mode:'auto',move_streams:true}};curScreen=name;changedSections.add('screens');displayScreen()});
+$('screenCapture').onclick=()=>run(async()=>{readScreen();if(Object.keys(screens.profiles).length>=10)throw Error('Maximum 10 display profiles.');if(!detectedDisplays.length)await loadDetected();if(!detectedDisplays.length)throw Error('No connected KDE displays. Open this manager in Plasma and refresh.');const inv=await loadDetectedAudio();let name=prompt('Name for the captured KDE layout:',uniqueProfile('current-layout'));if(!name)return;if(!validNewProfile(name))throw Error('Invalid or duplicate profile name');const audioCfg={mode:'auto',move_streams:true};if(inv.available&&inv.current?.target)audioCfg.target=JSON.parse(JSON.stringify(inv.current.target));screens.profiles[name]={description:'Captured from KDE Plasma',outputs:Object.fromEntries(detectedDisplays.map(d=>[d.name,fromLive(d)])),audio:audioCfg};curScreen=name;changedSections.add('screens');displayScreen();notify(audioCfg.target?`Current KDE layout and audio (${audioCfg.target.label||audioCfg.target.sink_name}) captured. Click Save profiles to keep them.`:'Current KDE layout captured (Automatic display audio). Click Save profiles to keep it.')});
+$('screenRemove').onclick=()=>run(async()=>{readScreen();if(!confirm(`Remove profile "${curScreen}" from this editor? Save to persist.`))return;delete screens.profiles[curScreen];changedSections.add('screens');curScreen=Object.keys(screens.profiles)[0]||'';displayScreen()});
+$('screenAddOutput').onclick=()=>run(async()=>{readScreen();let name=$('screenOutputChoice').value;if(!name)throw Error('Refresh detected displays from KDE first.');if(screens.profiles[curScreen].outputs[name])throw Error('That display is already in the profile.');let d=currentDisplay(name);screens.profiles[curScreen].outputs[name]={...fromLive(d),position:'0,0'};if(!d.enabled)screens.profiles[curScreen].outputs[name]={enabled:true,mode:d.currentMode,scale:d.scale,orientation:d.orientation,position:'0,0',hdr:d.hdr,primary:false};changedSections.add('screens');displayScreen()});
+function arrangeScreens(vertical){
+ readScreen();
+ const outputs=screens?.profiles[curScreen]?.outputs||{};
+ let offset=0;
+ for(const [id,output] of Object.entries(outputs)){
+  if(!output.enabled)continue;
+  const geometry=window.BSMDisplayLayout.geometry(id,output,currentDisplay(id));
+  output.position=vertical?'0,'+offset:offset+',0';
+  offset+=vertical?geometry.h:geometry.w;
+ }
+ changedSections.add('screens');
+ displayScreen();
+ notify('Positions arranged in the editor. Save to keep the layout.');
+}
 $('screenArrangeH').onclick=()=>run(async()=>arrangeScreens(false));
 $('screenArrangeV').onclick=()=>run(async()=>arrangeScreens(true));
-$('screenSave').onclick=()=>run(async()=>{readScreen();let r=await api('/api/screens/save',{doc:screens});notify(r.message);await loadScreens();await loadSshCatalog()});
+$('screenSave').onclick=()=>run(async()=>{readScreen();let r=await api('/api/screens/save',{doc:screens,baseline:screenBaseline});changedSections.delete('screens');notify(r.message);await loadScreens();await loadSshCatalog()});
 $('screenPreview').onclick=()=>run(async()=>{readScreen();let r=await api('/api/screens/preview',{name:curScreen,doc:screens});output('screenLog',r.command);notify('Preview generated. No profile saved or applied.')});
-$('screenApply').onclick=()=>run(async()=>{readScreen();let preview=await api('/api/screens/preview',{name:curScreen,doc:screens});output('screenLog',preview.command);if(!confirm(`Apply display profile "${curScreen}" now? This can disable or rearrange screens.\n\n${preview.command}`))return;await api('/api/screens/save',{doc:screens});let r=await api('/api/screens/apply',{name:curScreen,confirmed:true});output('screenLog',r.message||'Command executed');notify(r.exit===0?'Display profile applied.':'Display command returned an error.',r.exit!==0)});
+$('screenApply').onclick=()=>run(async()=>{readScreen();let preview=await api('/api/screens/preview',{name:curScreen,doc:screens});output('screenLog',preview.command);if(!confirm(`Apply display profile "${curScreen}" now? This can disable or rearrange screens.\n\n${preview.command}`))return;const saved=await api('/api/screens/save',{doc:screens,baseline:screenBaseline});screenBaseline=saved.doc;changedSections.delete('screens');let r=await api('/api/screens/apply',{name:curScreen,confirmed:true});output('screenLog',r.message||'Command executed');notify(r.exit===0?'Display profile applied.':'Display command returned an error.',r.exit!==0)});
 $('screenStatus').onclick=()=>run(async()=>{let r=await loadDetected();output('screenStatusLog',r.available?'Connected outputs and resolution lists refreshed.':r.message)});
 async function loadAliasData(){aliasRegistry=await api('/api/aliases')}
 function aliasTargets(){return aliasRegistry?.targets||[]}
@@ -921,7 +1433,7 @@ $('aliasSave').onclick=()=>run(async()=>{
   if(taken.has(name.toLowerCase())||byTarget.has(target))throw Error('Each action can have only one unique alias.');
   taken.add(name.toLowerCase());byTarget.add(target);
  }
- const r=await api('/api/aliases/save',{doc:prefs});aliasRegistry=r;renderAliases();notify(r.message);
+ const r=await api('/api/aliases/save',{doc:prefs});changedSections.delete('aliases');aliasRegistry=r;renderAliases();notify(r.message);
 });
 $('aliasRestoreDefaults').onclick=()=>run(async()=>{if(!confirm('Restore default action aliases? Customized alias names and unassigned optional aliases will be removed. If a mapping needs a custom alias, you will be asked to reassign it first. Controller and keyboard mappings will not be changed.'))return;const r=await api('/api/aliases/defaults',{confirmed:true});await loadAliases();notify(r.message)});
 const STEAM_BTNS=['QAM','L4','L5','R4','R5','LB','RB','LT','RT','L3','R3','VIEW','MENU','A','B','X','Y','DPAD_UP','DPAD_DOWN','DPAD_LEFT','DPAD_RIGHT'];
@@ -983,7 +1495,7 @@ function renderController(openIndex=-1){
  $('controllerRows').innerHTML=controller.bindings.map((b,i)=>`<details class="controller-card" data-crow="${i}" ${i===openIndex?'open':''}><summary><span class="controller-summary"><strong>${esc(b.name||b.action)}</strong><small>${esc(displayButtons(b.buttons))} · <span data-shortcut-action>${esc(actionLabel(b.action))}</span>${b.enabled===false?' · Disabled':''}</small></span></summary><div class="controller-card-body"><div class="controller-edit-grid"><div class="field"><label>Shortcut name</label><input data-f="name" maxlength="70" value="${esc(b.name??b.action)}"></div><div class="field"><label>Action</label><select data-f="action">${unavailableActionOption(b.action,opts)}${opts.map(id=>`<option value="${esc(id)}" ${id===b.action?'selected':''}>${esc(actionLabel(id))}</option>`).join('')}</select></div></div><div class="field"><label>Button combination</label><div class="controller-button-slots">${[0,1,2].map(slot=>`<label><small>Button ${slot+1}${slot===2?' (optional)':''}</small><select data-button-slot="${slot}">${controllerButtonOptions(buttons,b.buttons[slot]||'',slot===2)}</select></label>`).join('')}</div></div><div class="controller-edit-grid"><div class="field"><label>Hold time (ms)</label><input data-f="hold_ms" type="number" min="100" max="15000" value="${b.hold_ms}"></div><div class="field"><label>Cooldown (ms)</label><input data-f="cooldown_ms" type="number" min="0" max="60000" value="${b.cooldown_ms??0}"></div></div><div class="controls"><label><input data-f="enabled" type="checkbox" ${b.enabled!==false?'checked':''}> Enabled</label><button class="btn tiny warning" data-cdel="${i}">Delete shortcut</button></div></div></details>`).join('');
  document.querySelectorAll('[data-crow]').forEach((row,i)=>wireShortcutName(row,controller.bindings[i]));
  document.querySelectorAll('[data-cdel]').forEach(el=>el.onclick=()=>{
-   readController();const idx=Number(el.dataset.cdel);controller.bindings.splice(idx,1);
+   readController();const idx=Number(el.dataset.cdel);controller.bindings.splice(idx,1);changedSections.add('controllers');
    renderController(-1);
  });
  document.querySelectorAll('[data-crow] [data-f="action"]').forEach(sel=>sel.onchange=()=>{
@@ -1010,8 +1522,29 @@ function readController(){if(!controller)return;controller.bindings=[...document
    action:get('action').value,hold_ms:Number(get('hold_ms').value),
    cooldown_ms:Number(get('cooldown_ms').value),enabled:get('enabled').checked});
  });}
+$('wakeGameMode').onchange=event=>run(async()=>{
+ const control=event.target,enabled=control.checked;
+ if(wakeLoading||wakeBusy){control.checked=!enabled;return;}
+ if(enabled&&!confirm('An identified controller wake can end the Plasma session, even when Plasma is locked, and request Game Mode through Bazzite. Open apps and unsaved work may be lost. Enable this option?')){
+  control.checked=false;return;
+ }
+ control.disabled=true;
+ try{
+  await api('/api/controller/wake/session',{enabled,confirmed:true});
+  await loadWakeDevices();
+ }
+ catch(error){control.checked=!enabled;control.disabled=false;throw error;}
+});
 let wakeBusy=false,wakeLoading=false;
 function renderWakeDevices(payload){
+ const setting=payload.sessionSwitch;
+ $('wakeGameMode').checked=Boolean(setting?.enabled);
+ $('wakeGameMode').disabled=!setting?.enabled&&!setting?.available;
+ $('wakeGameModeStatus').textContent=setting?.available?
+  'Use the Game Mode switches below to choose which controllers can switch sessions after a verified wake.':
+  'Requires controller support, Desktop / Game Mode Switch and kernel wake reporting.';
+ if(setting?.last)$('wakeGameModeStatus').textContent+=' '+setting.last;
+
  const modes=payload.sleep.modes.length?payload.sleep.modes:payload.sleep.states;
  $('wakeSleep').textContent=modes.length?'Kernel suspend modes: '+modes.join(', ')+
   (payload.sleep.active?' · Selected memory sleep mode: '+payload.sleep.active:''):'';
@@ -1021,7 +1554,7 @@ function renderWakeDevices(payload){
  $('wakeAdapters').hidden=!payload.adapters.length;
  $('wakeAdapterRows').innerHTML=payload.adapters.map(adapter=>{
   const enable=adapter.canEnable?'<button class="btn tiny" type="button" data-adapter-enable="'+esc(adapter.id)+
-   '">Enable Adapter Wake</button>':'';
+   '">'+(adapter.id.startsWith('hub-')?'Enable Shared USB Wake':'Enable Adapter Wake')+'</button>':'';
   const restore=adapter.canRestore?'<button class="btn tiny" type="button" data-adapter-restore="'+esc(adapter.id)+
    '">Restore Previous Setting</button>':'';
   return '<article class="wake-device"><div><strong>'+esc(adapter.name)+'</strong><p class="mini-note">'+
@@ -1032,14 +1565,28 @@ function renderWakeDevices(payload){
   const details=[device.connection,device.location,!device.present?'Unavailable':device.connected===false?'Disconnected':'']
    .filter(Boolean).join(' · ');
   const names=device.names.length?'<p class="mini-note">Detected inputs: '+device.names.map(esc).join(', ')+'</p>':'';
-  const test=device.state==='Enabled'&&!device.wakeVerified?'<p class="mini-note">Wake has not been tested by the Manager.</p>':'';
+  const gameModeResult={disabled:'Game Mode disabled',skipped:'Game Mode skipped',failed:'Game Mode switch failed',
+   requested:'Game Mode requested',confirmed:'Game Mode confirmed'}[device.lastWake?.gameMode];
+  const observed=device.wakeVerified?'<p class="mini-note">Last verified wake · '+
+   esc(new Date(device.lastWake.observed*1000).toLocaleString())+' · '+esc(gameModeResult||'')+'</p>':'';
+  const testStatus={pending:'Test ready. Suspend the PC and wake it with this controller, then refresh.',
+   unverified:'The last test did not identify this controller as the wake source.'}[device.testStatus];
+  const test=testStatus?'<p class="mini-note">'+esc(testStatus)+'</p>':'';
+  const verify=device.canTest&&setting?.canTest?'<button class="btn tiny" type="button" data-wake-test="'+esc(device.id)+
+   '"'+(device.testStatus==='pending'?' disabled':'')+'>Verify wake</button>':'';
+  const gameMode=device.present&&setting?.enabled?'<label><input type="checkbox" role="switch" aria-label="Game Mode after wake from '+
+   esc(device.name)+'" data-wake-session="'+esc(device.id)+'"'+(device.gameModeEnabled?' checked':'')+'> Game Mode after wake</label>':'';
+  const hub=payload.adapters.find(adapter=>adapter.id===device.hub);
+  const enableHub=hub?.canEnable?'<button class="btn tiny" type="button" data-wake-hub="'+esc(hub.id)+
+   '">Enable wake via USB hub</button>':'';
   const toggle=device.canToggle?'<label><input type="checkbox" role="switch" aria-label="Enable wake for '+esc(device.name)+
    '" data-wake-toggle="'+esc(device.id)+'"'+(device.enabled?' checked':'')+'> Enable wake</label>':'';
   const restore=device.canRestore?'<button class="btn tiny" type="button" data-wake-restore="'+esc(device.id)+
    '">Restore Previous Setting</button>':'';
   return '<article class="wake-device"><div><strong>'+esc(device.name)+'</strong><p class="mini-note">'+esc(details)+
-   '</p>'+names+'<p class="mini-note">'+esc(device.diagnostic)+'</p>'+test+'</div><div class="controls"><span class="chip">'+
-   esc(device.state)+'</span>'+toggle+restore+'</div></article>';
+   '</p>'+names+'<p class="mini-note">'+esc(device.diagnostic)+'</p>'+observed+test+
+   '</div><div class="controls"><span class="chip">'+esc(device.state)+'</span>'+
+   toggle+restore+enableHub+gameMode+verify+'</div></article>';
  }).join('')||'<p class="mini-note">No controllers detected. Pair a Bluetooth controller or connect a USB device, then refresh.</p>';
 }
 async function loadWakeDevices(){
@@ -1074,6 +1621,13 @@ $('controllerWake').ontoggle=()=>{
 $('wakeRefresh').onclick=()=>run(loadWakeDevices);
 $('wakeInstallDependencies').onclick=()=>run(()=>runWakeOperation('/api/controller/wake/dependencies',{}));
 $('wakeDevices').onchange=event=>{
+ const session=event.target.dataset.wakeSession;
+ if(session){
+  const enabled=event.target.checked;
+  event.target.checked=!enabled;
+  run(()=>runWakeOperation('/api/controller/wake/device',{id:session,action:'session',enabled}));
+  return;
+ }
  const id=event.target.dataset.wakeToggle;
  if(!id)return;
  const action=event.target.checked?'enable':'disable';
@@ -1081,19 +1635,26 @@ $('wakeDevices').onchange=event=>{
  run(()=>runWakeOperation('/api/controller/wake',{id,action}));
 };
 $('wakeDevices').onclick=event=>{
- const id=event.target.dataset.wakeRestore;
- if(id)run(()=>runWakeOperation('/api/controller/wake',{id,action:'restore'}));
+ const {wakeRestore,wakeTest,wakeHub}=event.target.dataset;
+ if(wakeRestore)run(()=>runWakeOperation('/api/controller/wake',{id:wakeRestore,action:'restore'}));
+ if(wakeTest)run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeTest,action:'test'}));
+ if(wakeHub)enableSharedWake(wakeHub);
 };
+function enableSharedWake(id){
+ const message=id.startsWith('hub-')?
+  'Enable wake on this shared USB hub? Other devices on the hub may also be able to wake the PC.':
+  'Enable wake on this Bluetooth adapter? Any paired device that BlueZ allows to wake the PC may then wake it.';
+ if(confirm(message))run(()=>runWakeOperation('/api/controller/wake',{id,action:'enable',confirmed:true}));
+}
 $('wakeAdapterRows').onclick=event=>{
  const {adapterEnable,adapterRestore}=event.target.dataset;
  if(adapterEnable){
-  if(!confirm('Enable wake on this Bluetooth adapter? Any paired device that BlueZ allows to wake the PC may then wake it.'))return;
-  run(()=>runWakeOperation('/api/controller/wake',{id:adapterEnable,action:'enable',confirmed:true}));
+  enableSharedWake(adapterEnable);
  }else if(adapterRestore){
   run(()=>runWakeOperation('/api/controller/wake',{id:adapterRestore,action:'restore'}));
  }
 };
-async function loadController(){await loadAliasData();const which=$('controllerSelect').value;const data=await api('/api/controllers?which='+encodeURIComponent(which));if(which!==$('controllerSelect').value)return;controllerKind=which;controller=data;renderController();await loadControllerReference(which)}
+async function loadController(){await loadAliasData();const which=$('controllerSelect').value;const data=await api('/api/controllers?which='+encodeURIComponent(which));if(which!==$('controllerSelect').value)return;controllerKind=which;controller=data;$('controllerSync').checked=data.syncControllers!==false;renderController();await loadControllerReference(which)}
 async function loadControllerReference(which){
  $('controllerPreviewTitle').textContent=controllerTitle(which)+' — saved mappings';
  $('controllerSinglePreview').innerHTML='<p class="mini-note">Loading saved mappings…</p>';
@@ -1103,7 +1664,13 @@ async function loadControllerReference(which){
  $('controllerSinglePreview').innerHTML=section?referenceSectionHTML(section):'<p class="mini-note">No saved mappings available.</p>';
 }
 function controllerTitle(which){return ({steam:'Steam Controller',dualsense:'DualSense',dualshock4:'DualShock 4',xbox:'Xbox'})[which]||which;}
-$('controllerSelect').onchange=()=>run(loadController);
+$('controllerSelect').onchange=()=>run(async()=>{
+ if(changedSections.has('controllers')&&!confirm('Discard unsaved controller changes?')){
+  $('controllerSelect').value=controllerKind;return;
+ }
+ changedSections.delete('controllers');
+ await loadController();
+});
 $('controllerPreferred').onchange=()=>run(async()=>{const which=$('controllerPreferred').value;const result=await api('/api/controller/preference',{which});preferredController=which;const order=result.controllerOrder;reorderControllerSelect($('controllerSelect'),order);reorderControllerSelect($('controllerPreferred'),order);notify('Preferred controller saved. It will appear first in KDE, LAN Web, Decky and PDF.');});
 $('controllerAdd').onclick=()=>run(async()=>{
  const defaultAction=aliasOptions()[0];
@@ -1120,14 +1687,14 @@ $('controllerAdd').onclick=()=>run(async()=>{
  const binding={name:suggestedShortcutName(defaultAction),buttons:chosen,action:defaultAction.id,
    hold_ms:Math.max(1800,minHoldForAction(defaultAction.id)),cooldown_ms:1500,enabled:true};
  autoNamedShortcuts.add(binding);
- controller.bindings.push(binding);
+ controller.bindings.push(binding);changedSections.add('controllers');
  renderController(controller.bindings.length-1);
 });
-$('controllerSave').onclick=()=>run(async()=>{readController();let r=await api('/api/controller/save',{which:controllerKind,bindings:controller.bindings,sync:$('controllerSync').checked});notify(r.message);await loadController()});
+$('controllerSave').onclick=()=>run(async()=>{readController();let r=await api('/api/controller/save',{which:controllerKind,bindings:controller.bindings,sync:$('controllerSync').checked});changedSections.delete('controllers');notify(r.message);await loadController()});
 $('controllerRestoreDefaults').onclick=()=>run(async()=>{if(!confirm('Restore the default mappings for Steam Controller, DualSense, DualShock 4 and Xbox? All currently saved controller mappings will be replaced. Keyboard shortcuts, aliases and custom actions will be kept.'))return;const r=await api('/api/controller/defaults',{confirmed:true});await loadController();notify(r.message)});
 $('controllerTest').onclick=()=>run(async()=>{const which='universal';let r=await api('/api/controller/test',{which,seconds:Number($('testSeconds').value)});notify(r.message)});
 function keyOptions(selected){let keys='ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');for(let i=1;i<=12;i++)keys.push('F'+i);return keys.map(k=>`<option ${k===selected?'selected':''}>${k}</option>`).join('')}
-function renderKeyboard(){let actionOptions=aliasOptions().map(x=>x.id);$('keyboardRows').innerHTML=keyboard.bindings.map((b,i)=>`<div class="rowcard" data-krow="${i}"><div class="topline"><input class="keyboard-name" data-f="name" aria-label="Shortcut name" maxlength="70" value="${esc(b.name??b.id??'Shortcut')}" placeholder="Shortcut name"><button class="btn tiny warning" data-kdel="${i}">Remove</button></div><div class="grid"><div class="field"><label>Key</label><select data-f="key">${keyOptions(b.key)}</select></div><div class="field"><label>Action</label><select data-f="action">${unavailableActionOption(b.action,actionOptions)}${actionOptions.map(a=>`<option value="${esc(a)}" ${a===b.action?'selected':''}>${esc(actionLabel(a))}</option>`).join('')}</select></div><label><input data-f="enabled" type="checkbox" ${b.enabled!==false?'checked':''}> Enabled</label></div><div class="check-row">${['CTRL','ALT','SHIFT'].map(m=>`<label><input data-mod="${m}" type="checkbox" ${b.modifiers.includes(m)?'checked':''}> ${m==='CTRL'?'Ctrl':m==='ALT'?'Alt':'Shift'}</label>`).join('')}</div></div>`).join('');document.querySelectorAll('[data-krow]').forEach((row,i)=>wireShortcutName(row,keyboard.bindings[i]));document.querySelectorAll('[data-kdel]').forEach(b=>b.onclick=()=>{readKeyboard();keyboard.bindings.splice(Number(b.dataset.kdel),1);renderKeyboard()})}
+function renderKeyboard(){let actionOptions=aliasOptions().map(x=>x.id);$('keyboardRows').innerHTML=keyboard.bindings.map((b,i)=>`<div class="rowcard" data-krow="${i}"><div class="topline"><input class="keyboard-name" data-f="name" aria-label="Shortcut name" maxlength="70" value="${esc(b.name??b.id??'Shortcut')}" placeholder="Shortcut name"><button class="btn tiny warning" data-kdel="${i}">Remove</button></div><div class="grid"><div class="field"><label>Key</label><select data-f="key">${keyOptions(b.key)}</select></div><div class="field"><label>Action</label><select data-f="action">${unavailableActionOption(b.action,actionOptions)}${actionOptions.map(a=>`<option value="${esc(a)}" ${a===b.action?'selected':''}>${esc(actionLabel(a))}</option>`).join('')}</select></div><label><input data-f="enabled" type="checkbox" ${b.enabled!==false?'checked':''}> Enabled</label></div><div class="check-row">${['CTRL','ALT','SHIFT'].map(m=>`<label><input data-mod="${m}" type="checkbox" ${b.modifiers.includes(m)?'checked':''}> ${m==='CTRL'?'Ctrl':m==='ALT'?'Alt':'Shift'}</label>`).join('')}</div></div>`).join('');document.querySelectorAll('[data-krow]').forEach((row,i)=>wireShortcutName(row,keyboard.bindings[i]));document.querySelectorAll('[data-kdel]').forEach(b=>b.onclick=()=>{readKeyboard();changedSections.add('keyboard');keyboard.bindings.splice(Number(b.dataset.kdel),1);renderKeyboard()})}
 function readKeyboard(){if(!keyboard)return;keyboard.bindings=[...document.querySelectorAll('[data-krow]')].map((r,i)=>Object.assign(keyboard.bindings[i],{name:r.querySelector('[data-f="name"]').value.trim(),key:r.querySelector('[data-f="key"]').value,action:r.querySelector('[data-f="action"]').value,enabled:r.querySelector('[data-f="enabled"]').checked,modifiers:[...r.querySelectorAll('[data-mod]')].filter(e=>e.checked).map(e=>e.dataset.mod)}))}
 async function loadKeyboard(){await loadAliasData();screens=(await api('/api/screens')).doc;customRegistry=await api('/api/actions');const r=await api('/api/hotkeys');keyboard=r.hotkeys;renderKeyboard();renderConflicts(r.conflicts)}
 function renderConflicts(xs){$('keyboardConflict').innerHTML=xs.length?`<div class="alertbox">Potential conflicts found in your KDE shortcut configuration:<ul>${xs.map(x=>`<li>${esc(x.combination)}: ${esc(x.line)}</li>`).join('')}</ul></div>`:'<p class="mini-note">No matching entries found in your local KDE shortcuts file. This does not rule out shortcuts from other software.</p>'}
@@ -1138,13 +1705,13 @@ $('keyboardAdd').onclick=()=>run(async()=>{
  const binding={id:'shortcut-'+Date.now().toString(36),name:suggestedShortcutName(defaultAction),
    key:'F10',modifiers:['CTRL','ALT'],action:defaultAction.id,enabled:true};
  autoNamedShortcuts.add(binding);
- keyboard.bindings.push(binding);
+ keyboard.bindings.push(binding);changedSections.add('keyboard');
  renderKeyboard();
 });
 $('keyboardSave').onclick=()=>run(async()=>{
  readKeyboard();
  const bindings=keyboard.bindings.slice();
- const r=await api('/api/hotkeys/save',{hotkeys:keyboard});
+ const r=await api('/api/hotkeys/save',{hotkeys:keyboard});changedSections.delete('keyboard');
  bindings.forEach(binding=>autoNamedShortcuts.delete(binding));
  renderConflicts(r.conflicts||[]);
  notify(r.message);
@@ -1159,7 +1726,7 @@ function wireShortcutName(row,binding){
  const title=row.querySelector('summary strong');
  const updateTitle=()=>{if(title)title.textContent=name.value||actionLabel(action.value)};
  name.addEventListener('input',()=>{
-   autoNamedShortcuts.delete(binding);
+   if(name.value.trim())autoNamedShortcuts.delete(binding);
    updateTitle();
  });
  action.addEventListener('change',()=>{
@@ -1357,7 +1924,8 @@ async function previewCleanup(mode){
   resetToken=null;cleanupMode=null;
   selectedRemovalToken=null;selectedRemovalComponents=null;
   $('resetConfirmArea').hidden=true;$('resetWord').value='';$('resetCheck').checked=false;
-  const r=await api('/api/reset/preview',{mode});
+  const removeDependencies=mode==='uninstall'&&$('removeDependencies').checked;
+  const r=await api('/api/reset/preview',{mode,removeDependencies});
   if(epoch!==installDraftEpoch||currentTab!=='install')return;
   output('resetLog',r.output);
   resetToken=r.resetToken;cleanupMode=mode;
@@ -1373,6 +1941,11 @@ async function previewCleanup(mode){
 }
 $('resetPreview').onclick=()=>run(()=>previewCleanup('reset'));
 $('uninstallPreview').onclick=()=>run(()=>previewCleanup('uninstall'));
+$('removeDependencies').onchange=()=>{
+ resetToken=null;
+ $('resetConfirmArea').hidden=true;
+ $('resetLog').hidden=true;
+};
 function updateResetEnabled(){
   const phrase=cleanupMode==='uninstall'?'UNINSTALL':'RESET';
   $('resetNow').disabled=!(resetToken&&cleanupMode&&$('resetWord').value===phrase&&$('resetCheck').checked);
@@ -1387,7 +1960,7 @@ $('resetNow').onclick=()=>run(async()=>{
     : 'FINAL CONFIRMATION: Remove all installed Manager modules, settings and custom actions, while keeping the KDE application? This cannot be undone.';
   if(!confirm(warning))return;
   const mode=cleanupMode;
-  const r=await api('/api/reset/start',{resetToken,mode,confirmation:phrase,confirmed:true});
+  const r=await api('/api/reset/start',{resetToken,mode,confirmation:phrase,confirmed:true,removeDependencies:mode==='uninstall'&&$('removeDependencies').checked});
   resetToken=null;cleanupMode=null;
   selectedRemovalToken=null;selectedRemovalComponents=null;
   selectionState();
@@ -1397,7 +1970,22 @@ $('resetNow').onclick=()=>run(async()=>{
 });
 $('runDiagnostic').onclick=()=>run(async()=>{const r=await api('/api/diagnose',{});output('diagnosticLog',r.output)});
 $('refreshDiagnosticState').onclick=()=>run(async()=>{await loadState();notify('Service status refreshed.');});
-document.querySelectorAll('[data-doc]').forEach(b=>b.onclick=()=>run(async()=>{let r=await api('/api/document',{key:b.dataset.doc});output('docLog',r.text)}));
-$('quit').onclick=()=>run(async()=>{if(!confirm('Close Bazzite Shortcuts Manager?'))return;await api('/api/stop',{});document.body.innerHTML='<main style="padding:4rem;color:white;font:20px system-ui">Manager closed. You can close this window.</main>';try{window.close()}catch(_){}});
-run(async()=>{const state=await loadState();if(!state.installed.core&&!state.installed.controllers)tab('install')});
+document.querySelectorAll('[data-doc]').forEach(button=>button.onclick=()=>run(async()=>{
+ const result=await api('/api/document',{key:button.dataset.doc});
+ if(button.dataset.docJump&&!tab(button.dataset.docJump))return;
+ output('docLog',result.text);
+ if(button.dataset.docJump)$('docLog').scrollIntoView({block:'start'});
+}));
+if(LAN_MODE){
+ $('custom').querySelector('.lead')?.append(' Use KDE Manager to import, register or remove scripts.');
+ $('overviewMode').textContent='LAN Web Interface';
+ $('quit').textContent='Sign out';
+ $('install').querySelector('.lead').textContent='Review installed components. Use the KDE Manager for local installation, updates and removal.';
+ $('quit').onclick=()=>run(async()=>{await api('/api/logout',{});location.reload();});
+}else $('quit').onclick=()=>run(async()=>{if(!confirm('Close Bazzite Shortcuts Manager?'))return;await api('/api/stop',{});document.body.innerHTML='<main style="padding:4rem;color:white;font:20px system-ui">Manager closed. You can close this window.</main>';try{window.close()}catch(_){}});
+run(async()=>{
+ const state=await loadState();
+ if(!state.installed.core&&!state.installed.controllers)tab('install');
+});
+if(!LAN_MODE)void watchManagerUpdate();
 </script></body></html>

@@ -74,8 +74,10 @@ def parse_kscreen_json(text):
         except (ValueError,TypeError):x,y=0,0
         try:rotation=int(d.get('rotation',1))
         except (ValueError,TypeError):rotation=1
-        found.append({'name':d['name'],'connected':bool(d.get('connected')),'enabled':bool(d.get('enabled')),
-          'primary':d.get('priority')==1,'modes':modes,
+        label = ' '.join(dict.fromkeys(str(d[key]).strip() for key in ('vendor','model')
+                                        if isinstance(d.get(key), str) and d[key].strip()))
+        found.append({'name':d['name'],'label':label,'connected':bool(d.get('connected')),'enabled':bool(d.get('enabled')),
+          'primary':d.get('priority')==1 or d.get('primary') is True,'modes':modes,
           'currentMode':current or (modes[0]['value'] if modes else ''),
           'position':f'{x},{y}','scale':float(d.get('scale') or 1),
           'orientation':{1:'normal',2:'left',4:'inverted',8:'right'}.get(rotation,'normal'),
@@ -103,7 +105,7 @@ def parse_kscreen_output(text):
                 raw.append({'id':x.group(1),'resolution':size,'rate':float(rate),
                             'current':'*' in x.group(3),'preferred':'!' in x.group(3)})
         modes,current=_make_modes(raw)
-        pos=re.search(r'Geometry:\s*(-?\d+),(-?\d+)',block)
+        pos=re.search(r'Geometry:\s*(-?\d+),(-?\d+)(?:\s+(\d+)x(\d+))?',block)
         sc=re.search(r'Scale:\s*([\d.]+)',block)
         rot=re.search(r'Rotation:\s*(\d+)',block)
         priority=re.search(r'(?m)^\s*priority\s+(\d+)',block)
@@ -112,6 +114,7 @@ def parse_kscreen_output(text):
           'primary':bool(priority and priority.group(1)=='1'),
           'modes':modes,'currentMode':current or (modes[0]['value'] if modes else ''),
           'position':f'{pos.group(1)},{pos.group(2)}' if pos else '0,0',
+          **({'logicalSize':[int(pos.group(3)),int(pos.group(4))]} if pos and pos.group(3) else {}),
           'scale':float(sc.group(1)) if sc else 1.0,
           'orientation':{'1':'normal','2':'left','4':'inverted','8':'right'}.get(rot.group(1) if rot else '1','normal'),
           'hdr':bool(hdr)})
@@ -211,3 +214,130 @@ def discover(runner=None):
           'Could not query KDE displays. In KDE Konsole, try: kscreen-doctor -j')
     if errors:hint+=' Latest error: '+next((e for e in reversed(errors) if e), 'Unknown')
     return {'displays':[],'available':False,'message':hint}
+
+
+def physical_displays(sysfs=Path('/sys/class/drm'), *, parse_edid=None):
+    """List physical connectors independently of the compositor."""
+    connectors = {}
+    for entry in sorted(sysfs.glob('card*-*')):
+        match = re.fullmatch(r'card[0-9]+-((?:DP|eDP|HDMI-[AB]|DVI-[AID]|VGA|LVDS|DSI|DPI|TV|Composite|SVIDEO|USB|SPI|DIN)-[0-9]+(?:-[0-9]+)*)',
+                             entry.name)
+        if not match:
+            continue
+        try:
+            if (entry/'status').read_text().strip() != 'connected':
+                continue
+            enabled = (entry/'enabled').read_text().strip()
+        except OSError:
+            continue
+        name = match[1]
+        row = {'id':entry.name, 'name':name, 'enabled':enabled == 'enabled'}
+        if parse_edid is not None:
+            try:
+                monitor = parse_edid((entry/'edid').read_bytes()).get('monitor_name')
+                if monitor:
+                    row['label'] = monitor
+            except OSError:
+                pass
+        connectors[entry.name] = row
+    return connectors
+
+
+def connector_name(name):
+    # X11 and DRM can use different names for HDMI-A and DisplayPort.
+    return re.sub(r'^HDMI-A-', 'HDMI-', name).replace('DisplayPort-', 'DP-', 1)
+
+
+def connected_displays(physical, kde, *, game=False):
+    """Match physical connectors to one addressable KScreen output."""
+    outputs = kde.get('displays', [])
+    rows = []
+    for connector in physical.values():
+        name = connector_name(connector['name'])
+        matching = [output for output in outputs if connector_name(output['name']) == name]
+        unique = sum(connector_name(row['name']) == name for row in physical.values()) == 1
+        output = matching[0] if unique and len(matching) == 1 else None
+        row = dict(connector)
+        if output:
+            row.update(enabled=output['enabled'], mode=output.get('currentMode',''),
+                       label=output.get('label') or row.get('label',''), output=output['name'], primary=output.get('primary',False),
+                       position=output.get('position',''))
+        rows.append(row)
+    message = ('Game Mode does not expose a supported live switch between physical connectors.'
+               if game else 'Direct display selection requires an active KDE Plasma session.'
+               if not kde.get('available') else '')
+    return {'connected':rows, 'canSelect':not message, 'message':message}
+
+
+def select_display(device_id, inventory, apply):
+    """Enable and verify the target before removing any other physical output."""
+    original = inventory()
+    if not original['canSelect']:
+        raise ValueError(original['message'])
+    previous = {row['id']: row for row in original['connected']}
+    target = previous.get(device_id) if isinstance(device_id,str) else None
+    if not target or not target.get('output'):
+        raise ValueError('This display is no longer available for selection.')
+    other_active = [row for row in previous.values() if row is not target and row['enabled']]
+    if any(not row.get('output') for row in other_active):
+        raise ValueError('Another active display cannot be addressed safely.')
+    output = 'output.' + target['output']
+    if target['enabled'] and not other_active and target['primary']:
+        return original
+    try:
+        if not target['enabled']:
+            # A disabled output can have a negative saved position. Activate
+            # it at a valid origin, while keeping the other screens active.
+            apply([output+'.enable',output+'.position.0,0'])
+            stages = {row['id']:row for row in inventory()['connected']}
+            if not stages.get(device_id, {}).get('enabled'):
+                raise ValueError('KDE did not activate the selected display.')
+        current = inventory()
+        if not current['canSelect']:
+            raise ValueError(current['message'])
+        attached = {row['id']:row for row in current['connected']}
+        if not attached.get(device_id, {}).get('enabled'):
+            raise ValueError('The selected display disconnected during the switch.')
+        others = [row for row in attached.values() if row['enabled'] and row['id'] != device_id]
+        if any(not row.get('output') for row in others):
+            raise ValueError('Another active display cannot be addressed safely.')
+        apply([output+'.enable',output+'.position.0,0',output+'.primary',
+               *('output.'+row['output']+'.disable' for row in others)])
+        final = inventory()
+        selected = next((row for row in final['connected'] if row['id'] == device_id), None)
+        if (not final['canSelect'] or not selected or not selected['primary'] or not selected['enabled']
+                or any(row['enabled'] and row['id'] != device_id for row in final['connected'])):
+            raise ValueError('KDE did not confirm the requested display selection.')
+        return final
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
+        # Keep the new display active until a previously active output is
+        # confirmed again, even if a connector was unplugged during apply.
+        try:
+            current = inventory()
+            latest = {row['id']:row for row in current['connected']}
+            restore = [row for id,row in previous.items() if row['enabled'] and row.get('output')
+                       and latest.get(id, {}).get('output') == row['output']]
+            if current['canSelect'] and restore:
+                commands = []
+                for row in restore:
+                    connector = 'output.'+row['output']
+                    commands.append(connector+'.enable')
+                    if row.get('position'):
+                        commands.append(connector+'.position.'+row['position'])
+                    if row.get('primary'):
+                        commands.append(connector+'.primary')
+                apply(commands)
+                restored = {row['id']:row for row in inventory()['connected']}
+                if any(restored.get(row['id'], {}).get('enabled') for row in restore):
+                    if not target['enabled'] and restored.get(device_id, {}).get('enabled'):
+                        apply([output+'.disable'])
+                    restored_output = True
+                else:
+                    restored_output = False
+            else:
+                restored_output = False
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+            restored_output = False
+        if restored_output:
+            raise ValueError('Could not switch displays. A previously active display is still available.') from error
+        raise ValueError('Could not confirm the display switch. Check the connected displays in KDE.') from error

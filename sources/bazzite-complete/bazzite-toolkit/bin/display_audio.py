@@ -896,6 +896,18 @@ def _activate_candidate(cand: dict, move_streams: bool = True) -> dict:
     }
 
 
+def select_output(output_id, move_streams=True):
+    """Select an exact candidate from a fresh inventory."""
+    if not isinstance(output_id, str) or not 1 <= len(output_id) <= 512:
+        raise ValueError('Choose a detected audio output.')
+    current = inventory()
+    candidate = next((item for item in current['outputs']
+                      if item['id'] == output_id and item['available']), None)
+    if candidate is None:
+        raise ValueError('This audio output is no longer available. Scan again.')
+    return _activate_candidate(candidate, move_streams)
+
+
 def _settle_audio_after_switch(mode: str, target: dict | None, enabled_displays: list[str],
                                res: dict, move_streams: bool, settle_seconds: float) -> dict:
     """Guard against WirePlumber hotplug races right after kscreen-doctor switches displays.

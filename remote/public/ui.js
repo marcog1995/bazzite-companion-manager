@@ -1,0 +1,587 @@
+import {KINDS, LABELS, KEYS, MODIFIERS, equal, mergeDisplayEdit} from './model.js';
+import './display-layout.js';
+
+export const SECTIONS = {
+  dashboard:'Dashboard', controllers:'Controllers', keyboard:'Keyboard', clipboard:'Clipboard', audio:'Audio',
+  displays:'Displays', system:'System & Steam', actions:'Actions', settings:'Settings',
+};
+const paths = {
+  dashboard:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  controllers:'M7 7h10c3 0 4 2 5 7s-2 6-5 2H7c-3 4-6 3-5-2s2-7 5-7Z M6 11h4m-2-2v4m7-3h.01m3 2h.01',
+  keyboard:'M3 5h18v14H3z M6 9h1m3 0h1m3 0h1m3 0h1M6 13h1m3 0h1m3 0h1m3 0h1M8 16h8',
+  clipboard:'M9 5H5v16h14V5h-4 M9 3h6v5H9z M8 12h8m-8 4h6',
+  audio:'M3 9h4l5-4v14l-5-4H3z M16 9c2 2 2 4 0 6m3-9c4 4 4 8 0 12',
+  displays:'M3 4h18v13H3z M8 21h8m-4-4v4',
+  system:'M12 2v10m-5-7a8 8 0 1 0 10 0',
+  actions:'m13 2-9 12h7l-1 8 10-12h-7z',
+  settings:'M4 5h16M4 12h16M4 19h16 M8 3v4m8 3v4m-6 3v4',
+  sync:'M20 8a8 8 0 0 0-13-3L4 8m0-5v5h5m-5 8a8 8 0 0 0 13 3l3-3m0 5v-5h-5',
+  star:'m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',
+};
+const SVG = 'http://www.w3.org/2000/svg';
+
+export function node(tag, attrs = {}, ...children) {
+  const part = document.createElement(tag);
+  for (const [key, val] of Object.entries(attrs)) {
+    if (key.startsWith('on')) part.addEventListener(key.slice(2), val);
+    else if (['checked','disabled','selected','open','value','required'].includes(key)) part[key] = val;
+    else if (val != null && val !== false) part.setAttribute(key, val);
+  }
+  part.append(...children.flat(Infinity).filter(x => x != null && x !== false));
+  return part;
+}
+
+function svg(tag, attrs) {
+  const element = document.createElementNS(SVG, tag);
+  for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+  return element;
+}
+
+function icon(section) {
+  const pic = svg('svg', {viewBox:'0 0 24 24', class:'icon', fill:'none', stroke:'currentColor',
+    'stroke-width':1.65, 'stroke-linecap':'round', 'stroke-linejoin':'round', 'aria-hidden':'true'});
+  pic.append(svg('path', {d:paths[section]}));
+  return pic;
+}
+
+function glyph(pc, kind, token) {
+  const pic = svg('svg', {viewBox:'0 0 32 32', class:'glyph', fill:'none', stroke:'currentColor',
+    'stroke-width':2, role:'img', 'aria-label':token});
+  const shapes = pc.snapshot.glyphs[kind]?.[token] || [['t', token]];
+  for (const [type, ...p] of shapes) {
+    if (type === 'r') pic.append(svg('rect', {x:p[0], y:p[1], width:p[2], height:p[3], rx:2}));
+    if (type === 'c') pic.append(svg('circle', {cx:p[0], cy:p[1], r:p[2]}));
+    if (type === 'l') pic.append(svg('line', {x1:p[0], y1:p[1], x2:p[2], y2:p[3]}));
+    if (type === 'p') pic.append(svg('polygon', {points:p.join(' ')}));
+    if (type === 't') {
+      const t = svg('text', {x:16, y:19, 'text-anchor':'middle', 'font-size':String(p[0]).length > 2 ? 8 : 13,
+        stroke:'none', fill:'currentColor', 'font-weight':700});
+      t.textContent = p[0]; pic.append(t);
+    }
+  }
+  return pic;
+}
+
+function button(label, fn, options = {}) {
+  const {kind = '', disabled = false, symbol} = options;
+  return node('button', {class:'btn ' + kind, disabled, type:'button', onclick:fn}, symbol && icon(symbol), label);
+}
+function link(label, route) { return node('a', {class:'btn', href:'#' + route}, paths[route] && icon(route), label); }
+function card(...children) { return node('section', {class:'card stack'}, children); }
+function row(...children) { return node('div', {class:'toolbar'}, children); }
+function grid(...children) { return node('div', {class:'grid'}, children); }
+function field(label, control) { return node('label', {class:'field'}, label, control); }
+function check(label, checked) {
+  const input = node('input', {type:'checkbox', checked});
+  return [node('label', {class:'check'}, input, label), input];
+}
+function input(value = '', props = {}) { return node('input', {value, autocomplete:'off', ...props}); }
+function select(values, selected, attrs = {}) {
+  return node('select', attrs, values.map(entry => {
+    const [value, label] = Array.isArray(entry) ? entry : [entry, entry];
+    return node('option', {value, selected:value === selected}, label);
+  }));
+}
+function title(name, description) {
+  return node('div', {class:'page-title'}, node('h1', {}, name), description && node('p', {}, description));
+}
+function notice(text) { return node('p', {class:'small muted'}, text); }
+function stamp(value) { return value ? new Date(value).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'}) : 'Never'; }
+function status(text, appearance = '') { return node('span', {class:'pill ' + appearance}, text); }
+
+export function chrome(pcs, selected, route, onSelect) {
+  document.getElementById('navigation').replaceChildren(...Object.entries(SECTIONS).map(([id, name]) =>
+    node('a', {href:'#' + id, 'aria-current':route === id ? 'page' : null,
+      onclick:() => { document.getElementById('mobile-menu').open = false; }}, icon(id), name)));
+  const picker = select([['','Select a PC'], ...pcs.map(pc => [pc.id, pc.name]), ['add','+ Pair a PC']], selected || '',
+    {'aria-label':'Selected PC', onchange:event => onSelect(event.target.value)});
+  document.getElementById('pc-picker').replaceChildren(picker);
+}
+
+export function dashboard(pc, state, h) {
+  const syncing = ['Connecting','Synchronizing'].includes(state.connection);
+  const pending = pc?.base && !equal(pc.base, pc.draft);
+  const unavailable = !pc || syncing;
+  const hero = node('div', {class:'hero'},
+    node('div', {class:'hero-art'}, icon('displays')),
+    node('div', {}, status(pc ? state.connection : 'No paired PC', state.connection === 'Online' && pc ? 'online' : '')),
+    node('h2', {}, pc?.name || 'Connect your Bazzite PC'),
+    node('p', {}, pc ? new URL(pc.endpoint).host : 'Pair a PC to bring its shortcuts, profiles, and actions to this device.'),
+    row(!pc && link('Pair a PC','settings'),
+      pc && button('Sync now', h.sync, {disabled:unavailable, symbol:'sync'})));
+  const metrics = pc && node('div', {class:'grid three metrics'},
+    ...[['Last sync', stamp(pc.lastSync)], ['Local configuration', state.conflict ? 'Sync Conflict' : pending ? 'Pending Changes' : pc.lastSync ? 'Up to date locally' : 'Awaiting first sync'],
+      ['Connection', state.connection]].map(([label, value]) => node('div', {class:'card'}, node('p', {}, label), node('strong', {}, value))));
+  const quick = card(node('h2', {}, 'Quick access'), node('div', {class:'quick'},
+    ['controllers','keyboard','clipboard','audio','displays','system'].map(route =>
+      node('a', {class:'btn', href:'#' + route, 'aria-label':SECTIONS[route], title:SECTIONS[route]}, icon(route)))));
+  return node('div', {class:'stack'}, title('Dashboard'), hero, metrics,
+    state.conflict && button('Review sync conflict', h.review, {kind:'primary'}),
+    Boolean(pc?.favorites?.length) && card(node('h2', {}, 'Favorites'), favorites(pc, state, h)),
+    quick);
+}
+
+function favorites(pc, state, h) {
+  if (!pc.favorites?.length) return null;
+  const all = pc.snapshot?.catalog.groups.flatMap(group => group.entries) ?? [];
+  return node('div', {class:'stack'}, pc.favorites.map(fav => {
+    const action = all.find(entry => entry.id === fav.id);
+    const name = fav.label || action?.name || 'Unavailable action';
+    return node('div', {class:'toolbar spread'},
+      button(name, () => h.action(action), {symbol:actionIcon(action), disabled:!canRun(pc, state, action)}),
+      node('button', {class:'btn danger', type:'button', 'aria-label':'Remove ' + name, title:'Remove favorite',
+        onclick:() => h.toggleFavorite(fav.id)}, '×'));
+  }));
+}
+
+export function mappings(pc, state, h, kind) {
+  const keyboard = kind === 'keyboard';
+  const page = title(keyboard ? 'Keyboard' : 'Controllers',
+    'Edits are saved on this device. Sync to validate and apply them on the PC.');
+  if (!pc?.draft) return node('div', {}, page, card(notice('Pair a PC and complete the first sync.')));
+  const config = pc.draft;
+  const makeId = () => crypto.randomUUID().replaceAll('-', '');
+  const rows = keyboard ? config.keyboard : config.controllers[kind];
+  const pending = !equal(rows, keyboard ? pc.base.keyboard : pc.base.controllers[kind]);
+  const actions = pc.snapshot.catalog.selectable.map(id => {
+    const target = pc.snapshot.catalog.targets.find(t => 'target:' + t.target === id);
+    return [id, target?.label || id];
+  });
+  const control = keyboard ? null : card(
+    grid(field('Controller', select(KINDS.map(k => [k,LABELS[k]]), kind, {onchange:event => h.controller(event.target.value)})),
+      field('Preferred controller', select(KINDS.map(k => [k,LABELS[k]]), config.preferred, {onchange:event =>
+        h.edit(doc => { doc.preferred = event.target.value; })}))),
+    node('label', {class:'check'}, node('input', {type:'checkbox', checked:config.controllerSync, onchange:event =>
+      h.edit(doc => { doc.controllerSync = event.target.checked; })}), 'Synchronize mapping changes across controllers'),
+    button('Restore default controller mappings', h.defaults));
+  const editors = Object.entries(rows).map(([id, binding]) => editor(id, binding));
+  if (state.newMapping) {
+    const id = keyboard ? 'k-' + makeId() : makeId();
+    const first = actions[0]?.[0] ?? '';
+    editors.unshift(editor(id, keyboard ? {id, name:'', key:'A', modifiers:['CTRL','ALT'], action:first, enabled:true}
+      : {name:'', buttons:[], action:first, hold_ms:1800, cooldown_ms:1500, enabled:true}, true));
+  }
+  return node('div', {class:'stack'}, page, control, card(
+    node('div', {class:'toolbar spread'}, node('h2', {}, keyboard ? 'Saved shortcuts' : LABELS[kind]),
+      button('Add shortcut', h.addMapping, {kind:'primary', disabled:!actions.length || state.newMapping})),
+    pending && node('div', {}, status('Pending Changes','warn')),
+    editors.length ? editors : notice('No mappings saved.')));
+
+  function editor(id, binding, fresh = false) {
+    const name = input(binding.name || '', {maxlength:70});
+    const options = actions.some(([key]) => key === binding.action) ? actions : [[binding.action,binding.action], ...actions];
+    const action = select(options, binding.action);
+    if (fresh) {
+      const suggestedName = () => (action.selectedOptions[0]?.textContent || '').slice(0, 70);
+      let customized = false;
+      name.value = suggestedName();
+      name.addEventListener('input', () => { customized = Boolean(name.value.trim()) && name.value !== suggestedName(); });
+      action.addEventListener('change', () => { if (!customized) name.value = suggestedName(); });
+    }
+    const [enabledLabel, enabled] = check('Enabled', binding.enabled !== false);
+    let comboInput, getRow, summary, timing;
+    if (keyboard) {
+      const key = select(KEYS, binding.key);
+      const mods = MODIFIERS.map(m => check(m, binding.modifiers.includes(m)));
+      comboInput = grid(field('Key', key), row(mods.map(([label]) => label)));
+      getRow = () => ({...binding, id, key:key.value, modifiers:MODIFIERS.filter((_, i) => mods[i][1].checked)});
+      summary = [...binding.modifiers, binding.key].join(' + ');
+    } else {
+      const btns = pc.snapshot.controllers[kind].buttons;
+      const inputs = [0,1,2].map(i => select([['',i === 2 ? 'None' : 'Choose'], ...btns], binding.buttons[i] ?? ''));
+      comboInput = grid(inputs.map((control, i) => field(i === 2 ? 'Third button (optional)' : 'Button ' + (i + 1), control)));
+      const hold = input(binding.hold_ms, {type:'number', min:100, max:15000});
+      const cooldown = input(binding.cooldown_ms ?? 1000, {type:'number', min:0, max:60000});
+      timing = grid(field('Hold (ms)', hold), field('Cooldown (ms)', cooldown));
+      action.addEventListener('change', () => {
+        const target = pc.snapshot.catalog.targets.find(target => 'target:' + target.target === action.value);
+        if (target && Number(hold.value) < target.minHoldMs) hold.value = target.minHoldMs;
+      });
+      getRow = () => ({...binding, buttons:inputs.map(control => control.value).filter(Boolean),
+        hold_ms:Number(hold.value), cooldown_ms:Number(cooldown.value)});
+      summary = row(binding.buttons.map(b => glyph(pc, kind, b)));
+    }
+    const save = () => h.edit(doc => {
+      const current = keyboard ? doc.keyboard : doc.controllers[kind];
+      current[id] = {...getRow(), name:name.value.trim(), action:action.value, enabled:enabled.checked};
+      if (!keyboard && !doc.controllerSync && current[id].action !== binding.action) delete current[id].sync_id;
+    }, true);
+    return node('details', {open:fresh}, node('summary', {}, binding.name || (fresh ? 'New shortcut' : binding.action),
+      node('span', {class:'muted'}, binding.enabled === false ? ' · Disabled' : '')),
+      node('div', {class:'stack'}, summary, grid(field('Name', name), field('Action', action)), comboInput, timing,
+        enabledLabel, row(button('Save locally', save, {kind:'primary'}),
+          button(fresh ? 'Cancel' : 'Delete', fresh ? h.cancelMapping : () => {
+            if (confirm('Delete this shortcut?')) h.edit(doc => {
+              delete (keyboard ? doc.keyboard : doc.controllers[kind])[id];
+            }, true);
+          }, {kind:'danger'}))));
+  }
+}
+
+function actionIcon(action) {
+  return action?.component === 'audio' ? 'audio' : action?.component === 'displays' ? 'displays' :
+    ['power','system','steam','session'].includes(action?.component) ? 'system' : 'actions';
+}
+function canRun(pc, state, action) {
+  return state.connection === 'Online' && pc.scopes.includes('control') && action?.runnable &&
+    (!action.custom || pc.scopes.includes('custom'));
+}
+
+export function actionPage(pc, state, h, type) {
+  const titleText = {audio:'Audio', system:'System & Steam', actions:'Actions'}[type];
+  const desc = type === 'actions' ? 'Browse saved commands and add favorites. Running commands requires a live connection.' : 'Controls run only while the PC is reachable.';
+  if (!pc?.snapshot) return node('div', {}, title(titleText, desc), card(notice('Pair a PC and complete the first sync.')));
+  const sections = {audio:['audio'], system:['system','steam','sessions','power']};
+  const groups = pc.snapshot.catalog.groups.filter(g => type === 'actions' || sections[type].includes(g.id));
+  const liveOutputs = state.audio?.inventory?.outputs?.filter(output => output.available) ?? [];
+  const outputChoice = select(liveOutputs.map(output => [output.id, output.label]), state.audio?.inventory?.current?.id);
+  const audioLabels = {output:'Output',volume:'Volume',mute:'Output mute',microphone:'Microphone',micMute:'Microphone mute',media:'Playback'};
+  return node('div', {class:'stack'}, title(titleText, desc),
+    type === 'audio' && card(row(node('h2', {}, 'Live audio state'), button('Scan audio outputs', h.audio, {
+      disabled:state.connection !== 'Online' || !pc.scopes.includes('control'), symbol:'sync'})),
+      liveOutputs.length ? row(field('Playback output', outputChoice),
+        button('Switch output', () => h.selectAudio(outputChoice.value), {
+          disabled:state.connection !== 'Online' || !pc.scopes.includes('control')})) :
+        notice(state.audio?.inventory?.message || 'Scan to see the audio outputs currently available on the PC.'),
+      state.audio && grid(Object.entries(audioLabels).map(([key, label]) => node('div', {}, node('h3', {}, label),
+        notice(state.audio[key] || 'Unavailable'))))),
+    groups.length ? groups.map(group => card(node('h2', {}, group.title), group.entries.map(action => {
+      const favorite = pc.favorites?.some(fav => fav.id === action.id);
+      const command = action.shortCommand || action.command;
+      return node('article', {class:'item'}, node('div', {class:'toolbar'}, icon(actionIcon(action)), node('h3', {}, action.name)),
+        notice(action.description), action.input && notice(action.input),
+        type === 'actions' && command && node('code', {class:'code'}, command),
+        type === 'actions' && action.custom && !command && notice('Fixed arguments are managed on the PC.'),
+        row(action.runnable && button('Run', () => h.action(action), {disabled:!canRun(pc,state,action)}),
+          type === 'actions' && command && button('Copy', () => h.copy(command)),
+          type === 'actions' && group.id === 'custom' && button('View command and arguments', () => h.details(action), {
+            disabled:state.connection !== 'Online' || !pc.scopes.includes('custom')}),
+          action.runnable && button(favorite ? 'Remove favorite' : 'Favorite', () => h.toggleFavorite(action.id), {symbol:'star'})));
+    }))) : card(notice('No commands were reported for this section.')));
+}
+
+export function clipboardPage(pc, state, h) {
+  const allowed = pc?.scopes.includes('clipboard');
+  const box = node('textarea', {id:'clipboard-text', rows:6, spellcheck:'false', autocomplete:'off',
+    autocapitalize:'off', maxlength:32768, placeholder:'Type or paste text here'});
+  const access = node('output', {'aria-live':'polite', class:'small'});
+  let busy = false;
+  let noticeTimer;
+  const update = () => {
+    read.disabled = phone.disabled = !allowed || busy;
+    send.disabled = !allowed || busy || !box.value;
+    copy.disabled = busy || !box.value;
+    box.readOnly = busy;
+  };
+  const report = (text, error = false, temporary = false) => {
+    clearTimeout(noticeTimer);
+    access.textContent = text;
+    access.classList.toggle('bad', error);
+    if (temporary) noticeTimer = setTimeout(() => { access.textContent = ''; }, 4000);
+  };
+  function readPhoneClipboard() {
+    const clipboard = navigator.clipboard;
+    if (typeof clipboard?.readText === 'function') return clipboard.readText();
+    if (typeof clipboard?.read === 'function') {
+      return clipboard.read().then(items => {
+        const plain = items.find(item => item.types.includes('text/plain'));
+        return plain ? plain.getType('text/plain').then(blob => blob.text()) : '';
+      });
+    }
+    throw Error('This browser does not support direct clipboard access.');
+  }
+  async function transfer(operation, source, fromPhone = false) {
+    if (busy) return;
+    busy = true;
+    try {
+      // Start the clipboard read in the button gesture. Keep the button and
+      // focus intact while Safari presents its native Paste permission.
+      const pendingText = source?.();
+      if (fromPhone) {
+        phone.setAttribute('aria-busy', 'true');
+        report('Choose Paste or Allow if your browser asks.');
+      } else {
+        update();
+        report(operation === 'read' ? 'Reading the PC clipboard…' : 'Sending text to the PC…');
+      }
+      const text = await pendingText;
+      if (!box.isConnected) return;
+      if (operation !== 'read' && !text) { report('The clipboard has no text to send.'); return; }
+      update();
+      if (fromPhone) report('Sending text to the PC…');
+      const result = await h.clipboard(pc, operation, text);
+      if (operation === 'read') box.value = result.text;
+      report(operation === 'read' ? (result.text ? 'PC clipboard loaded.' : 'The PC clipboard is empty.') :
+        (result.message || 'Text sent.'), false, true);
+    } catch (error) {
+      if (fromPhone && ['NotAllowedError','SecurityError'].includes(error.name)) {
+        report('Clipboard access was denied. Tap Send Phone Clipboard again and choose Paste or Allow when prompted.', true);
+      } else report(error instanceof TypeError || error.name === 'AbortError' ?
+        'Could not reach the PC. Check that it is on and connected to Wi-Fi.' : error.message, true);
+    } finally { busy = false; phone.removeAttribute('aria-busy'); update(); }
+  }
+  const read = button('Read PC Clipboard', () => transfer('read'), {symbol:'clipboard'});
+  const send = button('Send Text to PC', () => transfer('insert', () => box.value), {kind:'primary'});
+  const phone = button('Send Phone Clipboard', () => transfer('insert', readPhoneClipboard, true));
+  const copy = button('Copy to Phone Clipboard', async () => {
+    if (busy) return;
+    try { await navigator.clipboard.writeText(box.value); report('Copied to this device.', false, true); }
+    catch { box.focus(); box.select(); report('Use the phone’s Copy menu to copy the selected text.'); }
+  });
+  box.addEventListener('input', update);
+  update();
+  return node('div', {class:'stack'}, title('Clipboard'),
+    card(!allowed && notice(pc ? 'Pair this device with clipboard permission in the Manager.' : 'Pair a PC to transfer text.'),
+      row(read, phone), field('Text', box), row(send, copy), access,
+      notice('Select a text field on the PC. Send Phone Clipboard transfers the phone’s copied text directly.')));
+}
+
+export function connectedDisplays(pc, state, h) {
+  const panel = card(node('h2', {}, 'Connected Displays'));
+  panel.id = 'connected-displays';
+  const live = state.connected;
+  const online = state.connection === 'Online';
+  if (!live || !online) {
+    panel.append(notice(online ? 'Reading connected displays…' : 'Connect to the PC to see its active displays.'));
+    return panel;
+  }
+  if (live.message) panel.append(notice(live.message));
+  if (!live.connected?.length) panel.append(notice('No physical displays are currently detected.'));
+  for (const display of live.connected ?? []) {
+    const details = [display.label && display.name, display.mode, display.enabled ? 'Active' : 'Inactive',
+      display.primary && 'Primary', live.canSelect && !display.output && 'Selection unavailable'].filter(Boolean).join(' · ');
+    const canSwitch = live.canSelect && display.output && pc.scopes.includes('control');
+    panel.append(node('div', {class:'item toolbar spread'},
+      node('div', {}, node('h3', {}, display.label || display.name), notice(details)),
+      live.canSelect && button('Use this display', () => h.selectDisplay(display.id), {
+        disabled:!canSwitch || Boolean(state.selectingDisplay) })));
+  }
+  return panel;
+}
+
+export function canApplyDisplay(pc, state, name) {
+  return state.connection === 'Online' && !state.applyingProfile && pc?.scopes.includes('control') &&
+    Object.hasOwn(pc.draft?.displays ?? {}, name) && equal(pc.draft.displays[name], pc.base?.displays[name]);
+}
+
+export function displaysPage(pc, state, h) {
+  if (!pc?.draft) return node('div', {}, title('Displays'), card(notice('Pair a PC and complete the first sync.')));
+  const live = state.displays;
+  const profiles = pc.draft.displays;
+  const inventory = live ?? pc.displayInventory ?? [];
+  const names = new Set([...inventory.map(display => display.name), ...Object.values(profiles).flatMap(p => Object.keys(p.outputs))]);
+  const saved = Object.entries(profiles).map(([name, profile]) => displayEditor(name, profile));
+  return node('div', {class:'stack'}, title('Displays', 'Edit saved layouts offline. Applying a layout requires KDE and a live PC.'),
+    connectedDisplays(pc, state, h),
+    card(row(node('h2', {}, live ? 'Live layout inventory' : 'Saved layout inventory'),
+      button('Detect displays', h.discover, {disabled:state.connection !== 'Online', symbol:'sync'})),
+      inventory.length ? grid(inventory.map(d => node('div', {}, node('h3', {}, d.label || d.name),
+        notice([d.name,d.currentMode,d.hdr ? 'HDR' : '', d.orientation, d.scale ? '×' + d.scale : ''].filter(Boolean).join(' · ')))))
+        : notice('No display inventory has been saved.')),
+    card(node('div', {class:'toolbar spread'}, node('h2', {}, 'Display Profiles'),
+      button('New profile', h.addDisplay, {kind:'primary', disabled:state.newDisplay})),
+      state.newDisplay && displayEditor('', {description:'', outputs:Object.fromEntries(inventory.map(d => [d.name, {
+        enabled:d.enabled, primary:d.primary, scale:d.scale, orientation:d.orientation, position:d.position, mode:d.currentMode, hdr:d.hdr,
+      }]))}), saved.length ? saved : notice('No profiles saved.')));
+
+  function displayEditor(name, profile) {
+    const editingNew = !name;
+    const profileName = editingNew ? input('', {maxlength:41, placeholder:'living-room'}) : null;
+    const description = input(profile.description || '', {maxlength:300});
+    const extraOutput = input('', {maxlength:60, placeholder:'HDMI-A-1'});
+    const audio = profile.audio;
+    const audioModes = [['keep','Keep current output'],['auto','Automatic'],['display','Follow display audio'],['device','Choose an output']];
+    const audioMode = select(audioModes, audio?.mode ?? 'keep');
+    const audioOutput = select([], '');
+    const [moveLabel, moveStreams] = check('Move active playback', audio?.move_streams !== false);
+    const audioStatus = node('output', {class:'small', 'aria-live':'polite'});
+    let audioDirty = false;
+    let soundTargets = new Map(audio?.target ? [['saved', audio.target]] : []);
+    function enableAudioControls() {
+      audioOutput.disabled = !['auto','device'].includes(audioMode.value);
+      moveStreams.disabled = audioMode.value === 'keep';
+    }
+    function renderAudioOutputs(inventory) {
+      const current = soundTargets.get(audioOutput.value) ?? audio?.target;
+      const outputs = inventory?.outputs ?? [];
+      soundTargets = new Map(outputs.map(output => [output.id, output.target]));
+      const options = [['','No fixed output'], ...outputs.map(output => [output.id,
+        output.label + (output.available ? '' : ' (Unavailable)')])];
+      let selected = outputs.find(output => equal(output.target,current))?.id;
+      if (current && !selected) {
+        soundTargets.set('saved', current);
+        options.push(['saved', (current.label || current.sink_name || 'Audio output') + ' (Saved)']);
+        selected = 'saved';
+      }
+      audioOutput.replaceChildren(...options.map(([id,label]) => node('option', {value:id}, label)));
+      audioOutput.value = selected ?? '';
+      enableAudioControls();
+    }
+    renderAudioOutputs(state.audio?.inventory);
+    for (const control of [audioMode, audioOutput, moveStreams]) control.addEventListener('change', () => {
+      audioDirty = true;
+      enableAudioControls();
+    });
+    const scanAudio = button('Scan audio outputs', async () => {
+      scanAudio.disabled = true;
+      try {
+        const inventory = await h.audioOutputs(pc);
+        renderAudioOutputs(inventory);
+        audioStatus.textContent = inventory.message;
+      } catch (error) { audioStatus.textContent = error.message; }
+      finally { scanAudio.disabled = false; }
+    }, {disabled:state.connection !== 'Online', symbol:'sync'});
+    function editedAudio() {
+      if (!audioDirty) return audio;
+      const mode = audioMode.value;
+      const target = !audioOutput.disabled && soundTargets.get(audioOutput.value);
+      if (mode === 'device' && !target) throw Error('Scan for audio outputs and choose a device.');
+      return {mode, move_streams:moveStreams.checked, ...(target ? {target} : {})};
+    }
+    const outputs = new Map();
+    const list = node('div', {class:'stack'});
+    const canvas = svg('svg',{class:'layout-stage', viewBox:'0 0 640 320', role:'group', 'aria-label':'Arrange displays'});
+    const hint = node('p',{class:'small muted'});
+    const [snapLabel, snap] = check('Snap to edges', true);
+    const redrawLayout = () => {
+      const current = Object.fromEntries([...outputs].map(([key,output]) => [key,output.collect()]).filter(([,value]) => value));
+      globalThis.BSMDisplayLayout.render(canvas,hint,current,inventory,(id,x,y) => {
+        outputs.get(id).position.value = x + ',' + y;
+        redrawLayout();
+      },() => snap.checked);
+    };
+    const addOutput = (connector, opt, included) => {
+      if (!/^[A-Za-z0-9_-]{1,60}$/.test(connector) || outputs.has(connector)) return;
+      const [includeLabel, include] = check('Include ' + connector, included);
+      const [enableLabel, enable] = check('Enabled', opt.enabled ?? false);
+      const [primaryLabel, primary] = check('Primary', opt.primary ?? false);
+      const [hdrLabel, hdr] = check('HDR', opt.hdr ?? false);
+      const mode = input(opt.mode || '', {placeholder:'1920x1080@60'});
+      const availableModes = inventory.find(display => display.name === connector)?.modes || [];
+      const modes = availableModes.length ? select([['','Use a detected mode'], ...availableModes.map(m => [m.value,m.label])], '',
+        {'aria-label':'Detected modes for ' + connector, onchange:e => { if (e.target.value) mode.value = e.target.value; redrawLayout(); }}) : null;
+      const scale = input(opt.scale ?? '', {type:'number', min:.5, max:4, step:'any', placeholder:'1'});
+      const orientation = select(['','normal','left','right','inverted'], opt.orientation ?? '');
+      const position = input(opt.position ?? '', {placeholder:'0,0'});
+      list.append(node('div', {class:'item'}, row(includeLabel, enableLabel, primaryLabel, hdrLabel),
+        grid(field('Resolution @ refresh rate', mode), modes, field('Scale', scale), field('Orientation', orientation)),
+        node('details',{},node('summary',{},'Coordinates'),field('Position', position))));
+      outputs.set(connector, {position, primary, collect:() => include.checked ? {enabled:enable.checked, ...(enable.checked ? {
+        ...(primary.checked || opt.primary !== undefined ? {primary:primary.checked} : {}),
+        ...(hdr.checked || opt.hdr !== undefined ? {hdr:hdr.checked} : {}), ...(mode.value ? {mode:mode.value.trim()} : {}),
+        ...(scale.value ? {scale:Number(scale.value)} : {}), ...(orientation.value ? {orientation:orientation.value} : {}),
+        ...(position.value ? {position:position.value.trim()} : {})} : {})} : null});
+      for (const control of [include,enable,primary,mode,scale,orientation,position]) control.addEventListener('input', () => {
+        if (control === primary && primary.checked) {
+          for (const output of outputs.values()) if (output.primary !== primary) output.primary.checked = false;
+        }
+        redrawLayout();
+      });
+    };
+    for (const connector of names) addOutput(connector, Object.hasOwn(profile.outputs, connector) ? profile.outputs[connector] : {}, Object.hasOwn(profile.outputs, connector));
+    redrawLayout();
+    const store = async () => {
+      if (saveButton.disabled) return;
+      const id = name || profileName.value;
+      saveButton.disabled = true;
+      saveButton.textContent = 'Saving…';
+      try {
+        await h.edit(doc => {
+          if (editingNew && Object.hasOwn(doc.displays, id)) throw Error('A profile with this name already exists.');
+          const edited = Object.create(null);
+          for (const [key, output] of outputs) { const opt = output.collect(); if (opt) edited[key] = opt; }
+          const editedProfile = {description:description.value, outputs:edited};
+          const currentAudio = editedAudio();
+          if (currentAudio !== undefined) editedProfile.audio = currentAudio;
+          doc.displays[id] = editingNew ? editedProfile : mergeDisplayEdit(profile, editedProfile,
+            Object.hasOwn(doc.displays, id) ? doc.displays[id] : undefined);
+        });
+      } finally {
+        saveButton.disabled = false;
+        saveButton.textContent = 'Save profile';
+      }
+    };
+    const saveButton = button('Save profile', store, {kind:'primary'});
+    const applyButton = !editingNew && button('Apply saved profile', () => h.apply(name),
+      {disabled:!canApplyDisplay(pc,state,name)});
+    if (applyButton) applyButton.dataset.applyProfile = name;
+    return node('details', {open:editingNew}, node('summary', {}, name || 'New profile'),
+      node('div', {class:'stack'}, profileName && field('Profile name', profileName), field('Description', description),
+        canvas, hint, snapLabel, list,
+        node('details', {}, node('summary', {}, 'Audio output'),
+          grid(field('Audio behavior', audioMode), field('Playback output', audioOutput)),
+          row(moveLabel, scanAudio), audioStatus),
+        row(field('Add connector', extraOutput), button('Add output', () => {
+          addOutput(extraOutput.value.trim(), {enabled:true}, true);
+          redrawLayout();
+        })),
+        row(saveButton, editingNew ? button('Cancel',h.cancelDisplay) :
+          button('Delete', () => { if (confirm('Delete this display profile?')) h.edit(doc => {
+            if (!equal(profile, doc.displays[name])) throw Error('The saved profile changed. Review it before deleting.');
+            delete doc.displays[name];
+          }); }, {kind:'danger'}),
+          applyButton)));
+  }
+}
+
+export function settingsPage(pc, state, h) {
+  const invitation = state.invitation;
+  const code = input(invitation?.code || '', {type:'password', maxlength:43, spellcheck:'false', autocapitalize:'off'});
+  const device = input(/iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    ? 'iPad' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android device' : 'This device',
+    {maxlength:64});
+  const invite = input('', {type:'url', spellcheck:'false', autocapitalize:'off'});
+  const theme = select([['auto','System'],['light','Light'],['dark','Dark']], state.theme, {onchange:e => h.theme(e.target.value)});
+  const pair = card(node('div', {class:'toolbar spread'}, node('h2', {}, 'Pair a PC'),
+    node('a', {class:'btn', href:'./guide.txt', target:'_blank', rel:'noopener'}, 'BSM Remote guide')),
+    invitation ? node('div', {class:'stack'},
+      notice('Pair with ' + invitation.name),
+      !invitation.code && field('Pairing code', code), field('Device name', device),
+      row(button('Pair and synchronize', async event => {
+        event.currentTarget.disabled = true;
+        const submit = event.currentTarget;
+        await h.pair({...invitation, code:code.value.trim(), deviceName:device.value.trim()});
+        submit.disabled = false;
+      }, {kind:'primary', disabled:state.pairing}), button('Use another invitation', () => h.invitation(null))))
+      : node('div', {class:'stack'},
+        notice('In the desktop Manager, open BSM Remote and create a pairing invitation. Keep that section open until pairing finishes.'),
+        row(button('Scan QR code', h.scan, {kind:'primary', symbol:'clipboard'})),
+        node('details', {}, node('summary', {}, 'Use a pairing link and code'),
+          node('div', {class:'stack'}, field('Pairing link', invite),
+            row(button('Continue', () => h.invitation(invite.value.trim())))))));
+  return node('div', {class:'stack'}, title('Settings'), pair,
+    pc && pcSettings(pc),
+    card(node('h2', {}, 'Appearance'), field('Theme',theme),
+      notice('BSM Remote __REMOTE_VERSION__'), state.offlineReady && notice('Offline interface ready on this device.'),
+      state.update && button('Install update', h.update, {kind:'primary'}),
+      state.install && button('Install BSM Remote',h.install)));
+
+  function pcSettings(pc) {
+    const name = input(pc.name, {maxlength:64});
+    const [autoLabel, auto] = check('Sync automatically when the app is open', pc.autoSync);
+    const file = input('', {type:'file', accept:'application/json,.json'});
+    const sections = [...KINDS,'keyboard','ssh'].map(k => check(LABELS[k], true));
+    return node('div', {class:'stack'},
+      card(node('h2', {}, pc.name), notice(pc.endpoint + ' · ' + (pc.snapshot?.manager ? 'Manager ' + pc.snapshot.manager : 'Awaiting first sync')),
+        field('Name', name), autoLabel,
+        row(button('Save PC settings', () => h.preferences({name:name.value.trim(), autoSync:auto.checked}),
+          {kind:'primary'}), button('Remove PC from this device',h.remove,{kind:'danger'}))),
+      pc.draft && card(node('h2', {}, 'Backup & reference'), row(
+        button('Export configuration',h.backup), field('Restore configuration',file),
+        button('Import backup', () => h.restore(file.files[0]))),
+        node('h3', {}, 'PDF sections'), row(sections.map(([label]) => label)),
+        button('Download PDF', () => h.pdf([...KINDS,'keyboard','ssh'].filter((_, i) => sections[i][1].checked)))));
+  }
+}
+
+export function conflictPage(conflicts, h) {
+  const choices = new Map();
+  function value(data) {
+    return node('pre', {}, data === undefined ? '(Deleted)' : JSON.stringify(data, null, 2));
+  }
+  return node('div', {class:'stack'}, title('Sync Conflict', 'Choose what to keep for each item changed on both devices.'),
+    conflicts.map(item => card(node('h2', {}, item.key),
+      grid(node('div', {}, node('h3', {}, 'This device'), value(item.local)), node('div', {}, node('h3', {}, 'PC'), value(item.remote))),
+      field('Keep', select([['','Choose a version'],['phone','This device'],['pc','PC']], '', {onchange:e => choices.set(item.key,e.target.value)})))),
+    row(button('Apply choices and sync', () => h.resolve(Object.fromEntries(choices)), {kind:'primary'}), link('Back to dashboard','dashboard')));
+}

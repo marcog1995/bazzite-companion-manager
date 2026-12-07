@@ -11,7 +11,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import urllib.request
 import zipfile
 
 import release_manager as release
@@ -20,7 +19,7 @@ from install_selected import component_transaction
 HOME=Path.home()
 CONF=HOME/'.config/bazzite-shortcuts-manager'
 APP=HOME/'.local/share/bazzite-shortcuts-manager'
-ALLOWED={'ssh','clipboard','audio','displays','session','steam','power','system','lan-web','keyboard','display-manager','decky','controller-runtime'}
+ALLOWED={'ssh','clipboard','audio','displays','session','steam','power','system','lan-web','bsm-remote','keyboard','display-manager','decky','controller-runtime'}
 
 
 def installed_components():
@@ -35,7 +34,8 @@ def installed_components():
     # modules manually. Never reactivate LAN, Decky or hotkey readers solely
     # because their old manifest entries remain.
     observed_optional = {
-        'lan-web': (HOME/'.config/systemd/user/bazzite-shortcuts-lan.service').is_file(),
+        'lan-web': release.lan_web_installed(HOME),
+        'bsm-remote': (APP/'remote-app/index.html').is_file(),
         'keyboard': any((Path('/etc/systemd/system')/unit).is_file()
                         for unit in release.KEYBOARD_UNITS),
         'decky': False,
@@ -50,7 +50,8 @@ def installed_components():
     }
     for c,name in scripts.items():
         if (APP/'bin'/name).is_file():selection.add(c)
-    if (HOME/'.config/systemd/user/bazzite-shortcuts-lan.service').is_file():selection.add('lan-web')
+    if observed_optional['lan-web']:selection.add('lan-web')
+    if observed_optional['bsm-remote']:selection.add('bsm-remote')
     if observed_optional['keyboard']:selection.add('keyboard')
     controller=(APP/'bin/steam_hid.py').is_file() and (APP/'bin/bazzite-controller-gamepads.py').is_file()
     controller|=(HOME/'.config/systemd/user/bazzite-controller-steam.service').is_file()
@@ -92,13 +93,13 @@ def preview(path,mode):
             'description':'Complete Manager update: update the permanent KDE app and every installed component, including installed Decky and LAN Web.'}
 
 
-def apply(package,mode,restart_port=0,restart_secret="",restart_token=""):
+def apply(package,mode):
     if os.geteuid()==0:raise ValueError('Launch the update as your desktop user, not root')
     with release.installation_lock():
-        return apply_locked(package,mode,restart_port,restart_secret,restart_token)
+        return apply_locked(package,mode)
 
 
-def apply_locked(package,mode,restart_port,restart_secret,restart_token):
+def apply_locked(package,mode):
     plan=preview(package,mode)
     print('Bazzite Shortcuts Manager update',flush=True)
     print('Current version:',plan['currentVersion'],'New version:',plan['version'])
@@ -138,20 +139,6 @@ def apply_locked(package,mode,restart_port,restart_secret,restart_token):
             installed=release.install_launcher(candidate)
             print(installed['path'],flush=True)
     print('\nSUCCESS: version',plan['version'],'installed.',flush=True)
-    if restart_port and restart_secret and restart_token:
-        import urllib.error
-        body=json.dumps({'token':restart_token}).encode('utf-8')
-        request=urllib.request.Request('http://127.0.0.1:'+str(restart_port)+'/api/update/complete',
-            data=body,headers={'Content-Type':'application/json',
-                               'X-Bazzite-Token':restart_secret},method='POST')
-        try:
-            with urllib.request.urlopen(request,timeout=6) as response:
-                result=json.loads(response.read())
-                if response.status!=200:raise ValueError('Restart request failed')
-            print('Manager restart requested:',result['message'],flush=True)
-        except (OSError,ValueError,KeyError) as exc:
-            print('Automatic Manager restart failed:',exc,flush=True)
-            print('Close the old Manager window and open Bazzite Shortcuts Manager from KDE.',flush=True)
     return 0
 
 
@@ -159,11 +146,8 @@ def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--apply',type=Path,required=True)
     ap.add_argument('--mode',choices=['manager'],required=True)
-    ap.add_argument('--restart-port',type=int,default=0)
-    ap.add_argument('--restart-secret',default='')
-    ap.add_argument('--restart-token',default='')
     args=ap.parse_args()
-    try:return apply(args.apply,args.mode,args.restart_port,args.restart_secret,args.restart_token)
+    try:return apply(args.apply,args.mode)
     except (OSError,ValueError,RuntimeError,subprocess.CalledProcessError) as exc:
         print('UPDATE FAILED:',exc,file=sys.stderr)
         print('Existing user configuration was not intentionally cleared. Review the error and retry after resolving it.',file=sys.stderr)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+import errno
 import fcntl
 import hashlib
 import json
@@ -18,11 +19,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 BLUEZ = 'org.bluez'
 DEVICE = BLUEZ + '.Device1'
 ADAPTER = BLUEZ + '.Adapter1'
-KEY = re.compile(r'(bt|usb|adapter)-[a-f0-9]{32}')
+KEY = re.compile(r'(bt|usb|adapter|hub)-[a-f0-9]{32}')
 ADDRESS = re.compile(r'(?:[\da-f]{2}:){5}[\da-f]{2}', re.I)
 RULE_PREFIX = '90-bazzite-shortcuts-manager-wake-'
 USB_STATE = Path('/var/lib/bazzite-shortcuts-manager-wake')
@@ -34,6 +36,572 @@ RECEIVER = 'Wireless receiver'
 WAKE_VALUES = {'enabled': True, 'disabled': False}
 OBSERVED = {}
 OBSERVED_LOCK = threading.Lock()
+
+
+def switch_on_wake_path(home):
+    return home/'.config/bazzite-shortcuts-manager/controller-wake-game-mode'
+
+
+def controller_wake_irq(host, eligible=None):
+    """Map only a directly assigned, unshared kernel IRQ to a controller."""
+    if eligible is None:
+        eligible = eligible_usb_wake(host, host.gamepad_inputs())
+    irqs = {}
+    for path in eligible:
+        irq = read_text(path/'irq')
+        if irq and irq.isdecimal() and int(irq) > 0:
+            irqs.setdefault(irq, []).append(path)
+    return {irq:paths[0] for irq, paths in irqs.items() if len(paths) == 1}
+
+
+def switch_diagnostic(home):
+    return home/'.config/bazzite-shortcuts-manager/controller-wake-result'
+
+
+def wake_monitor_path(home):
+    return switch_diagnostic(home).with_name('controller-wake-devices.json')
+
+
+def wake_monitor_settings(home):
+    return load_json(wake_monitor_path(home), {})
+
+
+@contextmanager
+def edit_wake_monitor(home):
+    path = wake_monitor_path(home)
+    with locked_directory(path.parent):
+        state = wake_monitor_settings(home)
+        yield state
+        save_text(path, json.dumps(state), 0o600)
+
+
+def pending_wake_test(state):
+    test = state.get('test')
+    return test if test and test['status'] == 'pending' else None
+
+
+def wake_count(device):
+    value = read_text(device/'power/wakeup_count')
+    return int(value) if value and value.isdecimal() else None
+
+
+def transport_irqs(host, device):
+    # USB peripherals normally share their parent PCI host's interrupt.
+    for path in (device, *device.parents):
+        if not path.is_relative_to(host.sysfs/'devices'):
+            break
+        if path != device and (path/'subsystem').resolve().name != 'pci':
+            continue
+        irq = read_text(path/'irq')
+        irqs = {entry.name for entry in (path/'msi_irqs').glob('[0-9]*') if entry.name.isdecimal()}
+        if irq and irq.isdecimal() and int(irq):
+            irqs.add(irq)
+        if irqs:
+            return irqs
+    return set()
+
+
+def eligible_usb_wake(host, inputs):
+    paths = {}
+    for target in host.usb_targets(inputs, {}).values():
+        path = target.path
+        if target.value is not True or path is None:
+            continue
+        # A combined receiver can wake from a keyboard or mouse; its counter
+        # cannot distinguish those inputs from a gamepad.
+        if any(read_text(node/'bInterfaceSubClass') == '01' and
+               read_text(node/'bInterfaceProtocol') in ('01','02') for node in path.glob('*:*')):
+            continue
+        paths[path] = target
+    return paths
+
+
+def usb_wake_evidence(host, eligible=None):
+    if eligible is None:
+        eligible = eligible_usb_wake(host, host.gamepad_inputs())
+    counts = {device: count for device in host.usb_nodes() if (count := wake_count(device)) is not None}
+    return {path: transport_irqs(host,path) for path in eligible if path in counts}, counts
+
+
+def usb_descriptor(path):
+    vendor, product = read_text(path/'idVendor'), read_text(path/'idProduct')
+    return (vendor, product, read_text(path/'serial')) if vendor and product else None
+
+
+def wake_event_counters(host, *, hubs=False):
+    """Read the per-device USB counters used by Linux's wakeup class."""
+    result = {}
+    for entry in (host.sysfs/'class/wakeup').glob('wakeup*'):
+        try:
+            path = host.resolved_device(entry/'device')
+            if path is None or properties(read_text(path/'uevent') or '').get('DEVTYPE') != 'usb_device':
+                continue
+            if (read_text(path/'bDeviceClass') == '09') != hubs:
+                continue
+            if hubs and read_text(path/'power/wakeup') != 'enabled':
+                continue
+            value = read_text(entry/'event_count')
+            identity = usb_descriptor(path)
+            if value and value.isdecimal() and identity:
+                result[path] = (identity, int(value))
+        except (OSError,ValueError):
+            continue
+    return result
+
+
+def wake_event_changes(before, after):
+    changed = set()
+    for path, (identity, count) in after.items():
+        if path not in before:
+            if count > 0:
+                return None
+            continue
+        previous_identity, previous_count = before[path]
+        if identity != previous_identity or count < previous_count:
+            return None
+        if count > previous_count:
+            changed.add(path)
+    return changed
+
+
+def event_wake_device(before, after):
+    changed = wake_event_changes(before, after)
+    return next(iter(changed)) if changed and len(changed) == 1 else None
+
+
+def usb_hub_ports(host, hubs):
+    return {path: identity for path in host.usb_nodes() if path.parent in hubs
+            if (identity := usb_descriptor(path)) is not None}
+
+
+def reconnected_usb_gamepad(host, hub, ports):
+    previous = {path: identity for path, identity in ports.items() if path.parent == hub}
+    current = usb_hub_ports(host, (hub,))
+    changed = {path for path in previous.keys() | current.keys() if previous.get(path) != current.get(path)}
+    if len(changed) != 1:
+        return None
+    path = changed.pop()
+    before, after = previous.get(path), current.get(path)
+    # Some 2.4 GHz receivers enumerate with a different product ID when
+    # the controller powers on. A USB reset with the same ID is insufficient.
+    if not before or not after or before[0] != after[0] or before[2] != after[2]:
+        return None
+    return path if path in host.usb_gamepads(host.gamepad_inputs()) else None
+
+
+def bluetooth_device_key(objects, adapter, remote):
+    address = objects.get(adapter, {}).get(ADAPTER, {}).get('Address', '')
+    if ADDRESS.fullmatch(address) and ADDRESS.fullmatch(remote):
+        return device_key('bt', address.lower(), remote.lower())
+    return None
+
+
+def bluetooth_connections(host, inputs, objects):
+    addresses = bluetooth_addresses(inputs)
+    transports = {}
+    result = {}
+    for key, interfaces in objects.items():
+        props = interfaces.get(DEVICE, {})
+        adapter = props.get('Adapter', '')
+        if not re.fullmatch(r'/org/bluez/hci[0-9]+', adapter) or not (props.get('Paired') or props.get('Bonded')):
+            continue
+        if adapter not in transports:
+            transports[adapter] = host.adapter_transport(adapter)[0]
+        if transports[adapter] is not None:
+            result[key] = (transports[adapter], props.get('Connected') is True,
+                           props.get('WakeAllowed') is True, is_bluetooth_gamepad(props, addresses))
+    return result
+
+
+def bluetooth_wake_candidates(previous, transport):
+    peers = {path: values for path, values in previous.items() if values[0] == transport}
+    # A peer already connected before suspend cannot be identified by its
+    # later connection. Disconnected peers are compared after resume.
+    if any(connected and allowed for _, connected, allowed, _ in peers.values()):
+        return set()
+    # BlueZ class information can be unavailable until the gamepad reconnects
+    # and Linux creates its input device.
+    return {path for path, (_, connected, allowed, _) in peers.items() if not connected and allowed}
+
+
+def identified_usb_wake(before, after, irq):
+    candidates, counts = before
+    still_present, current = after
+    changed = {path for path, count in current.items() if path not in counts or count > counts[path]}
+    if len(changed) != 1:
+        return False
+    device = changed.pop()
+    return device in counts and irq in candidates.get(device,()) and irq in still_present.get(device,())
+
+
+def management_event(packet):
+    if len(packet) < 6:
+        return None
+    event, index, length = struct.unpack_from('<HHH',packet)
+    if len(packet) != 6+length:
+        return None
+    if event == 0x002d and length == 1 and packet[6] in (1,2):
+        return 'suspend',index,None
+    if event == 0x002e and length == 8 and packet[6] == 2 and packet[13] in (0,1,2):
+        address = ':'.join(f'{value:02x}' for value in packet[7:13][::-1])
+        return 'resume',index,address
+    return None
+
+
+def bluetooth_wake_peers(host, objects, inputs):
+    addresses = bluetooth_addresses(inputs)
+    peers = {}
+    for interfaces in objects.values():
+        props = interfaces.get(DEVICE,{})
+        adapter = props.get('Adapter','')
+        match = re.fullmatch(r'/org/bluez/hci([0-9]+)',adapter)
+        address = props.get('Address','')
+        if (not match or not ADDRESS.fullmatch(address) or props.get('WakeAllowed') is not True or
+                not (props.get('Paired') or props.get('Bonded')) or not is_bluetooth_gamepad(props,addresses)):
+            continue
+        transport, _ = host.adapter_transport(adapter)
+        if transport is not None:
+            peers[int(match[1]),address.lower()] = transport_irqs(host,transport)
+    return peers
+
+
+def management_events(sock):
+    events = []
+    if sock is not None:
+        for _ in range(512):
+            try:
+                packet = sock.recv(4096)
+            except BlockingIOError:
+                break
+            if (event := management_event(packet)) is not None:
+                events.append(event)
+    return events
+
+
+def identified_bluetooth_wake(peers, events, irq):
+    suspended = set()
+    resumed = set()
+    for kind, index, address in events:
+        if kind == 'suspend':
+            suspended.add(index)
+        elif index in suspended:
+            resumed.add((index, address))
+            suspended.remove(index)
+        else:
+            return False
+    if len(resumed) != 1:
+        return False
+    peer = resumed.pop()
+    return peer in peers and (irq is None or irq in peers[peer])
+
+
+def wake_source(host, irq, direct, usb, peers, events):
+    # A peer report takes precedence over a shared USB transport interrupt.
+    # An unidentified peer still rules out an independent USB classification.
+    if identified_bluetooth_wake(peers, events, irq):
+        index, address = next((index, address) for kind, index, address in events if kind == 'resume')
+        return f'Bluetooth gamepad on hci{index} (kernel Bluetooth Management)', (index, address)
+    if any(kind == 'resume' for kind, _, _ in events) or not irq:
+        return None
+    actions = (read_text(host.sysfs/'kernel/irq'/irq/'actions') or '').split(',')
+    if len(actions) != 1 or not actions[0]:
+        return None
+    if irq in direct and controller_wake_irq(host).get(irq) == direct[irq]:
+        return f'USB controller {direct[irq].name} (dedicated IRQ {irq})', direct[irq]
+    after = usb_wake_evidence(host)
+    if identified_usb_wake(usb, after, irq):
+        device = next(path for path, count in after[1].items() if count > usb[1].get(path, count))
+        return f'USB controller {device.name} (device wake counter and IRQ {irq})', device
+    return None
+
+
+def active_desktop_session(switch=None):
+    if switch is not None and command(str(switch),'status').strip() != 'Plasma: 1 | Game Mode: 0':
+        return None
+    session = command('loginctl','show-user',str(os.getuid()),'-p','Display','--value').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]+',session):
+        return None
+    info = properties(command('loginctl','show-session',session,'-p','Active','-p','Remote',
+                              '-p','LockedHint','-p','Type'))
+    if info.get('Active') != 'yes' or info.get('Remote') != 'no' or info.get('Type') not in ('wayland','x11'):
+        return None
+    locked = info.get('LockedHint')
+    return (session,locked == 'yes') if locked in ('yes','no') else None
+
+
+def run_wake_switch(home, log):
+    """Watch logind from the existing controller reader."""
+    import socket
+    from gi.repository import Gio, GLib
+
+    switch = home/'.local/share/bazzite-shortcuts-manager/bin/session-switch'
+    host = Host()
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM,None)
+    before_sleep = None
+    bluetooth = None
+    try:
+        # Management events are passive. Hardened kernels may restrict the
+        # resume notification to privileged peers; do not grant capabilities.
+        bluetooth = socket.socket(socket.AF_BLUETOOTH,socket.SOCK_RAW,socket.BTPROTO_HCI)
+        bluetooth.bind((0xffff,3))
+        bluetooth.setblocking(False)
+    except (OSError,ValueError,TypeError):
+        if bluetooth is not None:
+            bluetooth.close()
+        bluetooth = None
+
+    def record(message):
+        log.info('Controller wake: %s',message)
+        try:
+            private = switch_diagnostic(home)
+            with tempfile.NamedTemporaryFile(dir=private.parent,delete=False) as file:
+                file.write((message+'\n').encode())
+            Path(file.name).replace(private)
+        except OSError:
+            pass
+
+    def sleep_offset():
+        return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
+
+    inhibitor = None
+    wake_timer = game_timer = 0
+    armed_test = None
+
+    def monitoring():
+        return switch_on_wake_path(home).is_file() or pending_wake_test(wake_monitor_settings(home))
+
+    def hold_sleep():
+        try:
+            handle, files = bus.call_with_unix_fd_list_sync('org.freedesktop.login1','/org/freedesktop/login1',
+                'org.freedesktop.login1.Manager','Inhibit',GLib.Variant('(ssss)',
+                ('sleep','Bazzite Shortcuts Manager','Capture wake evidence','delay')),
+                GLib.VariantType.new('(h)'),Gio.DBusCallFlags.NONE,1200,None,None)
+            return files.get(handle.unpack()[0])
+        except (OSError,ValueError,GLib.Error):
+            return None
+
+    def cancel_pending():
+        nonlocal wake_timer, game_timer
+        for timer in (wake_timer, game_timer):
+            if timer:
+                GLib.source_remove(timer)
+        wake_timer = game_timer = 0
+
+    def observation(key, result, observed):
+        if not key and not armed_test:
+            return
+        try:
+            with edit_wake_monitor(home) as settings:
+                if key:
+                    reports = settings.setdefault('observations', {})
+                    reports.pop(key, None)
+                    reports[key] = {'observed':observed, 'gameMode':result}
+                    if len(reports) > 32:
+                        del reports[next(iter(reports))]
+                if armed_test and pending_wake_test(settings) == armed_test:
+                    settings['test']['status'] = 'verified' if key == armed_test['id'] else 'unverified'
+        except (OSError,ValueError) as error:
+            log.warning('Controller wake: Could not save the verification result: %s', error)
+
+    def check_game_mode(key, observed, deadline):
+        nonlocal game_timer
+        try:
+            running = command(str(switch),'status').strip() == 'Plasma: 0 | Game Mode: 1'
+        except (OSError,ValueError,subprocess.SubprocessError):
+            running = False
+        if not running and time.monotonic() < deadline:
+            return GLib.SOURCE_CONTINUE
+        game_timer = 0
+        if running:
+            observation(key, 'confirmed', observed)
+        return GLib.SOURCE_REMOVE
+
+    def request_switch(session, source, key):
+        nonlocal game_timer
+        observed = int(time.time())
+        settings = wake_monitor_settings(home)
+        if not switch_on_wake_path(home).is_file() or key in settings.get('excluded', []):
+            observation(key, 'disabled', observed)
+            record(source + '. Wake verified. Game Mode switching is disabled for this controller.')
+            return
+        current = active_desktop_session(switch)
+        if current is None or current[0] != session[0]:
+            observation(key, 'skipped', observed)
+            record(source + '. Session or wake preference changed. Session left unchanged.')
+            return
+        context = source + '. Plasma after resume: ' + ('locked' if current[1] else 'unlocked') + '. '
+        if current[1] and not shutil.which('steamosctl'):
+            observation(key, 'skipped', observed)
+            record(context + 'Supported Bazzite session switch unavailable while locked. Session left unchanged.')
+            return
+        record(context + 'Requesting Game Mode through session-switch.')
+        try:
+            command(str(switch), 'wake-game')
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            observation(key, 'failed', observed)
+            record(context + 'Bazzite session switch failed: ' + str(error).strip()[-200:])
+            return
+        observation(key, 'requested', observed)
+        record(context + 'Bazzite accepted the session switch request. Game Mode startup is managed by the system.')
+        if key:
+            game_timer = GLib.timeout_add(500,check_game_mode,key,observed,time.monotonic()+30)
+
+    def check_usb_hub(session, hub, ports, counters, deadline):
+        nonlocal wake_timer
+        try:
+            peer_wake = any(kind == 'resume' for kind, _, _ in management_events(bluetooth))
+            if not peer_wake and wake_event_changes(counters,wake_event_counters(host)) == set():
+                device = reconnected_usb_gamepad(host,hub,ports)
+                if device is not None:
+                    wake_timer = 0
+                    identity = host.usb_identity(device)
+                    key = device_key('usb', *(identity or (str(device),)))
+                    request_switch(session, f'USB gamepad on {device.name} (hub wake event and receiver re-enumeration)',key)
+                    return GLib.SOURCE_REMOVE
+                if time.monotonic() < deadline:
+                    return GLib.SOURCE_CONTINUE
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            log.warning('Controller wake: Could not check the USB receiver: %s',error)
+        wake_timer = 0
+        observation(None,None,None)
+        record('USB hub reported a wake event without a verified controller on its ports.')
+        return GLib.SOURCE_REMOVE
+
+    def check_bluetooth(session, transport, original, possible, deadline):
+        nonlocal wake_timer
+        try:
+            objects = host.bluez()
+            latest = bluetooth_connections(host, host.gamepad_inputs(), objects)
+        except (OSError,ValueError,subprocess.SubprocessError):
+            if time.monotonic() < deadline:
+                return GLib.SOURCE_CONTINUE
+            wake_timer = 0
+            observation(None,None,None)
+            record('Bluetooth wake evidence became unavailable. Session left unchanged.')
+            return GLib.SOURCE_REMOVE
+        connected = {key for key, (path, active, _, _) in latest.items()
+                     if path == transport and active and not original.get(key,(None,False))[1]}
+        if connected and (len(connected) > 1 or not connected <= possible):
+            wake_timer = 0
+            observation(None,None,None)
+            record('Bluetooth adapter reported a wake event with competing peer connections.')
+            return GLib.SOURCE_REMOVE
+        if connected:
+            peer = next(iter(connected))
+            _, _, allowed, gamepad = latest[peer]
+            if allowed and (gamepad or original[peer][3]):
+                wake_timer = 0
+                props = objects[peer][DEVICE]
+                key = bluetooth_device_key(objects,props['Adapter'],props.get('Address',''))
+                request_switch(session, 'Bluetooth gamepad (adapter wake event counter and paired controller connection)',key)
+                return GLib.SOURCE_REMOVE
+        if time.monotonic() >= deadline:
+            wake_timer = 0
+            observation(None,None,None)
+            record('Bluetooth adapter reported a wake event without a verified controller connection.')
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+
+    def on_sleep(_bus, _sender, _path, _interface, _member, args, _data=None):
+        nonlocal before_sleep, inhibitor, wake_timer, armed_test
+        sleeping, = args.unpack()
+        try:
+            if sleeping:
+                cancel_pending()
+                before_sleep = None
+                armed_test = pending_wake_test(wake_monitor_settings(home))
+                if not switch_on_wake_path(home).is_file() and not armed_test:
+                    return
+                offset = sleep_offset()
+                session = active_desktop_session(switch if switch_on_wake_path(home).is_file() else None)
+                if session is None:
+                    observation(None,None,None)
+                    record('No local active Plasma session before suspend. Session switching skipped.')
+                    return
+                management_events(bluetooth)
+                inputs = host.gamepad_inputs()
+                eligible = eligible_usb_wake(host,inputs)
+                objects = {}
+                try:
+                    objects = host.bluez()
+                except (OSError,ValueError,subprocess.SubprocessError):
+                    log.info('Controller wake: BlueZ inventory unavailable.')
+                counters = wake_event_counters(host)
+                hubs = wake_event_counters(host,hubs=True)
+                before_sleep = (offset, session, controller_wake_irq(host,eligible), usb_wake_evidence(host,eligible),
+                                bluetooth_wake_peers(host,objects,inputs), counters, eligible,
+                                bluetooth_connections(host,inputs,objects), objects, hubs, usb_hub_ports(host,hubs))
+                return
+
+            previous, before_sleep = before_sleep,None
+            if previous is None or not monitoring():
+                return
+            after = wake_event_counters(host)
+            offset, session, direct, usb, peers, counters, eligible, connections, objects, hubs, ports = previous
+            prior = 'Before suspend: Plasma (' + ('locked' if session[1] else 'unlocked') + '). '
+            if sleep_offset()-offset < .02:
+                observation(None,None,None)
+                record(prior + 'No completed suspend cycle was observed.')
+                return
+            irq = read_text(host.sysfs/'power/pm_wakeup_irq')
+            irq = irq if irq and irq.isdecimal() and int(irq) else None
+            events = management_events(bluetooth)
+            source = wake_source(host, irq, direct, usb, peers, events)
+            if source:
+                label, device = source
+                if isinstance(device,Path):
+                    key = eligible[device].key
+                else:
+                    index, address = device
+                    key = bluetooth_device_key(objects,f'/org/bluez/hci{index}',address)
+                request_switch(session,prior + label,key)
+                return
+            if not any(kind == 'resume' for kind, _, _ in events):
+                device = event_wake_device(counters, after)
+                if irq is None and device in eligible and device in eligible_usb_wake(host,host.gamepad_inputs()):
+                    request_switch(session, prior + 'USB controller (unique device wake event counter)',eligible[device].key)
+                    return
+                if device is not None and (irq is None or irq in transport_irqs(host,device)):
+                    possible = bluetooth_wake_candidates(connections, device)
+                    if possible:
+                        record(prior + 'Bluetooth adapter wake event detected. Checking paired controller connections.')
+                        arguments = session,device,connections,possible,time.monotonic()+6
+                        if check_bluetooth(*arguments):
+                            wake_timer = GLib.timeout_add(250,check_bluetooth,*arguments)
+                        return
+                if ports and wake_event_changes(counters,after) == set():
+                    hub = event_wake_device(hubs,wake_event_counters(host,hubs=True))
+                    if hub is not None and (irq is None or irq in transport_irqs(host,hub)):
+                        record(prior + f'USB hub {hub.name} reported a wake event. Checking its controller receivers.')
+                        wake_timer = GLib.timeout_add(250,check_usb_hub,session,hub,ports,counters,time.monotonic()+3)
+                        return
+            observation(None,None,None)
+            record(prior + 'No verified controller wake. Kernel IRQ: ' + (irq or 'unavailable') +
+                   '. Event counters and Bluetooth evidence were unavailable, ambiguous or unrelated to a controller.')
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            observation(None,None,None)
+            record('Wake evidence could not be checked. Session left unchanged.')
+            log.warning('Controller wake monitor failed: %s', error)
+        finally:
+            if sleeping and inhibitor is not None:
+                os.close(inhibitor)
+                inhibitor = None
+            elif not sleeping and inhibitor is None and monitoring():
+                inhibitor = hold_sleep()
+
+    bus.signal_subscribe('org.freedesktop.login1','org.freedesktop.login1.Manager',
+        'PrepareForSleep','/org/freedesktop/login1',None,Gio.DBusSignalFlags.NONE,on_sleep)
+    inhibitor = hold_sleep() if monitoring() else None
+    record('Watching logind suspend and resume events. Bluetooth Management socket: ' +
+           ('open.' if bluetooth is not None else 'unavailable.'))
+    try:
+        GLib.MainLoop().run()
+    finally:
+        cancel_pending()
+        if inhibitor is not None:
+            os.close(inhibitor)
+        if bluetooth is not None:
+            bluetooth.close()
 
 
 class PermissionNeeded(ValueError):
@@ -65,6 +633,10 @@ def read_text(path):
         return path.read_text(encoding='utf-8', errors='replace').strip()
     except (FileNotFoundError, NotADirectoryError):
         return None
+    except OSError as error:
+        if error.errno == errno.ENODATA:
+            return None
+        raise
 
 
 def properties(text):
@@ -234,7 +806,12 @@ class Host:
             return transport, 'USB'
         transport = next((p for p in (adapter, *adapter.parents) if p.is_relative_to(self.sysfs/'devices')
                           and (p/'subsystem').resolve().name == 'pci'), None)
-        return transport, 'PCI' if transport else None
+        if transport is not None:
+            return transport, 'PCI'
+        # SoC, SDIO and UART transports may expose their own wake controls.
+        transport = next((p for p in (adapter,*adapter.parents) if p.is_relative_to(self.sysfs/'devices')
+                          and (p/'power/wakeup').is_file()), None)
+        return transport, (transport/'subsystem').resolve().name if transport else None
 
     def adapter_status(self, path, props):
         if not props.get('Powered'):
@@ -298,6 +875,25 @@ class Host:
             return 'Requires Configuration', 'Wake is disabled on the upstream PCI controller.'
         return None, ''
 
+    def usb_hub_targets(self, devices):
+        hubs = {}
+        for device in devices:
+            path = device.path
+            if not isinstance(path,Path) or device.status != 'Unsupported' or device.value is not None or not device.present:
+                continue
+            hub = path.parent
+            if read_text(hub/'bDeviceClass') != '09':
+                continue
+            identity = self.usb_identity(hub)
+            if identity is None:
+                continue
+            key = device_key('hub',*identity)
+            status, note, value = self.usb_status(hub,identity)
+            hubs[hub] = Target(key,read_text(hub/'product') or 'USB hub','USB hub',value,status,
+                               note + ' Wake applies to this shared hub.',usb=identity,path=hub,
+                               location=hub.name)
+        return hubs
+
     def bluetooth_targets(self, objects, addresses, known):
         devices, adapters = {}, set()
         for path, interfaces in objects.items():
@@ -314,10 +910,10 @@ class Host:
                 continue
             adapter_path = props.get('Adapter', '')
             adapter_props = objects.get(adapter_path, {}).get(ADAPTER, {})
-            address, remote = adapter_props.get('Address', ''), props.get('Address', '')
-            if not ADDRESS.fullmatch(address) or not ADDRESS.fullmatch(remote):
+            address = adapter_props.get('Address', '')
+            key = bluetooth_device_key(objects, adapter_path, props.get('Address', ''))
+            if key is None:
                 continue
-            key = device_key('bt', address.lower(), remote.lower())
             if key not in known and not is_bluetooth_gamepad(props, addresses):
                 continue
             value = props.get('WakeAllowed')
@@ -389,7 +985,7 @@ class Host:
             if path is not None and properties(read_text(path/'uevent') or '').get('DEVTYPE') == 'usb_device':
                 yield path
 
-    def usb_targets(self, inputs, known):
+    def usb_gamepads(self, inputs):
         grouped = {}
         for node in inputs:
             if read_text(node/'id/bustype') != '0003':
@@ -402,6 +998,10 @@ class Host:
                    for p in node.parents if p != path):
                 continue
             grouped.setdefault(path, {})[node] = read_text(node/'name') or 'Controller'
+        return grouped
+
+    def usb_targets(self, inputs, known):
+        grouped = self.usb_gamepads(inputs)
         steam_interfaces = {}
         for link in (self.sysfs/'bus/hid/devices').glob('*'):
             node = self.resolved_device(link)
@@ -583,7 +1183,7 @@ def usb_records(host):
     records = {}
     for path in host.usb_state.glob('*.json'):
         kind = path.stem.partition('-')[0]
-        if kind not in ('usb', 'adapter'):
+        if kind not in ('usb', 'adapter', 'hub'):
             continue
         record = load_json(path, None)
         if record is None:
@@ -629,6 +1229,10 @@ def inventory(host, home, *, uid=None):
         uid = os.getuid()
     records = bt_records(home) | usb_records(host)
     known = known_targets(records, include_observed=True)
+    monitor = wake_monitor_settings(home)
+    test = monitor.get('test') or {}
+    if test.get('device'):
+        known.setdefault(test['id'],test['device'])
     inputs = host.gamepad_inputs()
     diagnostics = []
     deps = native_dependencies()
@@ -653,8 +1257,15 @@ def inventory(host, home, *, uid=None):
         diagnostics.append('USB: Unknown. Linux USB devices could not be read. ' + str(exc))
     remember(devices | adapters)
     for key, summary in known.items():
-        targets = adapters if key.startswith('adapter-') else devices
+        targets = adapters if key.startswith(('adapter-', 'hub-')) else devices
         targets.setdefault(key, unavailable(key, summary))
+    counters = wake_event_counters(host)
+    hubs = host.usb_hub_targets(devices.values())
+    adapters.update({target.key:target for target in hubs.values()})
+    observations = monitor.get('observations', {})
+    diagnostics.append(('Wake source evidence: ' + str(len(counters)) +
+                        ' readable device event counters. ' if counters else 'Wake source evidence: no readable device event counters. ') +
+                       'Kernel IRQ and Bluetooth Management evidence are checked during resume when available.')
     sleep = host.sleep()
     if not sleep['supported']:
         diagnostics.append('Suspend: Unsupported. The kernel reports no suspend state.' if sleep['supported'] is False
@@ -671,10 +1282,32 @@ def inventory(host, home, *, uid=None):
     for target in sorted(adapters.values(), key=lambda item: (not item.present, item.location or '', item.key)):
         row = target.public(records.get(target.key), uid)
         row['canEnable'] = target.status == 'Disabled' and row['canToggle']
+        if target.path in counters:
+            row['diagnostic'] += ' Kernel event counter readable.'
         adapter_rows.append(row)
+    device_rows = []
+    for target in sorted(devices.values(), key=lambda item: (not item.present, item.name.casefold(), item.key)):
+        row = target.public(records.get(target.key), uid)
+        path = target.path
+        if target.connection == 'Bluetooth' and path is not None:
+            adapter = objects.get(str(path), {}).get(DEVICE, {}).get('Adapter', '')
+            path = host.adapter_transport(adapter)[0] if adapter else None
+        if path in counters:
+            row['diagnostic'] += ' Kernel event counter readable.'
+        hub = hubs.get(path.parent) if target.key.startswith('usb-') and isinstance(path,Path) else None
+        if hub and hub.value is not None and target.status == 'Unsupported' and sleep['supported']:
+            row['state'] = 'Via USB hub' if hub.status == 'Enabled' else 'Requires Configuration'
+            row['diagnostic'] = ('Wake is available through the shared USB hub.' if hub.status == 'Enabled'
+                                 else 'Check the shared USB hub wake settings.')
+        observed = observations.get(target.key)
+        row.update(wakeVerified=bool(observed), lastWake=observed, hub=hub.key if hub else None,
+                   canTest=bool(sleep['supported'] and target.present and
+                                (target.status == 'Enabled' or (hub and hub.status == 'Enabled'))),
+                   gameModeEnabled=target.key not in monitor.get('excluded', []),
+                   testStatus=test.get('status') if test.get('id') == target.key else None)
+        device_rows.append(row)
     return {
-        'devices': [target.public(records.get(target.key), uid) for target in
-                    sorted(devices.values(), key=lambda item: (not item.present, item.name.casefold(), item.key))],
+        'devices': device_rows,
         'adapters': adapter_rows, 'sleep': sleep, 'diagnostics': diagnostics, 'dependencies': deps, 'packages': packages,
     }
 
@@ -765,8 +1398,8 @@ def change_rule(host, path, text, previous):
 
 
 def change_usb(host, uid, key, action):
-    if key.startswith('adapter-') and action not in ('enable', 'restore'):
-        raise ValueError('Adapter wake can be enabled or restored.')
+    if key.startswith(('adapter-', 'hub-')) and action not in ('enable', 'restore'):
+        raise ValueError('Shared USB wake can be enabled or restored.')
     if action == 'restore' and not host.usb_state.exists():
         return 'Previous USB wake setting is already restored.'
     with locked_directory(host.usb_state, system=True):
@@ -785,12 +1418,16 @@ def change_usb_locked(host, uid, key, action):
         raise ValueError('This USB wake setting is managed by another desktop account.')
     if action == 'restore' and not record:
         return 'Previous USB wake setting is already restored.'
-    adapter = key.startswith('adapter-')
-    label = 'Bluetooth adapter' if adapter else 'USB'
-    if adapter and action == 'enable':
-        target = host.adapter_wake_targets(host.bluez()).get(key)
+    kind = key.split('-',1)[0]
+    label = {'adapter':'Bluetooth adapter', 'hub':'USB hub', 'usb':'USB'}[kind]
+    if kind != 'usb' and action == 'enable':
+        if kind == 'adapter':
+            target = host.adapter_wake_targets(host.bluez()).get(key)
+        else:
+            devices = host.usb_targets(host.gamepad_inputs(),{})
+            target = next((hub for hub in host.usb_hub_targets(devices.values()).values() if hub.key == key),None)
         if target is None or target.usb is None or target.value is None:
-            raise ValueError('Refresh the Bluetooth adapters and select one with a verified USB wake control.')
+            raise ValueError(f'Refresh devices and select a {label} with a verified USB wake control.')
         if target.status not in ('Enabled', 'Disabled'):
             raise ValueError(target.note)
     path = None
@@ -802,13 +1439,12 @@ def change_usb_locked(host, uid, key, action):
     else:
         # Rediscover under the transaction lock. The caller supplies only an
         # opaque ID, never a sysfs path, serial or udev rule.
-        if not adapter:
+        if kind == 'usb':
             target = host.usb_targets(host.gamepad_inputs(), {}).get(key)
         if target is None or target.usb is None or target.value is None:
             raise ValueError('Reconnect the USB controller or receiver and refresh its wake identity.')
         identity, path, current, summary = target.usb, target.path, target.value, target.remembered()
-    other_kind = 'usb' if adapter else 'adapter'
-    if action != 'restore' and device_key(other_kind, *identity) in records:
+    if action != 'restore' and any(device_key(other,*identity) in records for other in ('usb','adapter','hub') if other != kind):
         raise ValueError('The Manager already controls wake for this physical USB device.')
     if action != 'restore' and current is None:
         raise ValueError('Reconnect the USB controller or receiver and refresh its wake state.')
@@ -904,7 +1540,7 @@ def main():
     mode.add_argument('--bluetooth', nargs=2, metavar=('DEVICE', 'ACTION'))
     opts = parser.parse_args()
     key, action = opts.usb or opts.desktop_usb or opts.bluetooth
-    valid_target = key.startswith('bt-') if opts.bluetooth else key.startswith(('usb-', 'adapter-'))
+    valid_target = key.startswith('bt-') if opts.bluetooth else key.startswith(('usb-', 'adapter-', 'hub-'))
     if not KEY.fullmatch(key) or not valid_target or action not in ('enable', 'disable', 'restore'):
         parser.error('Invalid controller wake operation')
     try:

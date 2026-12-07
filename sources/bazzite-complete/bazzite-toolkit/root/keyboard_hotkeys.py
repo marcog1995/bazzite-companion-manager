@@ -101,8 +101,8 @@ def read_hotkeys(username):
                 if key not in LETTERS or len(mods) < 2 or len(mods) > 3 or not mods <= {'CTRL','ALT','SHIFT'}:
                     raise ValueError('Key or modifiers not allowed')
                 action = str(item['action'])
-                if action not in ACTION_NAMES and action not in OPTIONAL_ACTIONS and not re.fullmatch(r'target:(?:builtin:[A-Za-z][A-Za-z0-9]{0,70}|custom:user-[a-z][a-z0-9-]{1,40}|profile(?:-(?:preview|show))?:[a-z][a-z0-9_-]{0,40}|hdr:(?:enable|disable|toggle|status):[A-Za-z0-9_-]+)', action):
-                    if not re.fullmatch(r'screen:[a-z][a-z0-9_-]{0,40}', action):
+                if action not in ACTION_NAMES and action not in OPTIONAL_ACTIONS and not re.fullmatch(r'target:(?:builtin:[A-Za-z][A-Za-z0-9]{0,70}|custom:user-[a-z][a-z0-9-]{1,40}|profile(?:-(?:preview|show))?:[A-Za-z](?:[A-Za-z0-9 _-]{0,39}[A-Za-z0-9_-])?|hdr:(?:enable|disable|toggle|status):[A-Za-z0-9_-]+)', action):
+                    if not re.fullmatch(r'screen:[A-Za-z](?:[A-Za-z0-9 _-]{0,39}[A-Za-z0-9_-])?', action):
                         # Validate against the same registry used by the GUI, never
                         # treat an action string as an executable command.
                         if not re.fullmatch(r'user-[a-z][a-z0-9-]{1,40}',action):
@@ -152,10 +152,10 @@ def run_as_user(action, username):
         except (ValueError,OSError,TypeError):return
     elif action.startswith('steam:') and action in ACTION_NAMES:
         argv = [str(bin_dir/'steam-ssh'), action.split(':',1)[1]]
-    elif action.startswith('screen:') and re.fullmatch(r'screen:[a-z][a-z0-9_-]{0,40}',action):
+    elif action.startswith('screen:') and re.fullmatch(r'screen:[A-Za-z](?:[A-Za-z0-9 _-]{0,39}[A-Za-z0-9_-])?',action):
         profile = action.split(':', 1)[1]
         # Screen profile names may be chosen, but are never executable paths.
-        argv = [str(bin_dir/'display-profiles'), profile]
+        argv = [str(bin_dir/'display-profiles'), 'apply', profile]
     else:
         return
     if not Path(argv[0]).is_file():

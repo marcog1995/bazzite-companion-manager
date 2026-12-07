@@ -2,6 +2,8 @@
 # Session switching without restarting the display manager or SDDM.
 set -euo pipefail
 mode="${1:-plasma}"
+wake_switch=false
+if [[ "$mode" == wake-game ]];then wake_switch=true; mode=game;fi
 [[ "$mode" == status ]] && mode=status
 case "$mode" in
   plasma|desktop|game|gamescope|status|--dry-run) ;;
@@ -43,10 +45,26 @@ case "$mode" in
     if (( gamescope && ! plasma ));then echo 'Game Mode is already active.';exit 0;fi
     if (( ! plasma ));then echo 'ERROR: Plasma is not active. No session switch.' >&2;exit 1;fi
     if grep -Eq '^NoNewPrivs:[[:space:]]*1([[:space:]]|$)' /proc/self/status && [[ "${BSM_SESSION_RELAYED:-0}" != 1 ]] && command -v systemd-run >/dev/null; then
-      exec systemd-run --user --collect --no-block --quiet \
+      relay=(--no-block)
+      next=game
+      if "$wake_switch";then relay=(--wait);next=wake-game;fi
+      exec systemd-run --user --collect "${relay[@]}" --quiet \
         --unit="bsm-session-game-${uid}-$$" \
         /usr/bin/env BSM_SESSION_RELAYED=1 \
-        "$HOME/.local/share/bazzite-shortcuts-manager/bin/session-switch" game
+        "$HOME/.local/share/bazzite-shortcuts-manager/bin/session-switch" "$next"
+    fi
+    if "$wake_switch";then
+      session="$(loginctl show-user "$uid" -p Display --value)"
+      [[ -n "$session" && "$(loginctl show-session "$session" -p Active --value)" == yes &&
+         "$(loginctl show-session "$session" -p Remote --value)" == no ]] ||
+        { echo 'ERROR: No active local session for controller wake.' >&2; exit 1; }
+      lock="$(loginctl show-session "$session" -p LockedHint --value)"
+      [[ "$lock" == yes || "$lock" == no ]] ||
+        { echo 'ERROR: Plasma lock state is unavailable.' >&2; exit 1; }
+      if [[ "$lock" == yes ]] && ! command -v steamosctl >/dev/null 2>&1;then
+        echo 'ERROR: The supported session switch is unavailable while Plasma is locked.' >&2
+        exit 1
+      fi
     fi
     # Bazzite session switching; does not directly restart SDDM.
     if command -v steamosctl >/dev/null 2>&1;then
