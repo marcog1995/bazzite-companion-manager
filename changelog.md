@@ -36,7 +36,7 @@
 - Reduce accidental zoom in BSM Remote while respecting browser accessibility controls. Use the existing SSH workflow for iPhone and iPad automation.
 - Identify a controller wake through kernel IRQ or Bluetooth Management evidence when available. Compare physical device event counters as a fallback and correlate Bluetooth adapter events with paired gamepad connections.
 - Select a connected physical display directly from Remote in KDE. Verify it is active before disabling other physical outputs, and report when Game Mode does not support direct switching.
-- Run authorized Remote actions on tap and report results inline. Wake-on-LAN adapter setup remains in the desktop Manager.
+- Run authorized Remote actions on tap and report results inline.
 
 ## 1.3.0
 
@@ -91,7 +91,6 @@
 
 - Configure **Wake-on-Controller** from a compact panel at the top of **Controllers**. The Manager detects eligible Bluetooth and USB controllers, groups devices that share a wireless receiver, and reports what the system can verify.
 - Enable wake on a compatible USB Bluetooth adapter independently of the BlueZ wake policy for each paired controller.
-- Configure **Wake-on-LAN** in **LAN Web** for active Ethernet profiles. The panel shows the MAC address and explains how to send a Magic Packet from the local network.
 - Restore previous wake settings from the Manager. Reset and full uninstall also restore the settings the Manager changed.
 
 ## 1.0.3
