@@ -287,15 +287,39 @@ class TailscaleRemoteTests(unittest.TestCase):
             self.assertEqual(call('POST', '/api/lan/remote', {'operation': 'tailscale-console'})[0], 200)
             open_browser.assert_called_once_with(ts.TAILSCALE_DNS_CONSOLE_URL, new=2)
 
-        # Verify inspect_pyz requires remote_tailscale.py in the release payload.
+        # Verify remote_tailscale.py is bundled in the .pyz and enforced from 1.4.6+,
+        # while existing 1.4.5 installations without remote_tailscale.py remain inspectable on upgrade.
+        with ZipFile(self.archive) as source:
+            self.assertIn('remote_tailscale.py', source.namelist())
         with tempfile.TemporaryDirectory() as work:
-            candidate = Path(work) / 'missing-tailscale.pyz'
-            with ZipFile(self.archive) as source, ZipFile(candidate, 'w') as target:
+            legacy_145 = Path(work) / 'legacy-145.pyz'
+            with ZipFile(self.archive) as source, ZipFile(legacy_145, 'w') as target:
                 for member in source.infolist():
                     if member.filename != 'remote_tailscale.py':
                         target.writestr(member, source.read(member))
+            self.assertEqual(release_manager.inspect_pyz(legacy_145)['version'], current_version())
+
+            future_146 = Path(work) / 'missing-tailscale-146.pyz'
+            with ZipFile(self.archive) as source, ZipFile(future_146, 'w') as target:
+                for member in source.infolist():
+                    if member.filename == 'remote_tailscale.py':
+                        continue
+                    data = source.read(member)
+                    if member.filename == 'release.json':
+                        meta = json.loads(data)
+                        meta['version'] = '1.4.6'
+                        data = json.dumps(meta).encode()
+                    elif member.filename == 'Decky/BazziteShortcutsManager/package.json':
+                        pkg = json.loads(data)
+                        pkg['version'] = '1.4.6'
+                        data = json.dumps(pkg).encode()
+                    elif member.filename == 'release_manager.py':
+                        data = data.replace(f"VERSION = '{current_version()}'".encode(), b"VERSION = '1.4.6'")
+                    elif member.filename == 'BSM-Remote/sw.js':
+                        data = data.replace(f"const VERSION = '{current_version()}-".encode(), b"const VERSION = '1.4.6-")
+                    target.writestr(member, data)
             with self.assertRaisesRegex(ValueError, 'Tailscale'):
-                release_manager.inspect_pyz(candidate)
+                release_manager.inspect_pyz(future_146)
 
 
 if __name__ == '__main__':

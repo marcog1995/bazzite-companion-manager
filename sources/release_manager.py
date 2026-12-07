@@ -212,7 +212,7 @@ def inspect_pyz(pyz):
                         raise ValueError('BSM Remote asset integrity mismatch: '+asset)
             if version_tuple(version)>=(1,1,5) and 'remote_acme.py' not in names:
                 raise ValueError('Missing BSM Remote automatic HTTPS setup module')
-            if version_tuple(version)>=(1,4,5) and 'remote_tailscale.py' not in names:
+            if version_tuple(version)>=(1,4,6) and 'remote_tailscale.py' not in names:
                 raise ValueError('Missing BSM Remote Tailscale HTTPS module')
             if version_tuple(version)>=(1,2,0) and 'assets/favicon.png' not in names:
                 raise ValueError('Missing Manager favicon')
