@@ -33,6 +33,7 @@ from release_manager import KEYBOARD_UNIT, KEYBOARD_UNITS
 from service_maintenance import SYSTEM_UNITS as MANAGED_SYSTEM_UNITS, USER_UNITS as MANAGED_USER_UNITS
 import update_install
 import wake_on_controller
+import wake_on_lan
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -150,6 +151,7 @@ DECKY_INSTALLER = Path(__file__).resolve().parent/'decky_installer.py'
 SELECTIVE_UNINSTALLER = Path(__file__).resolve().parent/'selective_uninstall.py'
 SERVICE_MAINTENANCE = Path(__file__).resolve().parent/'service_maintenance.py'
 WAKE_HELPER = Path(__file__).resolve().with_name('wake_on_controller.py')
+LAN_WAKE_HELPER = WAKE_HELPER.with_name('wake_on_lan.py')
 DECKY_PATH = HOME/'homebrew/plugins/BazziteShortcutsManager'
 
 def display_manager_installed():
@@ -181,7 +183,7 @@ def interface_states(tailscale=None):
         config = remote_access.settings()
         if not config.get('enabled'):
             return {'bsm-remote':'Disabled'}
-        if remote_access.mode(config) == 'tailscale':
+        if remote_access.mode(config) == 'tailscale' and not remote_access.direct_tailscale(config):
             if tailscale is None:
                 import remote_tailscale
                 tailscale = remote_tailscale.status()
@@ -258,6 +260,8 @@ def change_remote_https(data, *, enabled, acme_provider=None):
 def configure_tailscale():
     import remote_access
     import remote_tailscale
+    if not remote_access.addon_installed():
+        raise ValueError('Install BSM Remote under Optional interfaces first.')
     remote_tailscale.enable_service()
     with release_manager.installation_lock():
         config, created = remote_tailscale.configuration(remote_access.settings(),interactive=True)
@@ -313,7 +317,7 @@ def verify_remote_https(config):
             pass
         time.sleep(.25)
     if tailscale:
-        raise ValueError('Tailscale Serve did not deliver the BSM Remote page over trusted HTTPS. Check the tailnet connection and HTTPS Certificates.')
+        raise ValueError('The tailnet did not deliver BSM Remote over trusted HTTPS. Check the connection and HTTPS Certificates.')
     raise ValueError('The certificate was obtained, but the HTTPS listener did not start. Check the LAN port and try again.')
 
 
@@ -339,6 +343,19 @@ def enable_remote_certificate(provider, hostname, bind, certificate, network=Non
     if network:
         fields.update(interface=network['interface'],manageDns=True)
     return change_remote_https(fields,enabled=True,acme_provider=provider)
+
+
+def lan_wake_change(profile, action):
+    if not isinstance(profile, str) or not wake_on_lan.UUID.fullmatch(profile):
+        raise ValueError('Choose an active Ethernet profile.')
+    if action not in ('enable', 'restore'):
+        raise ValueError('Choose a valid Wake-on-LAN operation.')
+    adapter = next((row for row in wake_on_lan.inventory(HOME)['adapters'] if row['id'] == profile), None)
+    if not adapter or not adapter['canEnable' if action == 'enable' else 'canRestore']:
+        raise ValueError('This Wake-on-LAN setting is unavailable. Refresh the Ethernet connections and try again.')
+    result = terminal_action([sys.executable, str(LAN_WAKE_HELPER), action, profile],
+                             'Wake-on-LAN', track_completion=True)
+    return {**result, 'message': 'Complete any authorization prompts in Konsole.'}
 
 
 def start_remote_setup(data):
@@ -1995,7 +2012,7 @@ def selective_remove_preview(components,choice):
 def stage_cleanup_modules(directory):
     source = Path(__file__).parent
     for name in ('release_manager.py','remote_access.py','remote_tailscale.py','remote_desktop.py',
-                 'remote_layout.py','display_discovery.py','host_dependencies.py','wake_on_controller.py'):
+                 'remote_layout.py','display_discovery.py','host_dependencies.py','wake_on_controller.py','wake_on_lan.py'):
         shutil.copy2(source/name,directory/name)
 
 
@@ -2925,6 +2942,7 @@ class Handler(BaseHTTPRequestHandler):
                 token=parse_qs(path.query).get('token',[''])[0]
                 data=component_job_status(token)
             elif path.path=='/api/update/log':data=manager_update_status(self.server)
+            elif path.path=='/api/lan/wake':data=wake_on_lan.inventory(HOME)
             elif path.path=='/api/lan/remote':
                 import remote_access
                 import remote_desktop
@@ -3070,6 +3088,7 @@ class Handler(BaseHTTPRequestHandler):
                             out=remote_desktop.configure(data.get('username',''),data.get('password',''),
                                                          data.get('port',remote_desktop.SUNSHINE_PORT))
                 else: raise ValueError('Unknown BSM Remote operation')
+            elif path=='/api/lan/wake':out=lan_wake_change(data.get('id'),data.get('action'))
             elif path=='/api/profile/import':out=import_portable_profile(data.get('section'),data.get('document'))
             elif path=='/api/screens/save':out=save_screens(data['doc'], data.get('baseline'))
             elif path=='/api/screens/preview':out=screen_preview(data['name'],data.get('doc'))

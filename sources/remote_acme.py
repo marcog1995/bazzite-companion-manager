@@ -161,6 +161,13 @@ def local_address(hostname):
 
 
 def publish_lan_address(provider, hostname, address, token):
+    if not access.private_ipv4(address):
+        raise SetupError('Choose this PC’s private LAN IPv4 address.')
+    try:
+        with socket.socket() as probe:
+            probe.bind((address,0))
+    except OSError:
+        raise SetupError('The selected LAN address is no longer active on this PC. Refresh and retry.') from None
     remote_dns.publish(provider,hostname,address,token)
     deadline = time.monotonic() + 35
     while True:
@@ -170,8 +177,18 @@ def publish_lan_address(provider, hostname, address, token):
         except SetupError:
             pass
         if time.monotonic() >= deadline:
-            raise SetupError('The DNS record was updated, but this network does not resolve it to the selected PC address. Check DNS cache or rebind protection. Use a resolver exception for this hostname or Local HTTP.')
+            break
         time.sleep(2)
+    public = remote_dns.public_ipv4_records(hostname)
+    if public == {address}:
+        raise SetupError(f'Public DNS points {hostname} to this PC, but the local resolver returns a different answer. '
+                         'Check DNS rebinding protection or stale local cache. Allow this hostname in the resolver, '
+                         'use a local DNS entry or select Tailscale HTTPS.')
+    if public is not None:
+        raise SetupError('The DNS provider accepted the update, but public DNS does not yet return just this PC’s '
+                         'private address. Check propagation and the DNS record, then retry.')
+    raise SetupError('The DNS provider accepted the update, but this PC could not verify local or public DNS. '
+                     'Check the connection and local resolver, then retry.')
 
 
 def refresh_lan_dns(config, address):
@@ -302,27 +319,10 @@ def _publish_certificate(hostname, directory):
         chain, key = (base / (hostname+'.crt')).read_bytes(), (base / (hostname+'.key')).read_bytes()
     except OSError:
         raise SetupError('The ACME client did not return a certificate and private key.') from None
-    if not 0 < len(chain) <= 512_000 or not 0 < len(key) <= 64_000:
-        raise SetupError('The ACME client returned an invalid certificate.')
-    pem = chain.rstrip(b'\n')+b'\n'+key
-    target = directory / 'server.pem'
-    # Publish both parts as one private atomic file. The listener can always
-    # reload the last verified pair, even if Lego fails midway through renewal.
-    with tempfile.NamedTemporaryFile(dir=directory) as candidate:
-        candidate.write(pem)
-        candidate.flush()
-        try:
-            access.tls_context({'certificate':candidate.name,'key':candidate.name})
-            result = subprocess.run(['openssl','verify','-verify_hostname',hostname,
-                                     '-untrusted',candidate.name,candidate.name],
-                                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5)
-        except (OSError,ValueError,subprocess.SubprocessError):
-            raise SetupError('Could not verify the issued HTTPS certificate.') from None
-        if result.returncode:
-            raise SetupError('The issued certificate is not trusted for this DNS name.')
-    if not target.is_file() or target.is_symlink() or target.read_bytes() != pem or target.stat().st_mode & 0o077:
-        release_manager._atomic_bytes(target,pem,0o600)
-    return target
+    try:
+        return access.publish_certificate(hostname,directory,chain,key)
+    except ValueError as error:
+        raise SetupError(str(error)) from None
 
 
 def provision(provider, hostname, token, *, progress=None):

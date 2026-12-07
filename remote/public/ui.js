@@ -588,6 +588,9 @@ export function settingsPage(pc, state, h) {
     {maxlength:64});
   const invite = input('', {type:'url', spellcheck:'false', autocapitalize:'off'});
   const theme = select([['auto','System'],['light','Light'],['dark','Dark']], state.theme, {onchange:e => h.theme(e.target.value)});
+  const secure = globalThis.isSecureContext === true;
+  const manual = node('div', {class:'stack'}, field('Pairing link', invite),
+    row(button('Continue', () => h.invitation(invite.value.trim()))));
   const pair = card(node('div', {class:'toolbar spread'}, node('h2', {}, 'Pair a PC'),
     node('a', {class:'btn', href:'./guide.txt', target:'_blank', rel:'noopener'}, 'BSM Remote guide')),
     invitation ? node('div', {class:'stack'},
@@ -602,10 +605,10 @@ export function settingsPage(pc, state, h) {
       : node('div', {class:'stack'},
         notice('In the desktop Manager, open BSM Remote and create a pairing invitation. Keep that section open until pairing finishes.'),
         row(button('Scan QR code', h.scan, {kind:'primary', symbol:'clipboard'})),
-        node('details', {}, node('summary', {}, 'Use a pairing link and code'),
-          node('div', {class:'stack'}, field('Pairing link', invite),
-            row(button('Continue', () => h.invitation(invite.value.trim())))))));
-  return node('div', {class:'stack'}, title('Settings'), pair,
+        secure ? node('details', {}, node('summary', {}, 'Use a pairing link and code'), manual) : manual));
+  const httpStatus = !secure && location.protocol === 'http:' &&
+    card(node('h2', {}, 'Local HTTP'), notice('Use a trusted local network. Pair by link or QR photo and send clipboard text manually. Live camera access, browser clipboard and the offline app require HTTPS.'));
+  return node('div', {class:'stack'}, title('Settings'), httpStatus, pair,
     pc && pcSettings(pc),
     card(node('h2', {}, 'Appearance'), field('Theme',theme),
       notice('BSM Remote __REMOTE_VERSION__'), state.offlineReady && notice('Offline interface ready on this device.'),

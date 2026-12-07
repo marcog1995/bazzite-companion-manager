@@ -152,19 +152,15 @@ def setup_shared_backend():
     for filename in ('manager.py','display_discovery.py',
                      'release_manager.py','release.json','update_install.py','install_selected.py',
                      'remote_access.py','remote_acme.py','remote_sync.py','remote_server.py','remote_desktop.py','remote_layout.py','remote_tailscale.py','remote_dns.py',
-                     'service_maintenance.py','host_dependencies.py','button_glyphs.json','wake_on_controller.py'):
+                     'service_maintenance.py','host_dependencies.py','button_glyphs.json','wake_on_controller.py','wake_on_lan.py'):
         origin=source/filename
         if not origin.is_file():raise ValueError('Missing backend resource '+filename)
         target=dest/filename
         if target.is_symlink():raise ValueError('Unsafe backend resource: '+str(target))
         release_manager._atomic_bytes(target,origin.read_bytes())
-    obsolete = [dest/'wake_on_controller.py.bsm-wake-original', dest/'wake_on_lan.py']
-    cache = dest/'__pycache__'
-    if not cache.is_symlink():
-        obsolete.extend(cache.glob('wake_on_lan.*.pyc'))
-    for path in obsolete:
-        if not path.is_symlink() and path.is_file() and path.stat().st_uid == os.getuid():
-            path.unlink()
+    obsolete = dest/'wake_on_controller.py.bsm-wake-original'
+    if obsolete.is_file() and not obsolete.is_symlink() and obsolete.stat().st_uid == os.getuid():
+        obsolete.unlink()
     icons=dest/'assets'
     if icons.is_symlink():raise ValueError('Backend assets directory cannot be a symlink')
     icons.mkdir(parents=True,exist_ok=True)
@@ -203,8 +199,8 @@ def setup_shared_backend():
 def setup_remote_service():
     """Replace the old shared listener in place and migrate its settings."""
     import remote_access
-    config = remote_access.settings()
-    if not config.get('endpoint'):
+    config = remote_access.upgrade_config(remote_access.settings())
+    if not config.get('endpoint') and remote_access.mode(config) != 'http':
         config = remote_access.http_config(remote_access.network_for(),old=config)
     config.pop('remoteOnly',None)
     remote_access.write(remote_access.SETTINGS,config)

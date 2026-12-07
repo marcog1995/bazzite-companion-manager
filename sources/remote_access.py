@@ -74,12 +74,47 @@ def settings():
 
 
 def mode(config):
+    if config.get('tlsProvider') == 'tailscale':
+        return 'tailscale'
     return config.get('mode', 'https')
+
+
+def upgrade_config(config):
+    if config.get('transport') not in ('http','https'):
+        return config
+    # The earlier experimental implementation issued unscoped tokens in both
+    # transports. Their origin cannot be determined safely on upgrade.
+    with pairing_lock():
+        old = devices()
+        scoped = {key: value for key, value in old.items()
+                  if value.get('realm') in ('http','https')}
+        if scoped != old:
+            write(DEVICES,scoped)
+        INVITE.unlink(missing_ok=True)
+    updated = dict(config)
+    transport = updated.pop('transport')
+    updated.pop('remoteOnly',None)
+    auto_dns = updated.pop('acmeAutoDns',False)
+    updated.pop('acmeLastIpv4',None)
+    if transport == 'http':
+        network = network_for(address=config.get('bind','')) or network_for()
+        port = urlsplit(config.get('endpoint','')).port
+        return http_config(network,enabled=config.get('enabled',False),
+                           old={**updated,'mode':'http','httpPort':port})
+    updated['mode'] = 'tailscale' if direct_tailscale(updated) else 'https'
+    if auto_dns and updated.get('acmeProvider'):
+        network = network_for(address=updated.get('bind',''))
+        updated.update(manageDns=True,interface=network['interface'] if network else '')
+    return updated
+
+
+def direct_tailscale(config):
+    return mode(config) == 'tailscale' and config.get('tlsProvider') == 'tailscale'
 
 
 def listener(config):
     kind = mode(config)
-    if kind == 'tailscale':
+    if kind == 'tailscale' and not direct_tailscale(config):
         return '127.0.0.1', TAIL_PROXY_PORT
     return config['bind'], urlsplit(config['endpoint']).port or (80 if kind == 'http' else 443)
 
@@ -112,11 +147,13 @@ def network_for(interface='', address=''):
 
 def http_config(selected=None, *, enabled=True, old=None):
     old = old or {}
+    port = old.get('httpPort') if mode(old) == 'http' else None
+    port = port if port in (HTTP_PORT, DEFAULT_PORT) else HTTP_PORT
     config = {'mode':'http','enabled':enabled,'name':old.get('name') or socket.gethostname()[:64],
-              'staticDirectory':str(app_directory())}
+              'staticDirectory':str(app_directory()),'httpPort':port}
     if selected:
         bind = selected['address']
-        origin = f'http://{bind}:{HTTP_PORT}'
+        origin = f'http://{bind}:{port}'
         names = {socket.gethostname().lower(), socket.gethostname().lower().split('.')[0]+'.local'}
         config.update(bind=bind, endpoint=origin, origin=origin, app=origin+'/',
                       interface=selected['interface'], prefix=selected['prefix'],
@@ -183,6 +220,30 @@ def tls_context(config):
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(config['certificate'], config['key'], password=lambda: '')
     return context
+
+
+def publish_certificate(hostname, directory, chain, key):
+    if not 0 < len(chain) <= 512_000 or not 0 < len(key) <= 64_000:
+        raise ValueError('The ACME client returned an invalid certificate.')
+    pem = chain.rstrip(b'\n')+b'\n'+key
+    target = directory / 'server.pem'
+    # Publish both parts as one private atomic file. The listener can always
+    # reload the last verified pair, even if Lego fails midway through renewal.
+    with tempfile.NamedTemporaryFile(dir=directory) as candidate:
+        candidate.write(pem)
+        candidate.flush()
+        try:
+            tls_context({'certificate':candidate.name,'key':candidate.name})
+            result = subprocess.run(['openssl','verify','-verify_hostname',hostname,
+                                     '-untrusted',candidate.name,candidate.name],
+                                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5)
+        except (OSError,ValueError,subprocess.SubprocessError):
+            raise ValueError('Could not verify the issued HTTPS certificate.') from None
+        if result.returncode:
+            raise ValueError('The issued certificate is not trusted for this DNS name.')
+    if not target.is_file() or target.is_symlink() or target.read_bytes() != pem or target.stat().st_mode & 0o077:
+        release_manager._atomic_bytes(target,pem,0o600)
+    return target
 
 
 def private_ipv4(value):
@@ -375,7 +436,7 @@ def install_addon(source, *, interactive=False):
             raise
     if 'mac' in read(SETTINGS, {}):
         write(SETTINGS, config)
-    if config.get('acmeProvider'):
+    if config.get('acmeProvider') or mode(config) == 'tailscale':
         # Renewals keep using the managed certificate across component updates.
         return all(readable_file(Path(config.get(name, ''))) for name in ('certificate','key'))
     tls = import_addon_tls(config,interactive=interactive)

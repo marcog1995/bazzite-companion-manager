@@ -3,7 +3,7 @@ from collections import deque
 from base64 import urlsafe_b64decode
 from contextlib import ExitStack, closing
 from copy import deepcopy
-from http.client import HTTPConnection, HTTPResponse
+from http.client import HTTPConnection, HTTPResponse, HTTPSConnection
 from io import BytesIO
 import importlib
 import json
@@ -339,14 +339,14 @@ class RemoteTests(unittest.TestCase):
         unrelated = {'TCP':{'443':{'HTTPS':True}},'Web':{'pc.fixture.ts.net:443':{'Handlers':{'/':{'Proxy':'http://127.0.0.1:99'}}}}}
         with patch.object(ts,'status',return_value=info), patch.object(ts,'_serve') as command:
             with patch.object(ts,'_serve_status',side_effect=[unrelated,owned]):
-                config,created = ts.configuration({})
+                config,created = ts._serve_configuration({})
             self.assertTrue(created)
             self.assertEqual(config['endpoint'],'https://'+key)
             command.assert_called_once_with('--bg',f'--https={ts.PORT}','--yes',ts.TARGET,interactive=False)
             command.reset_mock()
             with patch.object(ts,'_serve_status',return_value=owned):
                 with self.assertRaisesRegex(ValueError,'already uses port'):
-                    ts.configuration({})
+                    ts._serve_configuration({})
                 ts.remove(config)
             command.assert_called_once_with(f'--https={ts.PORT}','off',interactive=False)
             command.reset_mock()
@@ -413,6 +413,94 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in run.call_args_list],
                              [['ujust','tailscale','enable'],['sudo','tailscale','login']])
             terminal.assert_called_once_with('/dev/tty','w')
+
+    def test_experimental_tailnet_uses_native_tls_without_changing_serve(self):
+        ts = importlib.import_module('remote_tailscale')
+        info = {'ready':True,'domain':'pc.fixture.ts.net','address':'100.100.1.1'}
+        with patch.object(ts,'status',return_value=info), patch.object(ts,'_serve_status',return_value={}), \
+                patch.object(ts,'_serve') as serve, \
+                patch.object(ts,'provision',return_value=(info['domain'],info['address'],self.certificate)) as issue:
+            config,created = ts.configuration({'name':'Saved PC'},interactive=True)
+            self.assertFalse(created)
+            self.assertTrue(self.access.direct_tailscale(config))
+            self.assertEqual(self.access.listener(config),(info['address'],ts.CERT_PORT))
+            self.assertEqual(config['name'],'Saved PC')
+            issue.assert_called_once_with(info['domain'],interactive=True)
+            ts.remove(config)
+            serve.assert_not_called()
+        with patch.object(ts,'status',return_value=info), \
+                patch.object(ts,'_serve_status',return_value={'TCP':{str(ts.CERT_PORT):{'HTTPS':True}}}), \
+                patch.object(ts,'provision') as issue, self.assertRaisesRegex(ValueError,'already uses port'):
+            ts.configuration({})
+        issue.assert_not_called()
+
+    def test_direct_tailscale_restricts_host_origin_token_and_stream_peer(self):
+        ts = importlib.import_module('remote_tailscale')
+        access = self.access
+        url = 'https://pc.fixture.ts.net:8766'
+        config = {**self.config,'mode':'tailscale','tlsProvider':'tailscale','endpoint':url,
+                  'origin':url,'app':url+'/', 'bind':'100.100.1.1'}
+        _, auth = self._device(config)
+        with patch.object(ts,'local_tailscale_address') as owned, \
+                patch.object(access,'listener',return_value=('127.0.0.1',0)), \
+                patch.object(access,'tail_ipv4',side_effect=lambda address: address == '127.0.0.1'):
+            server = self.backend.RemoteServer(config)
+            self.addCleanup(server.server_close)
+            thread = threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.02},daemon=True)
+            thread.start()
+            self.addCleanup(thread.join)
+            self.addCleanup(server.shutdown)
+            owned.assert_called_once_with(config['bind'])
+            headers = {'Host':'pc.fixture.ts.net:8766','X-BSM-Remote':'1'}
+            def status(extra):
+                with closing(HTTPSConnection('127.0.0.1',server.server_port,context=ssl._create_unverified_context(),timeout=3)) as connection:
+                    connection.request('GET','/remote/v1/status',headers={**headers,**extra})
+                    reply = connection.getresponse()
+                    reply.read()
+                    return reply.status
+            self.assertEqual(status({}),401)
+            self.assertEqual(status({'Authorization':auth}),200)
+            self.assertEqual(status({'Authorization':auth,'Origin':'https://wrong.test'}),403)
+            handler = object.__new__(self.backend.RemoteHandler)
+            handler.server = server
+            handler.client_address = ('100.100.1.2',12345)
+            self.assertEqual(handler.media_peer(),'100.100.1.2')
+            server.shutdown()
+            thread.join()
+
+    def test_migrate_experimental_http_origin_and_revoke_unscoped_legacy_tokens(self):
+        access = self.access
+        endpoint = 'http://192.168.10.2:8766'
+        original = {'enabled':True,'transport':'http','name':'Old PC','endpoint':endpoint,'bind':'192.168.10.2'}
+        legacy = {'name':'Old Tablet','digest':access.digest('a'*43),'scopes':['configuration']}
+        access.write(access.DEVICES,{'a'*32:legacy,'b'*32:{**legacy,'realm':'http'}})
+        with patch.object(access,'network_for',return_value={'interface':'en-test','address':'192.168.10.2','prefix':24}):
+            upgraded = access.upgrade_config(original)
+        self.assertEqual(upgraded['endpoint'],endpoint)
+        self.assertEqual(upgraded['mode'],'http')
+        self.assertEqual(upgraded['name'],'Old PC')
+        self.assertEqual(list(access.devices()),['b'*32])
+        self.assertTrue(access.authorize('Bearer '+('b'*32)+'.'+('a'*43),mode='http'))
+        with self.assertRaises(PermissionError):
+            access.authorize('Bearer '+('b'*32)+'.'+('a'*43),mode='https')
+
+    def test_dns_rebinding_diagnosis_and_public_resolver_fallback(self):
+        acme = self.acme
+        dns = acme.remote_dns
+        name,address = 'example.duckdns.org','192.168.10.2'
+        replies = [b'{"Status":0,"Answer":42}',b'{"Status":0,"Answer":[{"type":1,"data":"192.168.10.2"}]}']
+        with patch.object(dns,'_request',side_effect=replies) as request:
+            self.assertEqual(dns.public_ipv4_records(name),{address})
+            self.assertEqual(request.call_count,2)
+            self.assertNotIn('authorization',request.call_args.kwargs)
+        with patch.object(acme.time,'monotonic',side_effect=[0,36]), \
+                patch.object(acme.socket,'socket'), \
+                patch.object(acme,'local_address',side_effect=acme.SetupError('Local resolution failed.')), \
+                patch.object(dns,'publish') as publish, \
+                patch.object(dns,'public_ipv4_records',return_value={address}), \
+                self.assertRaisesRegex(acme.SetupError,'rebinding protection'):
+            acme.publish_lan_address('duckdns',name,address,'test-token')
+        publish.assert_called_once_with('duckdns',name,address,'test-token')
 
     def test_tailscale_probe_checks_the_page_after_the_tls_handshake(self):
         config = {'mode':'tailscale','endpoint':'https://pc.fixture.ts.net:8443','bind':'100.100.1.1'}

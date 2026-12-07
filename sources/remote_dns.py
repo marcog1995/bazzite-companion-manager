@@ -1,6 +1,7 @@
 """Publish an explicitly selected private IPv4 address through supported DNS APIs."""
 from __future__ import annotations
 
+import ipaddress
 import json
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
@@ -14,8 +15,8 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def _request(url, *, method='GET', authorization='', data=None):
-    headers = {'Accept':'application/json'}
+def _request(url, *, method='GET', authorization='', data=None, accept='application/json', timeout=12):
+    headers = {'Accept':accept}
     if authorization:
         headers['Authorization'] = authorization
     if data is not None:
@@ -23,7 +24,7 @@ def _request(url, *, method='GET', authorization='', data=None):
     try:
         request = Request(url, method=method, headers=headers,
                           data=json.dumps(data).encode() if data is not None else None)
-        with build_opener(NoRedirect()).open(request,timeout=12) as response:
+        with build_opener(NoRedirect()).open(request,timeout=timeout) as response:
             payload = response.read(1_048_577)
         if len(payload) > 1_048_576:
             raise ValueError('The DNS provider returned an oversized response.')
@@ -54,6 +55,32 @@ def _zone(hostname, get):
         if zone:
             return parent, zone
     raise ValueError('The DNS token cannot access an authoritative zone for this hostname.')
+
+
+def public_ipv4_records(hostname):
+    """Use public DNS-over-HTTPS to diagnose a mismatch with the local resolver."""
+    if not access.setup_hostname(hostname):
+        return None
+    query = urlencode({'name':hostname,'type':'A'})
+    for base in ('https://cloudflare-dns.com/dns-query','https://dns.google/resolve'):
+        try:
+            data = json.loads(_request(base+'?'+query, accept='application/dns-json',timeout=4) or b'null')
+        except ValueError:
+            continue
+        if not isinstance(data,dict) or data.get('Status') not in (0,3):
+            continue
+        records = data.get('Answer')
+        if records is not None and not isinstance(records,list):
+            continue
+        answers = set()
+        for row in records or ():
+            if isinstance(row,dict) and row.get('type') == 1 and isinstance(row.get('data'),str):
+                try:
+                    answers.add(str(ipaddress.IPv4Address(row['data'])))
+                except ValueError:
+                    continue
+        return answers
+    return None
 
 
 def _one(records):
@@ -90,14 +117,17 @@ def _desec(host, address, token):
     def api(path, **options):
         return _json('https://desec.io/api/v1','Token '+token,path,**options)
 
-    zone, _ = _zone(host,lambda name:api('/domains/'+quote(name,safe='')+'/'))
+    zone, domain = _zone(host,lambda name:api('/domains/'+quote(name,safe='')+'/'))
     subname = host.removesuffix('.'+zone) if zone != host else ''
     base = '/domains/'+quote(zone,safe='')+'/rrsets/'
     existing = api(base+quote(subname,safe='')+'/A/') if subname else api(base+'@/A/')
     if existing is not None and _one(existing['records']) == address:
         return
+    minimum = domain.get('minimum_ttl',60)
+    if type(minimum) is not int or minimum < 0:
+        raise ValueError('deSEC returned an invalid minimum TTL.')
     # The bulk PATCH endpoint creates or updates this one RRset.
-    api(base,method='PATCH',data=[{'subname':subname,'type':'A','ttl':existing['ttl'] if existing else 3600,
+    api(base,method='PATCH',data=[{'subname':subname,'type':'A','ttl':existing['ttl'] if existing else max(60,minimum),
                                  'records':[address]}])
 
 

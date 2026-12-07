@@ -184,7 +184,7 @@ def removal_plan(selection):
         if not remote_access.addon_installed():
             raise ValueError('Unverified BSM Remote installation directory')
         remote_paths = (remote_access.app_directory(), remote_access.SETTINGS, remote_access.DEVICES,
-                        remote_access.INVITE, remote_access.ROOT/'remote-acme',
+                        remote_access.INVITE, remote_access.ROOT/'remote-acme',remote_access.ROOT/'remote-tailscale',
                         remote_access.ROOT/'remote-tls/imported',remote_access.ROOT/'remote-https-settings.json',
                         remote_access.ROOT/'remote-receipts.json',remote_access.ROOT/'remote-last-backup.json')
         for path in remote_paths:
@@ -290,6 +290,8 @@ def remove(plan):
     if 'bsm-remote' in plan['selected']:
         import remote_access
         import remote_tailscale
+        import wake_on_lan
+        wake_on_lan.cleanup(HOME)
         remote_tailscale.remove(remote_access.settings(),interactive=True)
     for unit in plan['user_services']:
         path=USER_UNITS/unit

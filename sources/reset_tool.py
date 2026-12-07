@@ -21,6 +21,7 @@ import tempfile
 import zipfile
 
 import wake_on_controller
+import wake_on_lan
 import host_dependencies
 
 from release_manager import KEYBOARD_UNITS
@@ -247,6 +248,11 @@ def preview(mode: str, home: Path, username: str, dependencies=None) -> str:
             lines.append('Restore previous Wake-on-Controller settings and remove Manager USB wake rules.')
     except (OSError,ValueError) as error:
         lines.append('Wake recovery could not be previewed: '+str(error))
+    try:
+        if wake_on_lan.records(home):
+            lines.append('Restore previous Wake-on-LAN settings in managed Ethernet profiles.')
+    except (OSError,ValueError) as error:
+        lines.append('Ethernet wake recovery could not be previewed: '+str(error))
     if decky:
         lines.append('  '+str(decky)+' (verified Manager Decky plugin)')
     if uninstall and (home/'.local/opt/bazzite-shortcuts-manager').exists() and not managed_app(home):
@@ -297,6 +303,11 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None, include_un
                       wake_on_controller.cleanup(home,continue_on_error=uninstall))
     if not wake_ok:
         retained.add(wake_on_controller.state_file(home))
+        if not uninstall:
+            print(failed[-1],file=sys.stderr)
+            return 1
+    if not attempt('Restore Ethernet wake settings',lambda: wake_on_lan.cleanup(home)):
+        retained.add(wake_on_lan.state_file(home))
         if not uninstall:
             print(failed[-1],file=sys.stderr)
             return 1

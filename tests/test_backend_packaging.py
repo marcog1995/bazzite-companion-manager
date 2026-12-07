@@ -36,7 +36,7 @@ class BackendPackagingTests(unittest.TestCase):
         archive = build_pyz(current_version(), directory)
         candidate = directory / 'missing-wake-helper.pyz'
         with ZipFile(archive) as source, ZipFile(candidate, 'w') as package:
-            self.assertNotIn('wake_on_lan.py', source.namelist())
+            self.assertIn('wake_on_lan.py', source.namelist())
             for member in source.infolist():
                 if member.filename != 'wake_on_controller.py':
                     package.writestr(member, source.read(member))
@@ -93,11 +93,11 @@ with patch.dict(os.environ, {'HOME': home}), patch.object(runpy, 'run_path', exe
         home = directory / 'home'
         home.mkdir()
         backend = home / '.local/share/bazzite-shortcuts-manager/backend'
-        legacy = backend / 'wake_on_lan.py'
-        legacy_cache = backend / '__pycache__/wake_on_lan.cpython-311.pyc'
-        legacy_cache.parent.mkdir(parents=True)
+        wake_helper = backend / 'wake_on_lan.py'
+        backend.mkdir(parents=True)
+        wake_helper.write_text('obsolete version')
+        legacy = backend / 'wake_on_controller.py.bsm-wake-original'
         legacy.touch()
-        legacy_cache.touch()
         installer = payload / 'Bazzite-Complete/Bazzite-Toolkit/install-components.py'
         subprocess.run([
             sys.executable, '-I', '-B', '-c',
@@ -109,7 +109,7 @@ with patch.dict(os.environ, {'HOME': home}), patch.object(runpy, 'run_path', exe
             str(installer), str(home),
         ], check=True)
         self.assertFalse(legacy.exists())
-        self.assertFalse(legacy_cache.exists())
+        self.assertEqual(wake_helper.read_bytes(), (payload / 'wake_on_lan.py').read_bytes())
         subprocess.run([
             sys.executable, '-I', '-B', '-c',
             'import sys; sys.path.insert(0, sys.argv[1]); import remote_server',

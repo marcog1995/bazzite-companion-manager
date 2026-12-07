@@ -19,6 +19,7 @@ from urllib.parse import urlsplit, parse_qs
 import manager as bsm
 import remote_access as access
 import remote_acme
+import remote_tailscale
 import remote_desktop as desktop
 import remote_layout
 import remote_sync as sync
@@ -54,7 +55,10 @@ class RemoteServer(ThreadingHTTPServer):
         if kind not in ('http','https','tailscale') or urlsplit(config['endpoint']).scheme != (
                 'http' if kind == 'http' else 'https'):
             raise ValueError('The BSM Remote connection mode and address do not match.')
-        self.tls = access.tls_context(config) if access.mode(config) == 'https' else None
+        direct = access.direct_tailscale(config)
+        if direct:
+            remote_tailscale.local_tailscale_address(config['bind'])
+        self.tls = access.tls_context(config) if kind == 'https' or direct else None
         self.desktop = desktop.Sessions(config,bsm.connected_displays,remote_layout.Layout(bsm.SCREENS,desktop.session_kind))
         self.finished = threading.Event()
         self.attempts = {'pair': deque(), 'auth': deque()}
@@ -93,7 +97,9 @@ class RemoteServer(ThreadingHTTPServer):
         config = self.config
         kind = access.mode(config)
         if ((kind == 'http' and not access.same_lan(config, client_address[0]))
-                or (kind == 'tailscale' and client_address[0] != '127.0.0.1')
+                or (kind == 'tailscale' and not (
+                    access.tail_ipv4(client_address[0]) if access.direct_tailscale(config)
+                    else client_address[0] == '127.0.0.1'))
                 or not self.slots.acquire(blocking=False)):
             self.shutdown_request(request)
             return
@@ -224,9 +230,10 @@ class RemoteHandler(BaseHTTPRequestHandler):
         if len(hosts) != 1:
             return False
         kind = access.mode(config)
-        if kind == 'tailscale' and self.headers.get_all('X-Forwarded-Proto') != ['https']:
+        if kind == 'tailscale' and not access.direct_tailscale(config) and self.headers.get_all('X-Forwarded-Proto') != ['https']:
             return False
-        if kind == 'http' and hosts[0].lower() in [f'{name}:{access.HTTP_PORT}' for name in config.get('aliases', ())]:
+        port = urlsplit(config['endpoint']).port
+        if kind == 'http' and hosts[0].lower() in [f'{name}:{port}' for name in config.get('aliases', ())]:
             return True
         return hosts[0] == urlsplit(config['endpoint']).netloc
 
@@ -236,7 +243,8 @@ class RemoteHandler(BaseHTTPRequestHandler):
         return self.server.config['origin']
 
     def media_peer(self):
-        if access.mode(self.server.config) == 'tailscale':
+        config = self.server.config
+        if access.mode(config) == 'tailscale' and not access.direct_tailscale(config):
             peers = self.headers.get_all('X-Forwarded-For') or []
             return peers[0] if len(peers) == 1 and access.tail_ipv4(peers[0]) else ''
         return self.client_address[0]
@@ -571,15 +579,16 @@ def start(config=None):
     server.desktop.recover_layout()
     server.listen_thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 1}, daemon=True)
     server.listen_thread.start()
-    if config.get('acmeProvider'):
+    if config.get('acmeProvider') or access.direct_tailscale(config):
+        renew = remote_tailscale.renew if access.direct_tailscale(config) else remote_acme.renew
         def renew_certificate():
             while server.listen_thread.is_alive():
                 try:
-                    if remote_acme.renew(config):
+                    if renew(config):
                         server.tls = access.tls_context(config)
                         print('BSM Remote HTTPS certificate renewed.',flush=True)
                 except (OSError,ValueError):
-                    print('BSM Remote could not renew its HTTPS certificate. Check the DNS provider in the Manager.',flush=True)
+                    print('BSM Remote could not renew its HTTPS certificate. Check the connection and certificate settings in the Manager.',flush=True)
                 # The existing service owns the listener and exits on disable.
                 if server.finished.wait(24*60*60):
                     return
