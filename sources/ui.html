@@ -105,15 +105,14 @@
 @media(max-width:800px){.controller-reference-panel .ref-row{grid-template-columns:minmax(0,1fr)}.controller-reference-panel .ref-row span:last-child{display:inline}}
 .chord-warning{background:#46391f;border:1px solid #a98b38;color:#ffe4a1;padding:11px 13px;border-radius:9px;margin:12px 0;font-size:0.867rem}
 .lan-mode [data-tab="bsm-remote"],.lan-mode #install input[type="checkbox"],
-.lan-mode #lanEnable,.lan-mode #lanDisable,.lan-mode .panel:has(#lanUsername),.lan-mode [data-lan-wake-action],
+.lan-mode #lanEnable,.lan-mode #lanDisable,.lan-mode .panel:has(#lanUsername),
 .lan-mode #chooseManagerUpdate,.lan-mode #applyManagerUpdate,.lan-mode #resetPanel,.lan-mode #overviewReset,
 .lan-mode #installKdeLauncher,.lan-mode #refreshKdeMenu,.lan-mode #installNow,.lan-mode #uninstallDecky,
 .lan-mode #installPreview,.lan-mode #componentSelectionNote,.lan-mode #selectedUninstallNow,.lan-mode #selectedUninstallPreview,
 .lan-mode [data-select-group],.lan-mode [data-clear-group],.lan-mode #restartManagedServices,.lan-mode #controllerTest,
 .lan-mode #controllerWake,.lan-mode #custom > .panel:has(#registerCustom,#customImportSlug),
 .lan-mode [data-remove-custom],.lan-mode #actionTestCommandPreview,.lan-mode #actionTestCommandExecute,
-.lan-mode .panel:has(#actionTestCommand) > .muted-sep,.lan-mode #actionTestCommand,
-.lan-mode #lanWakePanel{display:none!important}
+.lan-mode .panel:has(#actionTestCommand) > .muted-sep,.lan-mode #actionTestCommand{display:none!important}
 .lan-mode label[for="actionTestCommand"]{display:none!important}
 @media(max-width:780px){.lan-mode button,.lan-mode select{min-height:44px}.lan-mode .content{min-width:0}}
 
@@ -226,13 +225,6 @@
 <div class="notice" id="lanInstallNotice" hidden>Install LAN Web Interface under Optional interfaces. <button class="btn tiny" type="button" data-goto="install">Open Install &amp; updates</button></div>
 <div class="panel"><h3>LAN Web control</h3><pre id="lanStatus" role="status">Checking status…</pre><div class="controls"><button class="btn" id="lanRefresh">Refresh status</button><button class="btn primary" id="lanEnable" disabled>Enable LAN Web</button><button class="btn warning" id="lanDisable" disabled>Disable LAN Web</button></div></div>
 <div class="panel"><h3>LAN Web sign-in</h3><div class="grid2"><label class="field">Username<input id="lanUsername" autocomplete="off" spellcheck="false" maxlength="32" placeholder="3–32 letters, numbers, _ or -"></label><label class="field">Password<div class="password-row"><input id="lanPassword" type="password" autocomplete="new-password" minlength="4" maxlength="128" placeholder="4–128 characters"><button type="button" class="btn" id="lanShowPassword" aria-pressed="false">Show</button></div></label></div><div class="controls"><button class="btn primary" id="lanSaveCredentials">Save / change credentials</button><button class="btn warning" id="lanResetCredentials" disabled>Reset credentials</button></div></div>
-<div class="panel" id="lanWakePanel">
- <div class="header-bar"><h3>Wake-on-LAN</h3><button class="btn tiny" type="button" id="lanWakeRefresh">Refresh Adapters</button></div>
- <p class="mini-note">Enable wake on a wired connection and check the adapter status.</p>
- <div id="lanWakeDiagnostics" role="status"></div>
- <div id="lanWakeAdapters" class="wake-devices" aria-live="polite"></div>
- <p class="mini-note" id="lanWakeMessage" role="status" hidden></p>
-</div>
 </section>
 <section class="view" id="bsm-remote">
 <h2>BSM Remote</h2>
@@ -521,7 +513,7 @@ function tab(which){
  if(which==='controllers'&&installedModules.controllers){$('controllerSelect').value=preferredController;run(loadController);}
  if(which==='keyboard')run(loadKeyboard);
  if(which==='overview'||which==='install')run(loadState);
- if(which==='lan'){run(refreshLan);run(refreshLanWake);}
+ if(which==='lan')run(refreshLan);
  if(which==='bsm-remote'){
   $('remoteAutomatic').open=true;
   run(async()=>{await loadState();await refreshRemote();await watchRemoteSetup();});
@@ -977,40 +969,6 @@ $('remoteInvite').onclick=()=>run(async()=>{
  }
  remoteInviteTimeout=setTimeout(clearRemoteInvite,300000);
 });
-let lanWakeBusy=false;
-async function refreshLanWake(){
- if(LAN_MODE)return;
- const payload=await api('/api/lan/wake');
- if(currentTab!=='lan')return;
- $('lanWakeDiagnostics').innerHTML=payload.diagnostics.map(message=>'<p class="mini-note">'+esc(message)+'</p>').join('');
- $('lanWakeAdapters').innerHTML=payload.adapters.map(adapter=>{
-  const enable=adapter.canEnable?'<button class="btn tiny" type="button" data-lan-wake-action="enable" data-profile="'+
-   esc(adapter.id)+'">Enable Wake-on-LAN</button>':'';
-  const restore=adapter.canRestore?'<button class="btn tiny" type="button" data-lan-wake-action="restore" data-profile="'+
-   esc(adapter.id)+'">Restore Previous Setting</button>':'';
-  return '<article class="wake-device"><div><strong>'+esc(adapter.interface)+'</strong><p class="mini-note">MAC address <code>'+
-   esc(adapter.mac)+'</code></p></div><div class="controls"><span class="chip">'+
-   esc(adapter.state)+'</span>'+enable+restore+'</div></article>';
- }).join('')||'<p class="mini-note">Connect Ethernet to a NetworkManager wired profile, then refresh.</p>';
-}
-$('lanWakeRefresh').onclick=()=>run(refreshLanWake);
-$('lanWakeAdapters').onclick=event=>{
- const {lanWakeAction,profile}=event.target.dataset;
- if(!lanWakeAction||lanWakeBusy)return;
- run(async()=>{
-  lanWakeBusy=true;
-  const buttons=$('lanWakePanel').querySelectorAll('button');
-  buttons.forEach(button=>button.disabled=true);
-  try{
-   await reportWakeJob('/api/lan/wake',{id:profile,action:lanWakeAction},'lanWakeMessage');
-  }
-  finally{
-   lanWakeBusy=false;
-   buttons.forEach(button=>button.disabled=false);
-   await refreshLanWake();
-  }
- });
-};
 $('lanSaveCredentials').onclick=()=>run(async()=>{
  const username=$('lanUsername').value.trim(),password=$('lanPassword').value;
  const r=await api('/api/lan/credentials',{username,password});

@@ -34,7 +34,6 @@ from release_manager import KEYBOARD_UNIT, KEYBOARD_UNITS
 from service_maintenance import SYSTEM_UNITS as MANAGED_SYSTEM_UNITS, USER_UNITS as MANAGED_USER_UNITS
 import update_install
 import wake_on_controller
-import wake_on_lan
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -152,7 +151,6 @@ DECKY_INSTALLER = Path(__file__).resolve().parent/'decky_installer.py'
 SELECTIVE_UNINSTALLER = Path(__file__).resolve().parent/'selective_uninstall.py'
 SERVICE_MAINTENANCE = Path(__file__).resolve().parent/'service_maintenance.py'
 WAKE_HELPER = Path(__file__).resolve().with_name('wake_on_controller.py')
-LAN_WAKE_HELPER = Path(__file__).resolve().with_name('wake_on_lan.py')
 DECKY_PATH = HOME/'homebrew/plugins/BazziteShortcutsManager'
 
 def display_manager_installed():
@@ -410,19 +408,6 @@ def toggle_lan(enabled):
             remote_access.write(remote_access.SETTINGS,config)
         raise ValueError('LAN Web service operation failed: '+result['output'])
     return lan_settings()
-
-
-def lan_wake_change(profile, action):
-    if not isinstance(profile, str) or not wake_on_lan.UUID.fullmatch(profile):
-        raise ValueError('Choose an active Ethernet profile.')
-    if action not in ('enable', 'restore'):
-        raise ValueError('Choose a valid Wake-on-LAN operation.')
-    adapter = next((row for row in wake_on_lan.inventory(HOME)['adapters'] if row['id'] == profile), None)
-    if not adapter or not adapter['canEnable' if action == 'enable' else 'canRestore']:
-        raise ValueError('This Wake-on-LAN setting is unavailable. Refresh the Ethernet connections and try again.')
-    result = terminal_action([sys.executable, str(LAN_WAKE_HELPER), action, profile],
-                             'Wake-on-LAN', track_completion=True)
-    return {**result, 'message': 'Complete any authorization prompts in Konsole.'}
 
 
 def decky_plugin_installed():
@@ -2056,7 +2041,6 @@ def reset_start(mode,confirmed,remove_dependencies=False):
     shutil.copy2(Path(__file__).with_name('release_manager.py'),tmp/'release_manager.py')
     shutil.copy2(Path(__file__).with_name('host_dependencies.py'),tmp/'host_dependencies.py')
     shutil.copy2(WAKE_HELPER,tmp/WAKE_HELPER.name)
-    shutil.copy2(LAN_WAKE_HELPER,tmp/LAN_WAKE_HELPER.name)
     cleanup='rm -rf -- '+shlex.quote(str(tmp))
     operation='--uninstall' if mode=='uninstall' else '--reset'
     launcher.write_text('#!/usr/bin/env bash\nset -euo pipefail\n' +
@@ -2943,7 +2927,6 @@ class Handler(BaseHTTPRequestHandler):
                 data=component_job_status(token)
             elif path.path=='/api/update/log':data=manager_update_status(self.server)
             elif path.path=='/api/lan/info':data=lan_settings()
-            elif path.path=='/api/lan/wake':data=wake_on_lan.inventory(HOME)
             elif path.path=='/api/lan/remote':
                 import remote_access
                 data={**remote_access.public_settings(lan_ip=_detect_lan_ip()),
@@ -3050,7 +3033,6 @@ class Handler(BaseHTTPRequestHandler):
                     remote_access.revoke(data.get('id'))
                     out=remote_access.public_settings()
                 else: raise ValueError('Unknown BSM Remote operation')
-            elif path=='/api/lan/wake':out=lan_wake_change(data.get('id'),data.get('action'))
             elif path=='/api/profile/import':out=import_portable_profile(data.get('section'),data.get('document'))
             elif path=='/api/screens/save':out=save_screens(data['doc'], data.get('baseline'))
             elif path=='/api/screens/preview':out=screen_preview(data['name'],data.get('doc'))
