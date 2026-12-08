@@ -295,6 +295,7 @@ class WakeTests(unittest.TestCase):
                          {'pad','unknown'})
         self.assertEqual(wake.bluetooth_wake_candidates({'pad':pad,'mouse':(adapter,True,True,False)},adapter),set())
         self.assertEqual(wake.bluetooth_wake_candidates({'pad':(adapter,True,True,True)},adapter),set())
+        self.assertEqual(wake.bluetooth_wake_candidates({'pad':pad,'other pad':(adapter,True,True,True)},adapter),{'pad'})
 
     def test_monitor_requests_switch_once_only_after_verified_resume(self):
         from types import SimpleNamespace
@@ -417,13 +418,23 @@ class WakeTests(unittest.TestCase):
         execute.assert_called_once_with(str(self.home/'.local/share/bazzite-shortcuts-manager/bin/session-switch'),
                                         'wake-game')
 
-    def test_unified_resume_inference_requires_activity_inside_the_window(self):
+    def test_unified_resume_inference_uses_paired_connections_and_activity_inside_the_window(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
 
         wake.switch_on_wake_path(self.home).parent.mkdir(parents=True)
         wake.switch_on_wake_path(self.home).touch()
-        key = 'bt-'+'1'*32
+        adapter_usb = self.host.usb(4,value='enabled')
+        adapter = self.host.adapter(0,adapter_usb)
+        pad = self.host.bluetooth(adapter,1,allowed=True)
+        props = self.host.objects[pad][wake.DEVICE]
+        mouse = self.host.bluetooth(adapter,2,allowed=True,appearance=0x03C2)
+        key = wake.bluetooth_device_key(self.host.objects,adapter,props['Address'])
+        other_usb = self.host.usb(5,value='enabled')
+        counter = self.host.sysfs/'class/wakeup/wakeup0'
+        other_counter = self.host.sysfs/'class/wakeup/wakeup1'
+        self.host.link(counter/'device',adapter_usb)
+        self.host.link(other_counter/'device',other_usb)
         other = 'usb-'+'2'*32
         frames, live = {}, {}
         os_open, os_read, os_close = wake.os.open, wake.os.read, wake.os.close
@@ -461,11 +472,16 @@ class WakeTests(unittest.TestCase):
             return frames[node if fd == 23 else alternate].pop(0) if frames[node if fd == 23 else alternate] else b''
 
         def loop():
-            for index, scenario in enumerate(('early','late','competing','disabled','reconnect only','unrelated IRQ','no suspend')):
+            for index, scenario in enumerate(('early','late','competing','disabled','reconnect only',
+                    'new peer','adapter re-enumeration','competing Bluetooth mouse','unrelated USB',
+                    'unrelated IRQ','no suspend')):
                 with self.subTest(scenario=scenario):
                     timers.clear()
                     frames.clear()
                     live.clear()
+                    self.host.inputs.clear()
+                    props['Connected'] = scenario in ('reconnect only','adapter re-enumeration')
+                    self.host.objects[mouse][wake.DEVICE]['Connected'] = False
                     execute.reset_mock()
                     clock[0] = 100*index + 10
                     with wake.edit_wake_monitor(self.home) as state:
@@ -473,13 +489,32 @@ class WakeTests(unittest.TestCase):
                         if scenario == 'disabled':
                             state['excluded'] = [key]
                     self.host.put(self.host.sysfs/'power/pm_wakeup_irq','11' if scenario=='unrelated IRQ' else '0')
+                    self.host.put(counter/'event_count','4')
+                    self.host.put(other_counter/'event_count','4')
+                    if scenario == 'adapter re-enumeration':
+                        self.host.input(adapter_usb,1,'Bluetooth gamepad','0005',props['Address'])
                     emit(True)
                     if scenario != 'no suspend':
                         slept[0] += 10
+                    if scenario in ('new peer','adapter re-enumeration'):
+                        # A different peripheral's reset must not erase the
+                        # Bluetooth evidence from the whole wake cycle.
+                        self.host.put(other_counter/'event_count','0')
+                    if scenario == 'adapter re-enumeration':
+                        self.host.put(counter/'event_count','5')
+                    if scenario == 'unrelated USB':
+                        self.host.put(other_counter/'event_count','5')
                     emit(False)
                     clock[0] += 2 if scenario != 'late' else 7
                     live[node] = key,'Controller','Bluetooth'
-                    frames[node] = [] if scenario == 'reconnect only' else [activity(clock[0])]
+                    if scenario in ('new peer','adapter re-enumeration','reconnect only','competing Bluetooth mouse','unrelated USB'):
+                        props['Connected'] = True
+                        self.host.input(adapter_usb,2,'Bluetooth gamepad','0005',props['Address'])
+                        frames[node] = []
+                    else:
+                        frames[node] = [activity(clock[0])]
+                    if scenario == 'competing Bluetooth mouse':
+                        self.host.objects[mouse][wake.DEVICE]['Connected'] = True
                     if scenario == 'competing':
                         live[alternate] = other,'Receiver','USB'
                         frames[alternate] = [activity(clock[0])]
@@ -490,10 +525,13 @@ class WakeTests(unittest.TestCase):
                         clock[0] += 5
                         tick()
                     state = wake.wake_monitor_settings(self.home)
-                    if scenario == 'early':
+                    if scenario in ('early','new peer','adapter re-enumeration'):
                         execute.assert_called_once_with(
                             str(self.home/'.local/share/bazzite-shortcuts-manager/bin/session-switch'),'wake-game')
                         self.assertEqual(state['reconnections'][key]['gameMode'],'requested')
+                        if scenario == 'adapter re-enumeration':
+                            self.assertIn('adapter wake counter and a new physical gamepad input',
+                                          wake.switch_diagnostic(self.home).read_text())
                     else:
                         execute.assert_not_called()
                         self.assertNotEqual(state.get('reconnections',{}).get(key,{}).get('gameMode'),'requested')

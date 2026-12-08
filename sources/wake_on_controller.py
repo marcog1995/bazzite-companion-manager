@@ -263,6 +263,18 @@ def event_wake_device(before, after):
     return next(iter(changed)) if changed and len(changed) == 1 else None
 
 
+def advanced_usb_counters(before, after):
+    """Only samples of the same device can confirm an increase."""
+    return {path for path, (identity, count) in after.items()
+            if path in before and identity == before[path][0] and count > before[path][1]}
+
+
+def unrelated_wake_counter(before, after):
+    return any(value is not None and value.isdecimal() and previous.isdecimal()
+               and int(value) > int(previous)
+               for path, value in after.items() if (previous := before.get(path)) is not None)
+
+
 def usb_hub_ports(host, hubs):
     return {path: identity for path in host.usb_nodes() if path.parent in hubs
             if (identity := usb_descriptor(path)) is not None}
@@ -311,9 +323,9 @@ def bluetooth_connections(host, inputs, objects, settings=None):
 
 def bluetooth_wake_candidates(previous, transport):
     peers = {path: values for path, values in previous.items() if values[0] == transport}
-    # A peer already connected before suspend cannot be identified by its
-    # later connection. Disconnected peers are compared after resume.
-    if any(connected and allowed for _, connected, allowed, _ in peers.values()):
+    # A connected non-gamepad with wake permission can explain the adapter
+    # event. Another already-connected gamepad is not a new connection.
+    if any(connected and allowed and not gamepad for _, connected, allowed, gamepad in peers.values()):
         return set()
     # BlueZ class information can be unavailable until the gamepad reconnects
     # and Linux creates its input device.
@@ -465,6 +477,7 @@ def run_wake_switch(home, log):
     wake_timer = game_timer = 0
     armed_test = None
     resume_inputs, resume_activity, resume_connections = {}, {}, set()
+    resume_bluetooth, competing_bluetooth = {}, set()
 
     def monitoring():
         return switch_on_wake_path(home).is_file() or pending_wake_test(wake_monitor_settings(home))
@@ -488,6 +501,8 @@ def run_wake_switch(home, log):
         close_resume_inputs()
         resume_activity.clear()
         resume_connections.clear()
+        resume_bluetooth.clear()
+        competing_bluetooth.clear()
 
     def observation(key, result, observed, *, reconnected=False):
         if not key and not armed_test:
@@ -624,20 +639,48 @@ def run_wake_switch(home, log):
             os.close(fd)
         resume_inputs.clear()
 
-    def check_resume_activity(session, prior, original, counters, hubs, blockers, deadline, earliest, latest):
+    def check_resume_activity(session, prior, original, original_inputs, connections, counters, hubs, blockers,
+                              deadline, earliest, latest):
         nonlocal wake_timer
+        reason = None
         try:
-            blocked = (any(kind == 'resume' for kind, _, _ in management_events(bluetooth))
-                       or wake_event_changes(counters,wake_event_counters(host)) != set()
-                       or wake_event_changes(hubs,wake_event_counters(host,hubs=True)) != set()
-                       or non_controller_events(host) != blockers)
-            if not blocked:
+            transports = {values[0] for values in connections.values()}
+            advanced = advanced_usb_counters(counters,wake_event_counters(host))
+            if any(kind == 'resume' for kind, _, _ in management_events(bluetooth)):
+                reason = 'Bluetooth reported another wake peer'
+            elif (advanced - transports or advanced_usb_counters(hubs,wake_event_counters(host,hubs=True))
+                  or unrelated_wake_counter(blockers,non_controller_events(host))):
+                reason = 'A competing hardware wake counter advanced'
+            if reason is None:
                 settings = wake_monitor_settings(home)
                 try:
                     objects = host.bluez()
                 except (OSError,ValueError,subprocess.SubprocessError):
                     objects = {}
-                live = host.resume_devices(objects,settings)
+                inputs = host.gamepad_inputs()
+                live = host.resume_devices(objects,settings,inputs)
+                live_keys = {key for key, _, _ in live.values()}
+                new_hids = bluetooth_addresses(inputs - original_inputs)
+                for path, (transport, connected, allowed, gamepad) in bluetooth_connections(
+                        host,inputs,objects,settings).items():
+                    if path not in connections or not connected or not allowed:
+                        continue
+                    props = objects[path][DEVICE]
+                    address = props.get('Address','')
+                    was_connected = connections[path][1]
+                    adapter_woke = advanced == {transport}
+                    if was_connected and not (adapter_woke and address.lower() in new_hids):
+                        if adapter_woke and not gamepad:
+                            competing_bluetooth.add(path)
+                        continue
+                    key = bluetooth_device_key(objects,props['Adapter'],address)
+                    if gamepad and key in live_keys:
+                        if time.monotonic() <= deadline:
+                            evidence = ('adapter wake counter and a new physical gamepad input' if was_connected else
+                                        'new connection from a paired controller')
+                            resume_bluetooth[key] = (props.get('Alias') or 'Bluetooth controller', 'Bluetooth', evidence)
+                    elif not gamepad:
+                        competing_bluetooth.add(path)
                 resume_connections.update(details[0] for node,details in live.items()
                                           if details != original.get(node))
                 for node in resume_inputs.keys() - live.keys():
@@ -651,27 +694,29 @@ def run_wake_switch(home, log):
                             if not data:
                                 break
                             if meaningful_input(data,earliest,latest):
-                                resume_activity[key] = (name, transport)
+                                resume_activity[key] = (name, transport, 'gamepad button activity')
                     except OSError as error:
                         if error.errno not in (errno.EAGAIN,errno.EWOULDBLOCK) and node in resume_inputs:
                             os.close(resume_inputs.pop(node))
-                if time.monotonic() < deadline and len(resume_activity) < 2:
+                if time.monotonic() < deadline and len(resume_activity.keys() | resume_bluetooth.keys()) < 2:
                     return GLib.SOURCE_CONTINUE
         except (OSError,ValueError,subprocess.SubprocessError):
-            blocked = True
+            reason = 'Wake evidence became unavailable'
         wake_timer = 0
         close_resume_inputs()
-        key = resume_decision(resume_activity,blocked)
+        if competing_bluetooth:
+            reason = 'A competing Bluetooth device connected'
+        candidates = resume_bluetooth | resume_activity
+        key = resume_decision(candidates, reason is not None)
         summary = (f'{len(resume_connections)} new controller connections, '
                    f'{len(resume_activity)} controllers with button activity')
         if key and any(peer == key for peer, _, _ in live.values()):
-            name, transport = resume_activity[key]
-            request_switch(session, prior + f'Inferred controller wake: {name} via {transport} ({summary})',
+            name, transport, evidence = candidates[key]
+            request_switch(session, prior + f'Inferred controller wake: {name} via {transport} ({evidence} · {summary})',
                            key,reconnected=True)
         else:
             observation(None,None,None)
-            reason = 'Competing or unavailable wake evidence' if blocked else 'No single active controller'
-            record(prior + f'{reason} ({summary}). Session left unchanged.')
+            record(prior + f'{reason or "No single active controller"} ({summary}). Session left unchanged.')
         return GLib.SOURCE_REMOVE
 
     def on_sleep(_bus, _sender, _path, _interface, _member, args, _data=None):
@@ -712,7 +757,7 @@ def run_wake_switch(home, log):
                     offset, time.time(), session, controller_wake_irq(host,eligible), usb_wake_evidence(host,eligible),
                     bluetooth_wake_peers(host,objects,inputs,preferences), counters, eligible,
                     bluetooth_connections(host,inputs,objects,preferences), objects, hubs, usb_hub_ports(host,hubs),
-                    original, non_controller_events(host))
+                    original, set(inputs), non_controller_events(host))
                 return
 
             previous, before_sleep = before_sleep,None
@@ -721,7 +766,8 @@ def run_wake_switch(home, log):
                 return
             resume_time = time.monotonic()
             after = wake_event_counters(host)
-            offset, prepared, session, direct, usb, peers, counters, eligible, connections, objects, hubs, ports, original, blockers = previous
+            (offset, prepared, session, direct, usb, peers, counters, eligible, connections, objects, hubs,
+             ports, original, original_inputs, blockers) = previous
             prior = 'Before suspend: Plasma (' + ('locked' if session[1] else 'unlocked') + '). '
             if sleep_offset()-offset < .02:
                 close_resume_inputs()
@@ -744,6 +790,7 @@ def run_wake_switch(home, log):
                     key = bluetooth_device_key(objects,f'/org/bluez/hci{index}',address)
                 request_switch(session,prior + label,key)
                 return
+            adapter_irq = False
             if not peer_report:
                 device = event_wake_device(counters, after)
                 if irq is None and device in eligible and device in detected:
@@ -752,7 +799,9 @@ def run_wake_switch(home, log):
                     return
                 if device is not None and (irq is None or irq in transport_irqs(host,device)):
                     possible = bluetooth_wake_candidates(connections, device)
-                    if possible:
+                    prior_peers = [row for row in connections.values() if row[0] == device]
+                    adapter_irq = bool(prior_peers)
+                    if possible and not any(active and allowed for _, active, allowed, _ in prior_peers):
                         close_resume_inputs()
                         record(prior + 'Bluetooth adapter wake event detected. Checking paired controller connections.')
                         arguments = session,device,connections,possible,time.monotonic()+6
@@ -766,18 +815,18 @@ def run_wake_switch(home, log):
                         record(prior + f'USB hub {hub.name} reported a wake event. Checking its controller receivers.')
                         wake_timer = GLib.timeout_add(250,check_usb_hub,session,hub,ports,counters,time.monotonic()+3)
                         return
-            if (irq is None and not peer_report
-                    and wake_event_changes(counters,after) == set()):
+            if (irq is None or adapter_irq) and not peer_report:
                 wall = time.time()
-                args = (session,prior,original,counters,hubs,blockers,resume_time+RESUME_WINDOW,
+                args = (session,prior,original,original_inputs,connections,counters,hubs,blockers,resume_time+RESUME_WINDOW,
                         max(prepared, wall-1),wall+RESUME_WINDOW)
                 if check_resume_activity(*args):
                     wake_timer = GLib.timeout_add(350,check_resume_activity,*args)
                 return
             close_resume_inputs()
             observation(None,None,None)
-            record(prior + 'No verified controller wake. Kernel IRQ: ' + (irq or 'unavailable') +
-                   '. Event counters and Bluetooth evidence were unavailable, ambiguous or unrelated to a controller.')
+            reason = ('Bluetooth reported a wake peer that could not be verified' if peer_report else
+                      'The recorded kernel wake IRQ did not identify an eligible controller')
+            record(prior + f'{reason}. Kernel IRQ: {irq or "unavailable"}. Session left unchanged.')
         except (OSError,ValueError,subprocess.SubprocessError) as error:
             observation(None,None,None)
             close_resume_inputs()

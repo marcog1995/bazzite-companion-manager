@@ -1,5 +1,9 @@
 # Release notes
 
+## 1.10.2 — Experimental integration
+
+- Keep the Bluetooth wake observation window open when the kernel's wake attribution is incomplete or a USB counter resets. Correlate paired controllers with physical input and reject competing wake sources.
+
 ## 1.10.1 — Experimental integration
 
 - Report generic and unclassified devices as disabled for Wake on Controller and place them under a collapsed Other devices panel.

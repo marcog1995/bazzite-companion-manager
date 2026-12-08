@@ -1847,7 +1847,7 @@ function renderWakeDevices(payload){
   const testStatus={
    pending:device.testKind==='practice'?'Practice ready. Wake the PC with this controller alone, then refresh.':
     'Test ready. Suspend the PC and wake it with this controller, then refresh.',
-   inferred:'Wake inferred from gamepad button activity after resume.',
+   inferred:'Wake inferred from a controller connection or button activity after resume.',
    reconnected:'A previously run test found an early reconnection.',
    unverified:device.testKind==='practice'?'Practice did not detect a unique early reconnection.':
     'The last test did not identify this controller as the wake source.',
