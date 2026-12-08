@@ -111,6 +111,14 @@
 .remote-section-content .controls,.remote-section-content .field,.remote-section-content p{margin:0}
 .remote-section-content .grid2{align-items:start}
 .remote-section-content code{overflow-wrap:anywhere}
+.remote-connections{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.remote-connection{min-width:0;padding:13px;border:1px solid var(--border);border-radius:11px;background:#141e2e}
+.remote-connection h4,.remote-connection p{margin:0}
+.remote-connection p,.remote-connection .field{margin-top:8px}
+.remote-connection .controls{margin:10px 0 0}
+.remote-connection .filename{display:block;overflow-wrap:anywhere;margin-top:8px}
+.remote-connection .chip.success{background:#234c42}
+
 .remote-consent{display:flex;align-items:center;gap:8px}
 #remoteQr{max-width:100%;height:auto;image-rendering:pixelated;background:#fff}
 </style></head>
@@ -187,10 +195,10 @@
 </div>
 <div class="panel" data-install-group="interfaces"><div class="topline"><h3>Optional interfaces</h3><div class="controls"><button class="btn tiny" type="button" data-select-group="interfaces">Select All</button><button class="btn tiny ghost" type="button" data-clear-group="interfaces">Clear Selection</button></div></div><p class="mini-note">Decky and BSM Remote share saved Manager settings and update with the Manager.</p>
 <div class="component-grid optional-interface-list">
-<label class="component-choice"><input type="checkbox" data-component="bsm-remote"><span><strong>BSM Remote</strong><small>Open the Manager from another device using Local HTTP, Local HTTPS or Tailscale.</small></span><em data-installed="bsm-remote">Not installed</em></label>
+<label class="component-choice"><input type="checkbox" data-component="bsm-remote"><span><strong>BSM Remote</strong><small>Open the Manager through any combination of Local HTTP, Local HTTPS and Tailscale HTTPS.</small></span><em data-installed="bsm-remote">Not installed</em></label>
 <label class="component-choice"><input type="checkbox" data-component="remote-desktop"><span><strong>Remote Desktop Streaming</strong><small>Stream and control the local desktop through BSM Remote. Includes BSM Remote if needed.</small></span><em data-installed="remote-desktop">Not installed</em></label>
 <div class="optional-interface-row"><label class="component-choice"><input type="checkbox" data-component="decky"><span><strong>Decky Loader Plugin</strong><small>View and edit controller shortcuts in Steam Game Mode. Requires Decky Loader.</small></span><em data-installed="decky">Not installed</em></label></div>
-</div><p class="mini-note">Removes the plugin only; Decky Loader and your mappings remain.</p></div>
+</div><div id="installRemoteConnections" hidden><div class="topline"><h4>Connection Status</h4><button class="btn tiny" type="button" data-goto="bsm-remote">Manage connections</button></div><div id="installRemoteConnectionStates" class="controls" role="status"></div></div></div>
 <div class="panel"><div id="componentSelectionNote" class="notice">No optional components selected.</div><div class="controls"><button class="btn" id="installPreview">Preview selected components</button><button class="btn primary" id="installNow" disabled>Install selected components</button><button class="btn" id="installAll">Install All</button></div><p class="mini-note">The installation opens in Konsole. Unselected components are unchanged.</p><pre id="installLog" hidden></pre></div>
 <div class="panel"><h3>Uninstall selected components</h3><p class="mini-note">Select components above and choose Uninstall. Other components and saved mappings remain. Mappings for removed features are inactive until reinstallation. To remove everything, use Cleanup &amp; Restore below.</p><div class="controls"><button class="btn" id="selectedUninstallPreview" disabled>Preview selected removal</button><button class="btn warning" id="selectedUninstallNow" disabled>Uninstall selected components</button></div><pre id="selectedUninstallLog" hidden></pre></div>
 <div class="panel" id="resetPanel" style="border-color:#785354"><h3>Cleanup &amp; Restore</h3>
@@ -209,25 +217,39 @@
 <section class="view" id="bsm-remote">
 <h2>BSM Remote</h2>
 <div class="panel" id="remotePanel">
-<div class="topline"><h3>Setup and pairing</h3><div class="toolbar"><button class="btn tiny" type="button" data-goto="install">Install &amp; updates</button><button class="btn tiny" type="button" data-doc="remote" data-doc-jump="diagnostics">BSM Remote guide</button></div></div>
-<div class="grid2">
-<label class="field">Connection mode<select id="remoteMode"><option value="http">Local — HTTP</option><option value="https">Local — HTTPS</option><option value="tailscale">Tailscale — HTTPS</option></select></label>
-<label class="field" id="remoteNetworkField">Local network<select id="remoteNetwork"></select></label>
-</div>
-<p class="mini-note" id="remoteModeHelp"></p>
+<div class="header-bar"><h3>Connection Status</h3><div class="toolbar"><button class="btn tiny" type="button" data-goto="install">Install &amp; updates</button><button class="btn tiny" type="button" data-doc="remote" data-doc-jump="diagnostics">BSM Remote guide</button></div></div>
 <p class="mini-note" id="remoteConnectionState" role="status"></p>
+<div class="notice" id="remoteInstallNotice" hidden>Install BSM Remote under Optional interfaces.</div>
+<div class="remote-connections" id="remoteConnections">
+ <article class="remote-connection" data-remote-connection="http">
+  <div class="topline"><h4>Local HTTP</h4><span class="chip" data-connection-state>Checking</span></div>
+  <code class="filename" data-connection-address hidden></code><p class="mini-note" data-connection-detail hidden></p>
+  <p class="mini-note">Unencrypted. Use a trusted local network. Browser camera access and some features require HTTPS.</p>
+  <label class="field">Local network<select id="remoteNetwork"></select></label>
+  <div class="controls"><button class="btn tiny primary" data-connection-action="connection-http">Enable</button><button class="btn tiny" data-connection-action="disable-http">Disable</button></div>
+ </article>
+ <article class="remote-connection" data-remote-connection="https">
+  <div class="topline"><h4>Local HTTPS</h4><span class="chip" data-connection-state>Checking</span></div>
+  <code class="filename" data-connection-address hidden></code><p class="mini-note" data-connection-detail hidden></p>
+  <div class="controls"><button class="btn tiny" id="remoteConfigureHttps" type="button">Configure</button><button class="btn tiny primary" data-connection-action="connection-https">Use saved Local HTTPS</button><button class="btn tiny" data-connection-action="disable-https">Disable</button></div>
+ </article>
+ <article class="remote-connection" data-remote-connection="tailscale">
+  <div class="topline"><h4>Tailscale HTTPS</h4><span class="chip" data-connection-state>Checking</span></div>
+  <code class="filename" data-connection-address hidden></code><p class="mini-note" data-connection-detail hidden></p>
+  <div class="controls"><button class="btn tiny primary" data-connection-action="connection-tailscale">Set up Tailscale HTTPS</button><button class="btn tiny" data-connection-action="disable-tailscale">Disable</button></div>
+  <p class="mini-note"><a id="remoteTailnetDns" href="https://login.tailscale.com/admin/dns" target="_blank" rel="noopener noreferrer" hidden>Tailnet DNS settings</a></p>
+ </article>
+</div>
 <p class="notice" id="remoteConnectionError" role="status" hidden></p>
-<div class="controls"><button type="button" class="btn primary" id="remoteActivate">Enable Local HTTP</button> <a class="btn tiny" id="remoteTailnetDns" href="https://login.tailscale.com/admin/dns" target="_blank" rel="noopener noreferrer" hidden>Tailnet DNS settings</a></div>
-<div class="notice" id="remoteInstallNotice" hidden>Install BSM Remote under Optional interfaces. <button class="btn tiny" type="button" data-goto="install">Open Install &amp; updates</button></div>
-<p class="mini-note" id="remotePhoneAddress" hidden>Open in a browser <code id="remotePhoneUrl"></code></p>
-<details id="remoteAutomatic" class="remote-section" open>
-<summary>HTTPS Setup</summary>
+<details id="remoteAutomatic" class="remote-section">
+<summary>Local HTTPS setup</summary>
 <div class="remote-section-content">
 <div class="notice" id="remoteDependency" hidden>
   <span id="remoteDependencyStatus" role="status"></span>
   <button class="btn tiny" type="button" id="remoteInstallCertificates" hidden>Install certificate support</button>
 </div>
 <div class="grid2">
+<label class="field">Local network<select id="remoteHttpsNetwork"></select></label>
 <label class="field">DNS provider<select id="remoteProvider"></select></label>
 <label class="field" id="remoteSuffixField" hidden>DNS suffix<select id="remoteSuffix"></select></label>
 <label class="field"><span id="remoteDnsLabel">DuckDNS subdomain</span><input id="remoteDnsName" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
@@ -256,7 +278,6 @@
 </div>
 <div class="controls"><button class="btn" type="button" id="remoteEnable">Apply manual HTTPS settings</button></div>
 </div></details>
-<div class="controls"><button class="btn warning" id="remoteDisable">Disable BSM Remote</button></div>
 <details id="remoteDesktopConfig" class="remote-section" hidden><summary>Remote Desktop Streaming</summary><div class="remote-section-content">
 <p id="remoteDesktopStatus" role="status"></p>
 <p class="mini-note" id="remoteDesktopDiagnostics"></p>
@@ -269,6 +290,7 @@
 <div class="controls"><button class="btn primary" id="remoteDesktopSetup">Configure and pair</button><button class="btn" id="remoteDesktopRestart">Recheck services</button><button class="btn warning" id="remoteDesktopStop">Stop streaming services</button></div>
 </div></details>
 <details class="remote-section" id="remotePairDevice"><summary>Pair a device</summary><div class="remote-section-content">
+<label class="field">Connection<select id="remotePairConnection"></select></label>
 <div class="controls"><label><input id="remoteControl" type="checkbox"> Run PC actions</label>
 <label><input id="remoteClipboard" type="checkbox"> Transfer clipboard text</label>
 <label><input id="remoteCustom" type="checkbox"> Run registered custom actions</label>
@@ -277,6 +299,7 @@
 <p class="mini-note" id="remoteStatus" role="status"></p><canvas id="remoteQr" hidden aria-label="One-time pairing QR code"></canvas>
 <div id="remoteInviteField" hidden>
 <label class="field">Pairing link<input id="remoteLink" readonly spellcheck="false" autocomplete="off"></label>
+<button class="btn tiny" type="button" id="remoteCopyLink">Copy link</button>
 <label class="field">Pairing code<input id="remoteCode" readonly spellcheck="false" autocomplete="off"></label>
 </div>
 <div id="remoteDevices" class="controls"></div>
@@ -472,7 +495,7 @@ function resetSection(which){
  if(!which)return;
  if(which==='install')resetInstallDraft();
  if(which==='bsm-remote'){
-  remoteModeEdited=false;
+  clearTimeout(remoteStatusTimer);
   $('remoteConnectionError').hidden=true;
   clearRemoteInvite();
   remoteEdited.clear();
@@ -514,8 +537,8 @@ function tab(which){
  if(which==='controllers'&&installedModules.controllers){$('controllerSelect').value=preferredController;run(loadController);}
  if(which==='keyboard')run(loadKeyboard);
  if(which==='overview'||which==='install')run(loadState);
+ scheduleRemoteStatus();
  if(which==='bsm-remote'){
-  $('remoteAutomatic').open=true;
   run(async()=>{await loadState();await refreshRemote();await watchRemoteSetup();});
   run(refreshLanWake);
  }
@@ -570,6 +593,10 @@ async function loadState(){
  });
  $('overviewRemoteStatus').textContent=s.interfaces?.['bsm-remote']||'Unknown';
  renderServices(s.services);
+ if(currentTab==='install'){
+  $('installRemoteConnections').hidden=!s.components?.['bsm-remote'];
+  if(!$('installRemoteConnections').hidden)await refreshConnectionStatus();
+ }
  return s;
 }
 const SERVICE_LABELS={
@@ -655,76 +682,128 @@ function remoteApp(value){
 function remoteHostname(value){
  try{return new URL(value).hostname;}catch{return '';}
 }
-function updateRemotePhoneAddress(){
- const url=remoteConnection?.config?.enabled?remoteConnection.config.app:'';
- $('remotePhoneAddress').hidden=!url;
- $('remotePhoneUrl').textContent=url||'';
-}
-let lastRemoteEndpoint='';
 let remoteInviteTimeout, remoteInviteVersion=0, remoteInviteBusy=false;
+let remoteInviteConnection='',remoteInviteAddress='';
 let remoteIdleStatus='';
 window.addEventListener('pagehide',()=>{if(currentTab==='bsm-remote')clearRemoteInvite();});
 let remoteProvisionTimer;
 let remoteConnection;
 let remoteDesktopOperation='',remoteDesktopError='';
-let remoteModeEdited=false;
-let remoteConnectionBusy=false;
-const connectionHelp={
- http:'Unencrypted browser connection for trusted local networks. Pairing, settings, sync and WebRTC desktop streaming work with compatible browsers. Live QR scanning and some browser controls require HTTPS.',
- https:'Encrypted on this local network. Enables the offline app, browser clipboard, camera pairing and desktop streaming. Automatic setup uses a DNS provider.',
- tailscale:'Encrypted access from your private tailnet at home or away. Requires a Tailscale account and usually the Tailscale app on the client. BSM device pairing still applies.'
-};
-function renderRemoteMode(){
- const mode=$('remoteMode').value, current=remoteConnection||{};
- $('remoteModeHelp').textContent=connectionHelp[mode];
- $('remoteNetworkField').hidden=mode==='tailscale';
- $('remoteTailnetDns').hidden=mode!=='tailscale'||!current.tailscale?.running||current.tailscale?.certificates&&current.tailscale?.magicDNS;
- $('remoteAutomatic').hidden=$('remoteAdvanced').hidden=mode!=='https';
- const button=$('remoteActivate');
- button.hidden=mode==='https'&&!current.httpsConfig?.endpoint;
- button.textContent=remoteConnectionBusy?'Setting up connection…':
-  {http:'Enable Local HTTP',https:'Use saved Local HTTPS',tailscale:'Set up Tailscale HTTPS'}[mode];
- button.disabled=remoteConnectionBusy||!current.installed||(mode==='http'&&!$('remoteNetwork').options.length);
- $('remoteConnectionState').textContent='BSM Remote · '+(current.service||'Checking')+
-  (mode==='tailscale'?' · '+(current.tailscale?.message||'Checking Tailscale'):'');
+let remoteConnectionBusy='';
+let remoteStatusTimer,remoteStatusGeneration=0;
+const connectionLabels={http:'Local HTTP',https:'Local HTTPS',tailscale:'Tailscale HTTPS'};
+async function refreshConnectionStatus(){
+ if(remoteConnectionBusy||!['install','bsm-remote'].includes(currentTab))return;
+ const view=currentTab, generation=++remoteStatusGeneration;
+ const live=await api('/api/lan/remote/status');
+ if(view!==currentTab||generation!==remoteStatusGeneration)return;
+ if(view==='install'){
+  $('installRemoteConnections').hidden=!live.installed;
+  $('installRemoteConnectionStates').replaceChildren(...Object.entries(connectionLabels).map(([kind,label])=>{
+   const state=live.status?.[kind]?.state||'Checking';
+   const item=document.createElement('span');
+   item.className='chip'+(state==='Active'?' success':'');
+   item.textContent=label+' · '+state;
+   return item;
+  }));
+ }else if(remoteConnection){
+  Object.assign(remoteConnection,live);
+  renderConnections();
+  renderRemoteDesktop();
+ }
 }
-$('remoteMode').onchange=()=>{
- remoteModeEdited=true;
- $('remoteConnectionError').hidden=true;
- renderRemoteMode();
- if($('remoteMode').value==='https')$('remoteAutomatic').open=true;
+
+function renderConnections(){
+ const current=remoteConnection||{}, states=current.status||{}, options=[];
+ const active=Object.values(states).filter(row=>row.state==='Active').length;
+ $('remoteConnectionState').textContent=!current.installed?'Component not installed':current.compatible===false?
+  'Update the installed Manager from Install & updates to manage connections.':
+  'Backend '+({active:'running',activating:'starting',deactivating:'stopping',failed:'error',inactive:'stopped'}[current.backend]||'checking')+
+  ' · '+active+' of 3 active on this PC';
+ for(const item of $('remoteConnections').querySelectorAll('[data-remote-connection]')){
+  const kind=item.dataset.remoteConnection, data=states[kind]||{};
+  const enabling=remoteConnectionBusy==='connection-'+kind;
+  const disabling=remoteConnectionBusy==='disable-'+kind;
+  const setup=kind==='https'&&remoteProvisionRunning;
+  const status=item.querySelector('[data-connection-state]');
+  status.textContent=enabling||setup?'Starting':disabling?'Stopping':(data.state||'Checking');
+  status.classList.toggle('success',status.textContent==='Active');
+  const address=item.querySelector('[data-connection-address]');
+  address.textContent=data.address||'';
+  address.hidden=!data.address;
+  const detail=item.querySelector('[data-connection-detail]');
+  detail.textContent=[data.certificate,data.message].filter(Boolean).join(' · ');
+  detail.hidden=!detail.textContent;
+  const enable=item.querySelector('[data-connection-action^="connection-"]');
+  const disable=item.querySelector('[data-connection-action^="disable-"]');
+  const changed=kind==='http'&&$('remoteNetwork').value!==data.interface;
+  enable.disabled=!current.installed||current.compatible===false||!!remoteConnectionBusy||setup||
+   (kind==='https'&&!data.configured)||(kind==='http'&&!$('remoteNetwork').options.length)||
+   (data.state==='Active'&&!changed&&!data.legacy);
+  disable.disabled=!current.installed||current.compatible===false||!!remoteConnectionBusy||setup||!data.enabled;
+  if(kind==='http')enable.textContent=changed&&data.enabled?'Apply network':'Enable';
+  if(kind==='tailscale')enable.textContent=data.legacy?'Migrate to Serve':data.configured?'Enable':'Set up Tailscale HTTPS';
+  if(current.compatible!==false&&data.state==='Active'&&data.address)options.push([kind,connectionLabels[kind]+' · '+data.address]);
+ }
+ $('remoteConfigureHttps').disabled=!current.installed||current.compatible===false||remoteProvisionRunning||!!remoteConnectionBusy;
+ const ts=current.tailscale;
+ $('remoteTailnetDns').hidden=!ts?.running||(ts.certificates&&ts.magicDNS);
+ const picker=$('remotePairConnection'), prior=picker.value;
+ if(JSON.stringify(options)!==picker.dataset.options){
+  picker.replaceChildren(...options.map(([kind,address])=>new Option(address,kind)));
+  picker.dataset.options=JSON.stringify(options);
+  if(options.some(([kind])=>kind===prior))picker.value=prior;
+ }
+ if(remoteInviteConnection&&!options.some(([kind])=>kind===remoteInviteConnection&&states[kind].address===remoteInviteAddress))clearRemoteInvite();
+ $('remoteInvite').disabled=!picker.options.length||remoteInviteBusy;
+ picker.disabled=!picker.options.length||remoteInviteBusy;
+}
+function scheduleRemoteStatus(){
+ clearTimeout(remoteStatusTimer);
+ if(!['install','bsm-remote'].includes(currentTab)||document.hidden)return;
+ remoteStatusTimer=setTimeout(()=>run(async()=>{
+  try{
+   if(currentTab==='bsm-remote'||!$('installRemoteConnections').hidden)await refreshConnectionStatus();
+  }finally{scheduleRemoteStatus();}
+ }),15000);
+}
+document.addEventListener('visibilitychange',scheduleRemoteStatus);
+$('remoteNetwork').onchange=renderConnections;
+$('remotePairConnection').onchange=()=>clearRemoteInvite();
+$('remoteConfigureHttps').onclick=()=>{
+ $('remoteAutomatic').open=true;
+ $('remoteAutomatic').scrollIntoView({block:'nearest'});
 };
 $('remoteTailnetDns').addEventListener('click',event=>{
  if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.shiftKey)return;
  event.preventDefault();
  run(()=>api('/api/lan/remote/tailnet-dns',{}));
 });
-$('remoteActivate').onclick=()=>run(async()=>{
- if(remoteConnectionBusy)return;
- const mode=$('remoteMode').value;
- remoteModeEdited=true;
- remoteConnectionBusy=true;
- $('remoteConnectionError').hidden=true;
- renderRemoteMode();
- try{
-  const result=await api('/api/lan/remote',{operation:'connection-'+mode,interface:$('remoteNetwork').value});
-  if(result.jobToken){
-   const status=await watchComponentOperation(result,'BSM Remote connection',{announce:false});
-   if(!status?.success){
-    const detail=status?.output?.trim().split('\n').at(-1)?.slice(0,320);
-    throw Error(detail||(status?'Connection setup failed. See Install & updates → Operation log.':
-      'Connection setup is still running or its status is unavailable. Check Konsole and refresh this section.'));
+$('remoteConnections').onclick=event=>{
+ const button=event.target.closest('[data-connection-action]');
+ if(!button||button.disabled||remoteConnectionBusy)return;
+ run(async()=>{
+  const operation=button.dataset.connectionAction;
+  remoteStatusGeneration++;
+  remoteConnectionBusy=operation;
+  $('remoteConnectionError').hidden=true;
+  renderConnections();
+  try{
+   const result=await api('/api/lan/remote',{operation,interface:$('remoteNetwork').value});
+   if(result.jobToken){
+    const status=await watchComponentOperation(result,'BSM Remote connection',{announce:false,refresh:false});
+    if(!status?.success){
+     const detail=status?.output?.trim().split('\n').at(-1)?.slice(0,320);
+     throw Error(detail||'Connection setup has not completed. Check Konsole and the operation log.');
+    }
    }
+  }catch(error){output('remoteConnectionError',error.message);}
+  finally{
+   try{if(currentTab==='bsm-remote')await refreshRemote();}
+   finally{remoteConnectionBusy='';renderConnections();}
   }
-  if($('remoteMode').value===mode)remoteModeEdited=false;
- }catch(error){
-  if($('remoteMode').value===mode)output('remoteConnectionError',error.message);
- }finally{
-  remoteConnectionBusy=false;
-  renderRemoteMode();
- }
- if(currentTab==='bsm-remote')await refreshRemote();
-});
+ });
+};
 let remoteProvisionDeadline=0;
 let remoteProvisionRunning=false;
 let remoteCertificateSupport;
@@ -809,7 +888,7 @@ function setAutomaticHostname(){
  $('remoteDnsName').value=suffix?(hostname.endsWith(ending)?hostname.slice(0,-ending.length):''):hostname;
 }
 function updateRemoteProvisionButton(){
- $('remoteProvision').disabled=remoteProvisionRunning||remoteCertificateInstalling||!remoteCertificateSupport?.available||!$('remoteAgreement').checked||!automaticHostname();
+ $('remoteProvision').disabled=!!remoteConnectionBusy||remoteProvisionRunning||remoteCertificateInstalling||!remoteCertificateSupport?.available||!$('remoteAgreement').checked||!automaticHostname();
 }
 function renderRemoteCertificateSupport(){
  const support=remoteCertificateSupport;
@@ -824,7 +903,6 @@ function renderRemoteCertificateSupport(){
 for(const key of remoteFields){
  remoteField(key).addEventListener('input',()=>{
   remoteEdited.add(key);
-  if(key==='app')updateRemotePhoneAddress();
   if(key!=='endpoint')return;
   updateRemoteOrigin();
   if(!remoteDnsEdited)setAutomaticHostname();
@@ -839,13 +917,13 @@ function updateRemoteOrigin(){
   remoteEdited.add('app');
  }
  lastRemoteEndpoint=endpoint;
- updateRemotePhoneAddress();
 }
 function cancelRemoteInvite(code){
  return api('/api/lan/remote',{operation:'cancel-invite',code},true);
 }
 function clearRemoteInvite(){
  ++remoteInviteVersion;
+ remoteInviteConnection=remoteInviteAddress='';
  const code=$('remoteCode').value;
  if(code)run(()=>cancelRemoteInvite(code));
  clearTimeout(remoteInviteTimeout);
@@ -855,17 +933,19 @@ function clearRemoteInvite(){
  $('remoteStatus').textContent=remoteIdleStatus;
 }
 async function refreshRemote(){
- const {config,httpsConfig={},defaults={},setupHints=[],devices,qrAvailable,installed,automaticSetup,streaming={},networks=[],tailscale={},service}=await api('/api/lan/remote');
+ const {connections={},status={},backend,compatible,httpsConfig={},defaults={},setupHints=[],devices,
+   qrAvailable,installed,automaticSetup,streaming={},networks=[],tailscale={}}=await api('/api/lan/remote');
  if(currentTab!=='bsm-remote')return;
  $('remoteInstallNotice').hidden=installed;
- remoteConnection={config,installed,service,tailscale,httpsConfig,streaming,devices};
- const network=$('remoteNetwork'), chosen=network.value||config.interface;
- network.replaceChildren(...networks.map(item=>new Option(item.interface+' · '+item.address,item.interface)));
- if(networks.some(item=>item.interface===chosen))network.value=chosen;
- if(!remoteModeEdited)$('remoteMode').value=config.mode||'http';
- renderRemoteMode();
- $('remoteEnable').disabled=remoteProvisionRunning||(!installed&&!config.enabled);
- remoteCertificateSupport=installed?automaticSetup:null;
+ remoteConnection={connections,status,backend,compatible,installed,tailscale,httpsConfig,streaming,devices};
+ for(const [id,kind] of [['remoteNetwork','http'],['remoteHttpsNetwork','https']]){
+  const select=$(id), chosen=select.value||connections[kind]?.interface;
+  select.replaceChildren(...networks.map(item=>new Option(item.interface+' · '+item.address,item.interface)));
+  if(networks.some(item=>item.interface===chosen))select.value=chosen;
+ }
+ renderConnections();
+ $('remoteEnable').disabled=remoteProvisionRunning||!installed||compatible===false;
+ remoteCertificateSupport=installed&&compatible!==false?automaticSetup:null;
  renderRemoteCertificateSupport();
  const providers=$('remoteProvider');
  const initialSetup=!providers.options.length;
@@ -874,7 +954,7 @@ async function refreshRemote(){
    const option=document.createElement('option');
    option.value=value;option.textContent=name;providers.append(option);
   }
-  providers.value=config.acmeProvider||'duckdns';
+  providers.value=httpsConfig.acmeProvider||'duckdns';
  }
  for(const key of remoteFields){
   if(!remoteEdited.has(key))remoteField(key).value=httpsConfig[key]??defaults[key]??'';
@@ -883,7 +963,6 @@ async function refreshRemote(){
  if(initialSetup||!remoteDnsEdited)showSuffixes(true);
  if(!remoteDnsEdited)setAutomaticHostname();
  refreshHostnamePreview();
- updateRemotePhoneAddress();
  const hints=$('remoteSetupHints');
  hints.replaceChildren(...setupHints.map(message=>{
   const item=document.createElement('li');
@@ -891,11 +970,9 @@ async function refreshRemote(){
   return item;
  }));
  hints.hidden=!setupHints.length;
- remoteIdleStatus=(config.enabled?'Open BSM Remote on your phone and choose Pair a PC.':'BSM Remote is disabled.')+
+ remoteIdleStatus=($('remotePairConnection').options.length?'Choose a connection and create an invitation.':'Activate a connection before pairing.')+
    (qrAvailable?'':' Pair with the link and code.');
  if(!$('remoteCode').value)$('remoteStatus').textContent=remoteIdleStatus;
- $('remoteDisable').disabled=remoteProvisionRunning||!config.enabled;
- $('remoteInvite').disabled=$('remoteDisable').disabled||remoteInviteBusy;
  renderRemoteDesktop();
  $('remoteStreamingScope').hidden=!streaming.available;
  $('remoteDesktopExisting').hidden=!!streaming.managed;
@@ -927,9 +1004,10 @@ async function refreshRemote(){
  }).flat());
 }
 function remoteDesktopPermission(){
- const {config,devices}=remoteConnection;
- const realm=config.mode==='http'?'http':'https';
- const paired=devices.filter(device=>(device.realm||'https')===realm);
+ const {status,devices}=remoteConnection;
+ const realms=new Set(Object.entries(status).filter(([,row])=>row.state==='Active')
+   .map(([kind])=>kind==='http'?'http':'https'));
+ const paired=devices.filter(device=>realms.has(device.realm||'https'));
  if(paired.some(device=>device.scopes.includes('streaming')))return 'ready';
  return paired.length?'grant':'pair';
 }
@@ -1017,10 +1095,10 @@ async function watchRemoteSetup(){
  remoteProvisionRunning=result.running===true;
  if(remoteProvisionRunning&&!wasRunning)remoteProvisionDeadline=Date.now()+300000;
  updateRemoteProvisionButton();
- $('remoteEnable').disabled=remoteProvisionRunning||!installedModules['bsm-remote'];
+ $('remoteEnable').disabled=remoteProvisionRunning||!installedModules['bsm-remote']||remoteConnection?.compatible===false;
  $('remoteProvisionStatus').textContent=result.message||(wasRunning?'Certificate setup ended. Start a new request to try again.':'');
  if(remoteProvisionRunning){
-  $('remoteDisable').disabled=$('remoteInvite').disabled=true;
+  renderConnections();
   remoteProvisionTimer=setTimeout(()=>run(watchRemoteSetup),1500);
  }else if(wasRunning){
   if(result.success)remoteEdited.clear();
@@ -1060,7 +1138,7 @@ $('remoteProvision').onclick=()=>run(async()=>{
  try{
   const result=await api('/api/lan/remote',{operation:'provision',provider:$('remoteProvider').value,
       hostname:automaticHostname(),suffix:$('remoteSuffix').value,token:token.value,confirmed:$('remoteAgreement').checked,
-      interface:$('remoteNetwork').value,manageDns:$('remoteManageDns').checked});
+      interface:$('remoteHttpsNetwork').value,manageDns:$('remoteManageDns').checked});
   token.value='';
   $('remoteAgreement').checked=false;
   remoteDnsEdited=false;
@@ -1082,37 +1160,41 @@ $('remoteEnable').onclick=()=>run(async()=>{
  fields.endpoint=remoteOrigin(fields.endpoint);
  if(!confirm('Apply these BSM Remote HTTPS settings?'))return;
  clearRemoteInvite();
- const result=await api('/api/lan/remote',{operation:'enable',...fields});
- if(result.config?.mode==='tailscale'&&result.config.enabled)notify('HTTPS settings saved. Choose Use saved Local HTTPS to switch.');
+ await api('/api/lan/remote',{operation:'enable',...fields});
  remoteEdited.clear();
  changedSections.delete('bsm-remote');
  await refreshRemote();
 });
-$('remoteDisable').onclick=()=>run(async()=>{
- if(!confirm('Disable BSM Remote access?'))return;
- clearRemoteInvite();
- const result=await api('/api/lan/remote',{operation:'disable'});
- if(result.jobToken)await watchComponentOperation(result,'Disable BSM Remote');
- await refreshRemote();
+$('remoteCopyLink').onclick=()=>run(async()=>{
+ const link=$('remoteLink');
+ if(!link.value)return;
+ try{await navigator.clipboard.writeText(link.value);}
+ catch{link.focus();link.select();if(!document.execCommand('copy'))throw Error('Use Copy on the selected link.');}
+ notify('Pairing link copied.');
 });
 $('remoteInvite').onclick=()=>run(async()=>{
- if(remoteInviteBusy)return;
+ if(remoteInviteBusy||!$('remotePairConnection').value)return;
  clearRemoteInvite();
+ const connection=$('remotePairConnection').value;
+ const address=remoteConnection.status[connection].address;
  const version=remoteInviteVersion;
- remoteInviteBusy=$('remoteInvite').disabled=true;
+ remoteInviteBusy=true;
+ renderConnections();
  let invite;
  try{
-  invite=await api('/api/lan/remote',{operation:'invite',control:$('remoteControl').checked,
+  invite=await api('/api/lan/remote',{operation:'invite',connection,control:$('remoteControl').checked,
      clipboard:$('remoteClipboard').checked,custom:$('remoteCustom').checked,
      streaming:!$('remoteStreamingScope').hidden&&$('remoteStreaming').checked});
  }finally{
   remoteInviteBusy=false;
-  $('remoteInvite').disabled=$('remoteDisable').disabled;
+  renderConnections();
  }
- if(currentTab!=='bsm-remote'||version!==remoteInviteVersion){
+ if(currentTab!=='bsm-remote'||version!==remoteInviteVersion||remoteConnection.status[connection]?.address!==address){
   await cancelRemoteInvite(invite.code);
   return;
  }
+ remoteInviteConnection=connection;
+ remoteInviteAddress=address;
  $('remoteCode').value=invite.code;
  $('remoteLink').value=invite.link;
  $('remoteInviteField').hidden=false;

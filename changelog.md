@@ -1,5 +1,11 @@
 # Release notes
 
+## 1.8.0 — Experimental integration
+
+- Manage Local HTTP, Local HTTPS and Tailscale HTTPS independently from Connection Status.
+- Use Tailscale Serve for trusted HTTPS and keep the streaming media on the direct WebRTC path.
+- Choose the active address when creating a pairing invitation. Preserve installed connections and their compatible device authorizations during the update.
+
 ## 1.7.2 — Experimental integration
 
 - Fix complete Manager updates when BSM Remote is installed. Preserve the device registry and active invitation in the private rollback snapshot.

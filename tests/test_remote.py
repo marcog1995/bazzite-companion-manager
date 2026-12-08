@@ -54,6 +54,10 @@ class RemoteTests(unittest.TestCase):
         stack = self.enterContext(ExitStack())
         home = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         stack.enter_context(patch.object(Path, 'home', return_value=home))
+        metadata = home/'.local/share/bazzite-shortcuts-manager/backend/release.json'
+        metadata.parent.mkdir(parents=True)
+        metadata.write_text(json.dumps({'version':'1.8.0'}), encoding='utf-8')
+        self.backend_metadata = metadata
         cfg = home / 'settings'
         cfg.mkdir()
         bin_dir = home / 'bin'
@@ -217,9 +221,9 @@ class RemoteTests(unittest.TestCase):
             _, changed, _ = self.send(port,'status',auth=auth)
             self.assertNotEqual(changed['revision'], status['revision'])
 
-    def test_overview_reports_one_listener(self):
+    def test_overview_reports_shared_backend_and_disabled_connections(self):
         with patch.object(self.access,'addon_installed',return_value=True), \
-             patch.object(self.manager,'listener_is_open',return_value=True):
+             patch.object(self.manager,'_fresh_status',return_value='active'):
             self.assertEqual(self.manager.interface_states(),{'bsm-remote':'Running'})
             self.access.write(self.access.SETTINGS,{**self.config,'enabled':False})
             self.assertEqual(self.manager.interface_states(),{'bsm-remote':'Disabled'})
@@ -318,6 +322,78 @@ class RemoteTests(unittest.TestCase):
         device = self.access.redeem(invitation['code'],'Fixture')
         return device, 'Bearer '+device['device']+'.'+device['token']
 
+    def test_independent_listeners_cover_all_combinations_and_share_pairing(self):
+        access = self.access
+        with ExitStack() as sockets:
+            ports = {}
+            for kind in access.CONNECTIONS:
+                probe = sockets.enter_context(closing(access.socket.socket()))
+                probe.bind(('127.0.0.1',0))
+                ports[kind] = probe.getsockname()[1]
+        tls_context = ssl._create_unverified_context()
+        http = access.http_config({'address':'127.0.0.1','interface':'fixture','prefix':8})
+        def config(mode, endpoint, data):
+            return {**data,'enabled':True,'mode':mode,'endpoint':endpoint,'origin':endpoint,'app':endpoint+'/'}
+        configs = {
+            'http':config('http',f'http://127.0.0.1:{ports["http"]}',http),
+            'https':config('https',f'https://pc.example.test:{ports["https"]}',self.config),
+            'tailscale':config('tailscale','https://pc.fixture.ts.net:8443',{**self.config,'bind':'100.100.1.1'}),
+        }
+        def request(kind, route, body=None, auth=None):
+            origin = configs[kind]['origin']
+            headers = {'Host':origin.split('//')[1],'Origin':origin,'X-BSM-Remote':'1'}
+            if kind == 'tailscale':
+                headers.update({'X-Forwarded-Proto':'https','X-Forwarded-For':'100.100.1.2'})
+            if auth:
+                headers['Authorization'] = auth
+            if body is not None:
+                headers['Content-Type'] = 'application/json'
+            conn = (HTTPSConnection('127.0.0.1',ports[kind],context=tls_context,timeout=3) if kind == 'https'
+                    else HTTPConnection('127.0.0.1',ports[kind],timeout=3))
+            with closing(conn):
+                conn.request('POST' if body is not None else 'GET',route,
+                             json.dumps(body) if body is not None else None,headers)
+                reply = conn.getresponse()
+                content = reply.read()
+                return reply.status, json.loads(content) if content else {}
+
+        runtime = self.backend.Listeners()
+        try:
+            with patch.object(access,'TAIL_PROXY_PORT',ports['tailscale']), patch.object(access,'same_lan',return_value=True):
+                for combination in (0,1,3,2,6,7,5,4):
+                    enabled = {kind for index,kind in enumerate(access.CONNECTIONS) if combination & (1<<index)}
+                    access.save_connections({kind:{**cfg,'enabled':kind in enabled} for kind,cfg in configs.items()})
+                    previous = dict(runtime.listeners)
+                    runtime.reconcile(access.connections())
+                    self.assertEqual(set(runtime.listeners),enabled)
+                    for kind in enabled:
+                        server = runtime.listeners[kind]
+                        self.assertIs(server.desktop,runtime.application.desktop)
+                        self.assertIs(server.session_lock,runtime.application.session_lock)
+                        if kind in previous:
+                            self.assertIs(server,previous[kind])
+                        self.assertEqual(request(kind,'/.well-known/bsm-remote')[0],204)
+                    for kind in set(configs)-enabled:
+                        with self.assertRaises(ConnectionRefusedError):
+                            request(kind,'/.well-known/bsm-remote')
+                    if combination == 7:
+                        code = access.invite({'connection':'https'})['code']
+                        pair = '/remote/v1/pair'
+                        body = {'code':code,'deviceName':'Secure fixture'}
+                        self.assertEqual(request('http',pair,body)[0],403)
+                        self.assertEqual(request('tailscale',pair,body)[0],403)
+                        status, device = request('https',pair,body)
+                        self.assertEqual(status,200)
+                        auth = f"Bearer {device['device']}.{device['token']}"
+                        self.assertEqual(request('https','/remote/v1/status',auth=auth)[0],200)
+                        self.assertEqual(request('tailscale','/remote/v1/status',auth=auth)[0],200)
+                        self.assertEqual(request('http','/remote/v1/status',auth=auth)[0],401)
+                        self.assertEqual(request('https',pair,body)[0],403)
+                        access.revoke(device['device'])
+                        self.assertEqual(request('tailscale','/remote/v1/status',auth=auth)[0],401)
+        finally:
+            runtime.close()
+
     def test_tailnet_proxy_still_requires_bsm_authorization(self):
         access = self.access
         url = 'https://pc.fixture.ts.net:8443'
@@ -332,7 +408,7 @@ class RemoteTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.02},daemon=True)
         thread.start()
         try:
-            headers = {'Host':'pc.fixture.ts.net:8443','X-BSM-Remote':'1'}
+            headers = {'Host':'pc.fixture.ts.net:8443','X-BSM-Remote':'1','X-Forwarded-For':'100.100.1.2'}
             def status(extra):
                 with closing(HTTPConnection('127.0.0.1',port,timeout=3)) as connection:
                     connection.request('GET','/remote/v1/status',headers={**headers,**extra})
@@ -342,6 +418,8 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(status({'Authorization':auth}),403)
             self.assertEqual(status({'X-Forwarded-Proto':'https'}),401)
             self.assertEqual(status({'X-Forwarded-Proto':'https','Authorization':auth}),200)
+            self.assertEqual(status({'X-Forwarded-Proto':'https','Authorization':auth,'X-Forwarded-For':'192.168.10.2'}),403)
+            self.assertEqual(status({'X-Forwarded-Proto':'https','Authorization':auth,'Tailscale-Funnel-Request':'?1'}),403)
             self.assertEqual(status({'X-Forwarded-Proto':'https','Authorization':auth,'Origin':'https://wrong.test'}),403)
         finally:
             server.shutdown()
@@ -353,22 +431,58 @@ class RemoteTests(unittest.TestCase):
         key = f"{info['domain']}:{ts.PORT}"
         owned = {'TCP':{str(ts.PORT):{'HTTPS':True}}, 'Web':{key:{'Handlers':{'/':{'Proxy':ts.TARGET}}}}}
         unrelated = {'TCP':{'443':{'HTTPS':True}},'Web':{'pc.fixture.ts.net:443':{'Handlers':{'/':{'Proxy':'http://127.0.0.1:99'}}}}}
-        with patch.object(ts,'status',return_value=info), patch.object(ts,'_serve') as command:
+        with patch.object(ts,'status',return_value=info), patch.object(ts,'local_tailscale_address',return_value=info['address']), \
+                patch.object(ts,'_serve') as command:
             with patch.object(ts,'_serve_status',side_effect=[unrelated,owned]):
-                config,created = ts._serve_configuration({})
+                config,created = ts.configuration({})
             self.assertTrue(created)
             self.assertEqual(config['endpoint'],'https://'+key)
             command.assert_called_once_with('--bg',f'--https={ts.PORT}','--yes',ts.TARGET,interactive=False)
             command.reset_mock()
             with patch.object(ts,'_serve_status',return_value=owned):
                 with self.assertRaisesRegex(ValueError,'already uses port'):
-                    ts._serve_configuration({})
+                    ts.configuration({})
                 ts.remove(config)
             command.assert_called_once_with(f'--https={ts.PORT}','off',interactive=False)
             command.reset_mock()
             with patch.object(ts,'_serve_status',return_value={**owned,'AllowFunnel':{key:True}}):
                 ts.remove(config)
             command.assert_not_called()
+
+    def test_unupdated_backend_keeps_legacy_connection_settings(self):
+        access, manager = self.access, self.manager
+        self.backend_metadata.write_text(json.dumps({'version':'1.7.2'}), encoding='utf-8')
+        original = access.SETTINGS.read_bytes()
+        with patch.object(access,'addon_installed',return_value=True):
+            with self.assertRaisesRegex(ValueError,'Update the installed Manager'):
+                manager.apply_remote_config({**self.config,'enabled':False})
+            self.assertFalse(manager.connection_statuses()['compatible'])
+        self.assertEqual(access.SETTINGS.read_bytes(),original)
+
+    def test_failed_serve_migration_preserves_native_certificate_and_other_connections(self):
+        access, manager = self.access, self.manager
+        ts = importlib.import_module('remote_tailscale')
+        domain = 'pc.fixture.ts.net'
+        native = access.ROOT/'remote-tailscale'/domain/'server.pem'
+        native.parent.mkdir(parents=True)
+        native.write_bytes(self.certificate.read_bytes())
+        endpoint = f'https://{domain}:8766'
+        legacy = {**self.config,'mode':'tailscale','endpoint':endpoint,'app':endpoint+'/',
+                  'origin':endpoint,'certificate':str(native),'key':str(native)}
+        candidate = {key:value for key,value in legacy.items() if key not in ('certificate','key')}
+        local = {**self.config,'mode':'https'}
+        access.save_connections({'https':local,'tailscale':legacy})
+        self.status.return_value = 'active'
+        with patch.object(access,'addon_installed',return_value=True), \
+                patch.object(ts,'configuration',return_value=(candidate,True)), \
+                patch.object(ts,'remove') as remove, \
+                patch.object(manager,'verify_remote_https',side_effect=ValueError('Fixture TLS failure')):
+            with self.assertRaisesRegex(ValueError,'Fixture TLS failure'):
+                manager.apply_tailscale_connection()
+        remove.assert_called_once_with(candidate,interactive=False)
+        self.assertEqual(access.connection('tailscale'),legacy)
+        self.assertEqual(access.connection('https'),local)
+        self.assertTrue(native.is_file())
 
     def test_tailscale_prelogin_null_fields_and_missing_prerequisites(self):
         ts = importlib.import_module('remote_tailscale')
@@ -402,7 +516,8 @@ class RemoteTests(unittest.TestCase):
     def test_tailscale_ambiguous_serve_state_does_not_change_existing_routes(self):
         ts = importlib.import_module('remote_tailscale')
         info = {'ready':True,'domain':'pc.fixture.ts.net','address':'100.100.1.1'}
-        with patch.object(ts,'status',return_value=info), patch.object(ts,'_serve') as command:
+        with patch.object(ts,'status',return_value=info), patch.object(ts,'local_tailscale_address',return_value=info['address']), \
+                patch.object(ts,'_serve') as command:
             for value in (False, [], {'TCP':[]}, {'Web':{'pc.fixture.ts.net:8443':None}},
                           {'Foreground':{'session':{'AllowFunnel':[]}}}):
                 with self.subTest(value=value), patch.object(ts,'_json',return_value=value):
@@ -469,25 +584,24 @@ class RemoteTests(unittest.TestCase):
                              [['ujust','tailscale','enable'],['sudo','tailscale','login']])
             terminal.assert_called_once_with('/dev/tty','w')
 
-    def test_experimental_tailnet_uses_native_tls_without_changing_serve(self):
+    def test_legacy_tailnet_migrates_to_serve_on_the_same_origin(self):
         ts = importlib.import_module('remote_tailscale')
         info = {'ready':True,'domain':'pc.fixture.ts.net','address':'100.100.1.1'}
-        with patch.object(ts,'status',return_value=info), patch.object(ts,'_serve_status',return_value={}), \
-                patch.object(ts,'_serve') as serve, \
-                patch.object(ts,'provision',return_value=(info['domain'],info['address'],self.certificate)) as issue:
-            config,created = ts.configuration({'name':'Saved PC'},interactive=True)
-            self.assertFalse(created)
-            self.assertTrue(self.access.direct_tailscale(config))
-            self.assertEqual(self.access.listener(config),(info['address'],ts.CERT_PORT))
-            self.assertEqual(config['name'],'Saved PC')
-            issue.assert_called_once_with(info['domain'],interactive=True)
-            ts.remove(config)
-            serve.assert_not_called()
+        port = 8766
+        key = f"{info['domain']}:{port}"
+        owned = {'TCP':{str(port):{'HTTPS':True}},'Web':{key:{'Handlers':{'/':{'Proxy':ts.TARGET}}}}}
+        previous = {'mode':'tailscale','tlsProvider':'tailscale','name':'Saved PC','endpoint':'https://'+key}
         with patch.object(ts,'status',return_value=info), \
-                patch.object(ts,'_serve_status',return_value={'TCP':{str(ts.CERT_PORT):{'HTTPS':True}}}), \
-                patch.object(ts,'provision') as issue, self.assertRaisesRegex(ValueError,'already uses port'):
-            ts.configuration({})
-        issue.assert_not_called()
+                patch.object(ts,'local_tailscale_address',return_value=info['address']), \
+                patch.object(ts,'_serve_status',side_effect=[{},owned]), patch.object(ts,'_serve') as serve:
+            config,created = ts.configuration(previous,interactive=True)
+        self.assertTrue(created)
+        self.assertFalse(self.access.direct_tailscale(config))
+        self.assertEqual(self.access.listener(config),('127.0.0.1',self.access.TAIL_PROXY_PORT))
+        self.assertEqual(config['endpoint'],previous['endpoint'])
+        self.assertEqual(config['name'],'Saved PC')
+        self.assertNotIn('certificate',config)
+        serve.assert_called_once_with('--bg',f'--https={port}','--yes',ts.TARGET,interactive=True)
 
     def test_direct_tailscale_restricts_host_origin_token_and_stream_peer(self):
         ts = importlib.import_module('remote_tailscale')
@@ -560,7 +674,7 @@ class RemoteTests(unittest.TestCase):
     def test_tailscale_probe_checks_the_page_after_the_tls_handshake(self):
         config = {'mode':'tailscale','endpoint':'https://pc.fixture.ts.net:8443','bind':'100.100.1.1'}
         unavailable = b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n'
-        page = b'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 0\r\n\r\n'
+        page = b'HTTP/1.1 204 No Content\r\nX-BSM-Connection: tailscale\r\nContent-Length: 0\r\n\r\n'
         with patch('socket.create_connection') as connect, patch('ssl.create_default_context') as tls, patch('time.sleep'):
             secure = tls.return_value.wrap_socket.return_value.__enter__.return_value
             secure.makefile.side_effect = [BytesIO(unavailable),BytesIO(page)]
@@ -913,7 +1027,7 @@ class RemoteTests(unittest.TestCase):
         with patch.object(access, 'setup_defaults') as detect:
             response = access.public_settings(lan_ip='192.168.10.15')
         detect.assert_not_called()
-        self.assertEqual(response['config'], {**saved,'mode':'https'})
+        self.assertEqual(response['connections']['https'], saved)
         bundled = Path(access.__file__).parent/'BSM-Remote'
         with patch.object(access,'import_addon_tls',return_value={}):
             access.install_addon(bundled)
@@ -975,14 +1089,14 @@ class RemoteTests(unittest.TestCase):
             unit = home/'.config/systemd/user'/access.UNIT
             self.assertIn('remote_server.py',unit.read_text())
             self.assertTrue(importlib.import_module('selective_uninstall').unit_identity(unit))
-            self.assertEqual((access.settings()['mode'],access.settings()['endpoint']),
+            self.assertEqual((access.connection('http')['mode'],access.connection('http')['endpoint']),
                              ('http','http://192.168.10.2:8765'))
             self.assertFalse(legacy.exists() or credentials.exists() or (backend/'lan_server.py').exists())
             _, auth = self._device(self.config)
             access.write(access.SETTINGS,{**self.config,'remoteOnly':False})
             setup()
-            self.assertEqual(access.settings(),self.config)
-            self.assertEqual(access.read(access.ROOT/'remote-https-settings.json',{}),self.config)
+            self.assertEqual(access.connection('https'),self.config)
+            self.assertFalse((access.ROOT/'remote-https-settings.json').exists())
             self.assertIn('configuration',access.authorize(auth)[1])
 
     def test_certificate_setup_checks_provider_and_local_address(self):
@@ -1090,7 +1204,7 @@ class RemoteTests(unittest.TestCase):
                     break
                 time.sleep(.02)
             self.assertEqual((status,state['running'],state['success']),(200,False,True),state)
-            config = access.settings()
+            config = access.connection('https')
             self.assertEqual(config['endpoint'],f'https://example.duckdns.org:{test_port}')
             self.assertEqual(config['name'],'Saved PC name')
             self.assertEqual(config['certificate'],str(pem))
@@ -1292,7 +1406,7 @@ class RemoteTests(unittest.TestCase):
         reset = importlib.import_module('reset_tool')
         home = Path.home()
         data = home/'.local/share/bazzite-shortcuts-manager'
-        data.mkdir(parents=True)
+        data.mkdir(parents=True,exist_ok=True)
         reset.host_dependencies.write(home,{'packages':['lego']})
         with (patch.object(reset,'admin_removals',return_value=[]),
               patch.object(reset,'execute',return_value=True),

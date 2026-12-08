@@ -27,7 +27,7 @@ The update refreshes the KDE app and installed components and keeps your setting
 
 After updating an installed BSM Remote, reopen the phone app and select **Settings → Install update** when offered. Your pairings and saved local edits remain available. [BSM Remote guide](bsm_remote.md)
 
-The update replaces the earlier browser editor with BSM Remote. An existing HTTPS configuration and compatible paired devices are carried over. Users of the previous password-based browser login pair from the Manager using a device token. When upgrading the earlier experimental build that issued the same kind of device token on HTTP and HTTPS, create a new pairing for those devices. The unified backend can preserve tokens that already record their connection scope. The previous experimental HTTP URL keeps its port on the same LAN address.
+The update replaces the earlier browser editor with BSM Remote. An existing HTTPS configuration and compatible paired devices are carried over. Users of the previous password-based browser login pair from the Manager using a device token. When upgrading the earlier experimental build that issued the same kind of device token on HTTP and HTTPS, create a new pairing for those devices. The unified backend can preserve tokens that already record their connection scope. The previous experimental HTTP URL keeps its port on the same LAN address. The updater carries the active connection into the independent connection settings. Previously saved Local HTTPS settings remain available. It attempts to move an active native Tailscale connection to Serve and verifies the new listener before retiring the previous certificate copy.
 
 ## Remove
 

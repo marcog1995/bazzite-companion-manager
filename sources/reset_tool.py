@@ -333,7 +333,8 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None, include_un
     def remove_serve():
         import remote_access
         import remote_tailscale
-        remote_tailscale.remove(remote_access.read(config/'remote-settings.json',{}),interactive=True)
+        remote_tailscale.remove(remote_access.connection(
+            'tailscale',remote_access.read(config/'remote-settings.json',{})),interactive=True)
 
     serve_ok = True
     if not config.is_symlink() and (config/'remote-settings.json').is_file():

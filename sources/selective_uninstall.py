@@ -292,7 +292,7 @@ def remove(plan):
         import remote_tailscale
         import wake_on_lan
         wake_on_lan.cleanup(HOME)
-        remote_tailscale.remove(remote_access.settings(),interactive=True)
+        remote_tailscale.remove(remote_access.connection('tailscale'),interactive=True)
     for unit in plan['user_services']:
         path=USER_UNITS/unit
         if path.is_file() and not path.is_symlink():

@@ -72,7 +72,7 @@ def status():
         state, message = 'update', 'Update the system to Lego 5 to use automatic HTTPS setup.'
     else:
         state, message = 'missing', 'Install certificate support to use automatic HTTPS setup.'
-    return {'available': state == 'ready', 'state': state, 'message': message,'port':access.DEFAULT_PORT,
+    return {'available': state == 'ready', 'state': state, 'message': message,'port':access.https_port(),
             'providers': {provider: name for provider, (name, _, _, _) in PROVIDERS.items()},
             'domains': {provider: {'suffixes': suffixes, 'custom': custom}
                         for provider, (_, _, suffixes, custom) in PROVIDERS.items()}}
@@ -364,7 +364,7 @@ def renew(config):
     if not executable:
         raise SetupError('Certificate support is unavailable for renewal.')
     with release_manager.installation_lock():
-        if access.settings() != config:
+        if not access.active_config(config):
             return False
         secret = directory/'dns-token'
         if secret.is_symlink() or not secret.is_file() or secret.stat().st_mode & 0o077:

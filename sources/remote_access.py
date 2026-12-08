@@ -4,8 +4,10 @@ from __future__ import annotations
 import base64
 import ctypes
 import fcntl
+from functools import lru_cache
 import hashlib
 import hmac
+from http.client import HTTPResponse
 import ipaddress
 import json
 import os
@@ -36,6 +38,7 @@ DEFAULT_PORT = 8766
 HTTP_PORT = 8765
 TAIL_PROXY_PORT = 18766
 TAIL_RANGE = ipaddress.IPv4Network('100.64.0.0/10')
+TAIL_IPV6 = ipaddress.IPv6Network('fd7a:115c:a1e0::/48')
 LETS_ENCRYPT_LIVE = Path('/etc/letsencrypt/live')
 STATIC = release_manager.REMOTE_ASSETS
 
@@ -70,7 +73,42 @@ def write(path, data):
 def settings():
     config = read(SETTINGS, {})
     config.pop('mac', None)
+    config.pop('remoteOnly',None)
     return config
+
+
+CONNECTIONS = ('http','https','tailscale')
+
+
+def connections(data=None, *, include_saved=True):
+    data = settings() if data is None else data
+    if isinstance(data.get('connections'),dict):
+        return {kind: config for kind,config in data['connections'].items()
+                if kind in CONNECTIONS and isinstance(config,dict) and mode(config) == kind}
+    result = {}
+    if include_saved:
+        saved = read(ROOT/'remote-https-settings.json',{})
+        if saved.get('endpoint'):
+            result['https'] = {**saved,'mode':'https','enabled':False}
+    if data:
+        kind = 'http' if data.get('transport') == 'http' else mode(data)
+        if kind in CONNECTIONS:
+            result[kind] = data if mode(data) == kind else {**data,'mode':kind}
+    return result
+
+
+def connection(kind, data=None):
+    if kind not in CONNECTIONS:
+        return {}
+    return connections(data).get(kind,{})
+
+
+def save_connections(entries):
+    write(SETTINGS,{'connections':entries})
+
+
+def active_config(config):
+    return config.get('enabled') is True and connection(mode(config)) == config
 
 
 def mode(config):
@@ -119,6 +157,44 @@ def listener(config):
     return config['bind'], urlsplit(config['endpoint']).port or (80 if kind == 'http' else 443)
 
 
+def probe(config, *, timeout=1):
+    """Check that the configured origin is being served by this listener on the host."""
+    endpoint = urlsplit(config['endpoint'])
+    expected = 'tailscale-cert' if direct_tailscale(config) else mode(config)
+    port = endpoint.port or (80 if endpoint.scheme == 'http' else 443)
+    with socket.create_connection((config['bind'],port),timeout=timeout) as sock:
+        def check(connection):
+            request = f'GET /.well-known/bsm-remote HTTP/1.1\r\nHost: {endpoint.netloc}\r\nConnection: close\r\n\r\n'
+            connection.sendall(request.encode('ascii'))
+            with HTTPResponse(connection) as response:
+                response.begin()
+                return response.status == 204 and response.getheader('X-BSM-Connection') == expected
+        if endpoint.scheme == 'https':
+            with ssl.create_default_context().wrap_socket(sock,server_hostname=endpoint.hostname) as secure:
+                return check(secure)
+        return check(sock)
+
+
+def certificate_expiry(config):
+    path = config.get('certificate')
+    if not path:
+        return ''
+    try:
+        return _certificate_expiry(path,Path(path).stat().st_mtime_ns)
+    except (OSError,ValueError,TypeError):
+        return ''
+
+
+@lru_cache(maxsize=16)
+def _certificate_expiry(path, _modified):
+    try:
+        result = subprocess.run(['openssl','x509','-in',path,'-noout','-enddate'],
+                                capture_output=True,text=True,timeout=2,check=True)
+        return result.stdout.strip().removeprefix('notAfter=')
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return ''
+
+
 def networks():
     """Return private IPv4 addresses on active physical Ethernet and Wi-Fi links."""
     try:
@@ -161,6 +237,15 @@ def http_config(selected=None, *, enabled=True, old=None):
     return config
 
 
+def https_port(bind=''):
+    saved = connection('https')
+    http = connection('http')
+    port = urlsplit(saved.get('endpoint','')).port or DEFAULT_PORT
+    if http.get('httpPort') == port and (not bind or http.get('bind') == bind):
+        return 8767 if port == DEFAULT_PORT else DEFAULT_PORT
+    return port
+
+
 def same_lan(config, client):
     try:
         return (private_ipv4(client) and ipaddress.IPv4Address(client) in
@@ -174,6 +259,14 @@ def tail_ipv4(value):
         return ipaddress.IPv4Address(value) in TAIL_RANGE
     except ValueError:
         return False
+
+
+def tail_peer(value):
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return address in TAIL_RANGE or address in TAIL_IPV6
 
 
 def devices():
@@ -412,7 +505,7 @@ def import_addon_tls(config, *, interactive=False):
 
 
 def install_addon(source, *, interactive=False):
-    config = settings()
+    config = connection('https')
     for name in (*STATIC,'LICENSE'):
         path = source / name
         if not path.is_file() or path.is_symlink():
@@ -434,15 +527,21 @@ def install_addon(source, *, interactive=False):
             if backup.exists():
                 backup.rename(target)
             raise
-    if 'mac' in read(SETTINGS, {}):
-        write(SETTINGS, config)
-    if config.get('acmeProvider') or mode(config) == 'tailscale':
-        # Renewals keep using the managed certificate across component updates.
+    raw = read(SETTINGS,{})
+    if 'mac' in raw or 'remoteOnly' in raw:
+        write(SETTINGS,settings())
+    if config.get('acmeProvider'):
         return all(readable_file(Path(config.get(name, ''))) for name in ('certificate','key'))
     tls = import_addon_tls(config,interactive=interactive)
-    if config.get('staticDirectory'):
-        # Keep the existing hostname and pairing while updating the local app.
-        write(SETTINGS,{**config,**tls,'staticDirectory':str(app_directory())})
+    if config.get('staticDirectory') and tls:
+        raw = settings()
+        updated = {**config,**tls,'staticDirectory':str(app_directory())}
+        if 'connections' in raw:
+            save_connections({**connections(raw),'https':updated})
+        elif mode(raw) == 'https' and raw.get('transport') != 'http' and raw.get('endpoint'):
+            write(SETTINGS,updated)
+        else:
+            write(ROOT/'remote-https-settings.json',updated)
     return bool(tls or readable_file(ROOT / 'remote-tls/imported/fullchain.pem'))
 
 
@@ -466,7 +565,7 @@ def configure(data):
     elif config['staticDirectory']:
         raise ValueError('A local static directory requires the PWA address to match the endpoint')
     tls_context(config)
-    old = settings()
+    old = connection('https')
     if not old.get('enabled') or (old.get('bind'), urlsplit(old.get('endpoint','')).port or 443) != (config['bind'], port):
         try:
             with socket.socket() as probe:
@@ -478,15 +577,12 @@ def configure(data):
 
 
 def public_settings(*, lan_ip=None):
-    config = settings()
-    result = {'config': config, 'installed': addon_installed(), 'devices': [
+    entries = connections()
+    result = {'connections': entries, 'installed': addon_installed(), 'devices': [
         {'id': key, 'name': entry['name'], 'scopes': entry['scopes'], 'realm':entry.get('realm','https')}
         for key, entry in devices().items()
     ], 'qrAvailable': qr_library() is not None, 'networks':networks()}
-    if config:
-        result['config'] = {**config,'mode':mode(config)}
-    result['httpsConfig'] = (config if mode(config) == 'https' and config.get('endpoint')
-                             else read(ROOT/'remote-https-settings.json',{}))
+    result['httpsConfig'] = entries.get('https',{})
     if lan_ip is not None and not result['httpsConfig']:
         result['defaults'], result['setupHints'] = setup_defaults(lan_ip)
     return result
@@ -519,11 +615,14 @@ def qr_matrix(value):
         library.QRcode_free(code)
 
 
-def invite(request, *, owner=None):
+def invite(request, *, owner=None, config=None):
     code = secrets.token_urlsafe(32)
     scopes = ['configuration'] + [name for name in ('control', 'clipboard', 'custom', 'streaming') if request.get(name) is True]
     with pairing_lock():
-        config = settings()
+        if config is None:
+            selected = request.get('connection')
+            config = (connection(selected) if selected else
+                      next((row for row in connections().values() if row.get('enabled')),{}))
         if config.get('enabled') is not True or not config.get('app') or not config.get('endpoint'):
             raise ValueError('Enable BSM Remote first')
         payload = {'endpoint': config['endpoint'], 'name': config['name']}
@@ -533,7 +632,7 @@ def invite(request, *, owner=None):
         manual = link(payload)
         qr = qr_matrix(link({**payload, 'code': code}))
         record = {'digest': digest(code), 'expires': time.time() + 300, 'scopes': scopes,
-                  'realm':'http' if mode(config) == 'http' else 'https'}
+                  'realm':'http' if mode(config) == 'http' else 'https', 'endpoint':config['endpoint']}
         if owner:
             record['owner'] = digest(owner)
         write(INVITE, record)
@@ -549,7 +648,11 @@ def cancel_invite(code):
 def clear_invite(field=None, value=None):
     with pairing_lock():
         record = read(INVITE, {})
-        if field is None or hmac.compare_digest(record.get(field, ''), digest(value)):
+        if field == 'endpoint':
+            matches = bool(value and record.get('endpoint') == value)
+        else:
+            matches = field is None or hmac.compare_digest(record.get(field, ''), digest(value))
+        if matches:
             INVITE.unlink(missing_ok=True)
 
 
@@ -557,7 +660,7 @@ class ExpiredInvitation(PermissionError):
     pass
 
 
-def redeem(code, name):
+def redeem(code, name, config=None):
     name = label(name)
     if not isinstance(code, str) or not TOKEN.fullmatch(code):
         raise PermissionError
@@ -565,6 +668,10 @@ def redeem(code, name):
         record = read(INVITE, {})
         if not hmac.compare_digest(record.get('digest',''), digest(code)):
             raise PermissionError
+        if config is not None:
+            realm = 'http' if mode(config) == 'http' else 'https'
+            if record.get('realm','https') != realm or (record.get('endpoint') and record['endpoint'] != config['endpoint']):
+                raise PermissionError
         if record.get('expires', 0) <= time.time():
             raise ExpiredInvitation
         registered = devices()

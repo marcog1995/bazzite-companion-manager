@@ -486,7 +486,7 @@ def configure_services(username, password, port):
         raise ValueError('The paired Sunshine host did not report a unique Desktop entry.')
     config['appId'] = choices[0]
     access.write(SETTINGS, config)
-    return status(access.settings(), diagnostics=True)
+    return status(diagnostics=True)
 
 
 def capture_log(config):
@@ -512,7 +512,9 @@ def verify_host(config, *, seconds):
         raise ValueError('Sunshine could not initialize screen capture or an encoder. Check the approval on the PC.')
 
 
-def status(remote, *, diagnostics=False):
+def status(remote=None, *, diagnostics=False):
+    if remote is None:
+        remote = next((entry for entry in access.connections().values() if local_app(entry)),{})
     config = settings()
     present = installed()
     configured = bool(present and config.get('appId'))
@@ -722,9 +724,9 @@ def check_offer(body, config, stream_quality, dimensions=None):
         raise PermissionError('Stream does not match the authorized desktop session.')
 
 
-def local_ice(body, client):
-    # The browser may use an mDNS hostname to hide its local address. The
-    # literal candidate, if present, must match the signaling client.
+def local_ice(body, client, *, allow_mdns=True):
+    # A LAN client may use mDNS to hide its address. Tailnet signaling must
+    # use the authorized peer and interface, even when both devices share a LAN.
     lines = body.decode().splitlines(keepends=True)
     output = []
     for line in lines:
@@ -733,7 +735,7 @@ def local_ice(body, client):
             if len(parts) < 8 or parts[2].lower() != 'udp':
                 continue
             address = parts[4]
-            if address != client and not re.fullmatch(r'[0-9a-fA-F-]{36}\.local', address):
+            if address != client and not (allow_mdns and re.fullmatch(r'[0-9a-fA-F-]{36}\.local', address)):
                 continue
         output.append(line)
     return ''.join(output).encode()
@@ -757,7 +759,7 @@ class Sessions:
     def authorized(self, lease):
         device = access.devices().get(lease['device'], {})
         return (device.get('digest') == lease['digest'] and 'streaming' in device.get('scopes', [])
-                and access.settings() == self.remote and installed())
+                and access.active_config(lease.get('remote',self.remote)) and installed())
 
     def recover_layout(self, *, force=False, event=None, requested=False):
         if not remote_layout.journal_path().exists():
@@ -802,8 +804,9 @@ class Sessions:
             return None,[], 'Sunshine selects its configured KMS output. BSM cannot identify a unique Gamescope output.'
         return None,[], 'Sunshine uses its configured capture target on this session.'
 
-    def begin(self, device, client, options):
-        if self.done.is_set() or not local_app(self.remote) or not allowed_peer(self.remote, client):
+    def begin(self, device, client, options, *, remote=None):
+        remote = self.remote if remote is None else remote
+        if self.done.is_set() or not local_app(remote) or not allowed_peer(remote, client):
             raise PermissionError
         preset = quality(options)
         selection = options.get('configuration','current')
@@ -821,7 +824,7 @@ class Sessions:
             mode = session_kind()
             if replacement is not None:
                 if (not current or current['id'] != replacement or current['device'] != device
-                        or current['client'] != client or not self.authorized(current)
+                        or current['client'] != client or current['remote'] != remote or not self.authorized(current)
                         or time.monotonic() >= current['deadline'] or mode != current['mode']):
                     raise PermissionError
                 targeted = self.capture_target(output,mode)
@@ -859,7 +862,7 @@ class Sessions:
                     display,fallback = start_capture(config,mode,display,alternatives)
                     notice = fallback or notice
                     desktop_entry(config)
-                    start_bridge(config,self.remote['bind'])
+                    start_bridge(config,remote['bind'])
                     host = bridge_json(config,'GET','api/host?'+urlencode({'host_id':config['hostId']}))['host']
                     if host['paired'] != 'Paired':
                         raise ValueError('Approve the Sunshine pairing again in the Manager.')
@@ -880,7 +883,7 @@ class Sessions:
             dimensions = display_dimensions(preset[0],display)
             self.current = {'device':device,'digest':approved['digest'],'token':token,'client':client,'id':lease_id,
                             'deadline':time.monotonic()+LEASE_SECONDS,'mode':mode,'quality':preset,'config':config,
-                            'dimensions':dimensions,'resource':None,'layoutNotice':layout_notice,'inputId':input_id}
+                            'dimensions':dimensions,'resource':None,'layoutNotice':layout_notice,'inputId':input_id,'remote':remote}
             if self.monitor is None:
                 self.monitor = threading.Thread(target=self.watch,daemon=True,name='BSM desktop leases')
                 self.monitor.start()
@@ -892,10 +895,11 @@ class Sessions:
                 'captureNotice':' '.join(part for part in (layout_notice,notice) if part),'textMode':mode,
                 'inputId':input_id},token
 
-    def insert_text(self, device, client, lease_id, insert, *, input_id=None):
+    def insert_text(self, device, client, lease_id, insert, *, input_id=None, remote=None):
         with self.lock:
             current = self.current
             if (not current or current['device'] != device or current['client'] != client
+                    or (remote is not None and current['remote'] != remote)
                     or current['id'] != lease_id or (input_id is not None and current['inputId'] != input_id)
                     or not current['resource'] or not self.authorized(current)
                     or time.monotonic() >= current['deadline'] or not active(BRIDGE_UNIT)
@@ -905,11 +909,11 @@ class Sessions:
                 raise ValueError('Text insertion requires KDE Wayland or a supported Game Mode session.')
             return insert()
 
-    def refresh(self, device, lease_id):
+    def refresh(self, device, lease_id, *, remote=None):
         with self.lock:
             current = self.current
             if (not current or current['device'] != device or current['id'] != lease_id
-                    or not self.authorized(current) or not active(BRIDGE_UNIT)
+                    or (remote is not None and current['remote'] != remote) or not self.authorized(current) or not active(BRIDGE_UNIT)
                     or time.monotonic() >= current['deadline']):
                 raise PermissionError
             if current['resource']:
@@ -926,10 +930,11 @@ class Sessions:
         finally:
             stop()
 
-    def end(self, device=None, lease_id=None):
+    def end(self, device=None, lease_id=None, *, remote=None):
         with self.lock:
             current = self.current
-            if not current or (device is not None and (current['device'] != device or current['id'] != lease_id)):
+            if (not current or (remote is not None and current['remote'] != remote)
+                    or (device is not None and (current['device'] != device or current['id'] != lease_id))):
                 return
             self.current = None
             try:
@@ -966,14 +971,16 @@ class Sessions:
                     except remote_layout.LIFECYCLE_ERRORS:
                         pass
 
-    def forward(self, token, client, method, path, headers, body):
+    def forward(self, token, client, method, path, headers, body, *, remote=None):
         with self.lock:
             lease = self.current
             if (not lease or not token or not secrets.compare_digest(lease['token'],token)
-                    or lease['client'] != client or not self.authorized(lease)
+                    or lease['client'] != client or (remote is not None and lease['remote'] != remote)
+                    or not self.authorized(lease)
                     or time.monotonic() >= lease['deadline']):
                 raise PermissionError
             config = lease['config']
+            tailnet = access.mode(lease['remote']) == 'tailscale'
             url = urlsplit(path)
             route = url.path.removeprefix(PREFIX)
             query = parse_qs(url.query, max_num_fields=24)
@@ -992,13 +999,13 @@ class Sessions:
                 if lease['resource']:
                     raise PermissionError
                 check_offer(body,config,lease['quality'],lease['dimensions'])
-                body = local_ice(body, client)
+                body = local_ice(body, client,allow_mdns=not tailnet)
                 upstream = WEBRTC
             elif method in ('PATCH','DELETE') and route == lease['resource'] and STREAM.fullmatch(route):
                 if method == 'PATCH':
                     if mime != 'application/trickle-ice-sdpfrag':
                         raise PermissionError
-                    body = local_ice(body, client)
+                    body = local_ice(body, client,allow_mdns=not tailnet)
                 upstream = route
             else:
                 raise PermissionError
@@ -1018,6 +1025,8 @@ class Sessions:
                         raise ValueError('Moonlight Web Stream returned an invalid session path.')
                     lease['resource'] = location[len(PREFIX):]
                     extra['Location'] = location
+                    if tailnet:
+                        result = local_ice(result,lease['remote']['bind'],allow_mdns=False)
                 if method == 'DELETE' and code < 400:
                     lease['resource'] = None
                 for header in ('Accept-Post','ETag'):

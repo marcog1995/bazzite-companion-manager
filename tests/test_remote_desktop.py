@@ -289,6 +289,25 @@ class RemoteDesktopTests(unittest.TestCase):
                         self.assertIsNone(self.sessions.current)
                         self.assertFalse(path.exists())
 
+    def test_disabling_another_connection_preserves_the_active_stream(self):
+        https = self.remote
+        http = {'mode':'http','enabled':True,'prefix':24,'bind':'192.168.10.2',
+                'endpoint':'http://192.168.10.2:8765','origin':'http://192.168.10.2:8765',
+                'staticDirectory':'/local/app'}
+        entries = {'https':https,'http':http}
+        with patch.object(desktop.access,'settings',return_value={'connections':entries}):
+            reply,_ = self.sessions.begin('device','192.168.10.3',self.preset,remote=https)
+            lease = reply['lease']
+            entries['http'] = {**http,'enabled':False}
+            self.sessions.end('device',lease,remote=http)
+            self.assertEqual(self.sessions.current['id'],lease)
+            self.assertTrue(self.sessions.authorized(self.sessions.current))
+            with self.assertRaises(PermissionError):
+                self.sessions.refresh('device',lease,remote=http)
+            self.stop.assert_not_called()
+            self.sessions.end(remote=https)
+            self.stop.assert_called_once()
+
     def test_tailnet_peer_and_media_candidates_are_separate_from_https_proxy(self):
         config = {**self.remote,'mode':'tailscale','bind':'100.100.10.2',
                   'endpoint':'https://pc.fixture.ts.net:8443','origin':'https://pc.fixture.ts.net:8443'}
@@ -296,11 +315,32 @@ class RemoteDesktopTests(unittest.TestCase):
         self.assertTrue(desktop.access.tail_ipv4('100.100.10.3'))
         self.assertFalse(desktop.access.tail_ipv4('127.0.0.1'))
         self.assertFalse(desktop.local_app({**config,'mode':'http'}))
-        candidates = (b'a=candidate:1 1 udp 100 100.100.10.3 50000 typ host\r\n'
-                      b'a=candidate:2 1 udp 100 192.168.10.3 50000 typ host\r\n')
-        filtered = desktop.local_ice(candidates,'100.100.10.3')
-        self.assertIn(b'100.100.10.3',filtered)
-        self.assertNotIn(b'192.168.10.3',filtered)
+        self.enterContext(patch.object(desktop.access,'settings',return_value={'connections':{'tailscale':config}}))
+        _, cookie = self.sessions.begin('device','100.100.10.3',self.preset,remote=config)
+        fr = (b'a=x-moonlight-host-id:8\r\na=x-moonlight-app-id:30\r\n'
+              b'a=x-moonlight-mode:1280x720x30\r\na=x-moonlight-bitrate:4000\r\na=x-moonlight-hdr:0\r\n')
+        peer = b'a=candidate:1 1 udp 100 100.100.10.3 50000 typ host\r\n'
+        host = b'a=candidate:1 1 udp 100 100.100.10.2 48950 typ host\r\n'
+        lan = b'a=candidate:2 1 udp 100 192.168.10.3 50000 typ host\r\n'
+        mdns = b'a=candidate:3 1 udp 100 6b21b649-7759-4973-89a8-88dbb5d174f6.local 50000 typ host\r\n'
+        self.assertIn(mdns,desktop.local_ice(mdns,'192.168.10.3'))
+
+        @contextmanager
+        def bridge(_config, method, route, *, body=None, **_kwargs):
+            self.assertEqual((method,route,body),('POST',desktop.WEBRTC,fr+peer))
+            response = io.BytesIO(b'v=0\r\n'+lan+host)
+            response.status = 201
+            response.getheader = lambda key, default=None: {
+                'Location':'/desktop/api/host/stream/webrtc/12', 'Content-Type':'application/sdp'
+            }.get(key,default)
+            response.headers = Message()
+            yield response
+
+        with patch.object(desktop,'bridge',side_effect=bridge):
+            code, answer, _, _ = self.sessions.forward(cookie,'100.100.10.3','POST',
+                desktop.PREFIX+desktop.WEBRTC,{'Content-Type':'application/sdp'},fr+lan+mdns+peer,remote=config)
+        self.assertEqual((201,b'v=0\r\n'+host),(code,answer))
+        self.sessions.current['resource'] = None
 
     def test_local_http_enforces_lan_and_keeps_its_cookie_separate(self):
         url = 'http://192.168.10.2:8765'

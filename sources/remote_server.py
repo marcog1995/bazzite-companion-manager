@@ -1,4 +1,4 @@
-"""One authenticated BSM Remote API and frontend on the selected transport."""
+"""Shared BSM Remote application and independent connection listeners."""
 from __future__ import annotations
 
 from collections import deque
@@ -43,13 +43,34 @@ def action_entry(action, scopes):
     return entry
 
 
+class RemoteApplication:
+    def __init__(self):
+        self.desktop = desktop.Sessions({},bsm.connected_displays,remote_layout.Layout(bsm.SCREENS,desktop.session_kind))
+        self.attempts = {'pair':deque(),'auth':deque()}
+        self.slots = threading.BoundedSemaphore(12)
+        self.action_gate = threading.BoundedSemaphore(1)
+        self.session_lock = threading.Lock()
+        try:
+            self.changes = sync.ConfigurationChanges()
+        except OSError:
+            self.changes = None
+
+    def close(self):
+        try:
+            self.desktop.close()
+        finally:
+            if self.changes is not None:
+                self.changes.close()
+                self.changes = None
+
+
 class RemoteServer(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
     request_queue_size = 16
     allow_reuse_address = True
 
-    def __init__(self, config):
+    def __init__(self, config, application=None):
         self.config = config
         kind = access.mode(config)
         if kind not in ('http','https','tailscale') or urlsplit(config['endpoint']).scheme != (
@@ -60,28 +81,28 @@ class RemoteServer(ThreadingHTTPServer):
             remote_tailscale.local_tailscale_address(config['bind'])
         self.tls = access.tls_context(config) if kind == 'https' or direct else None
         self.finished = threading.Event()
-        self.desktop = None
-        self.changes = None
-        self.attempts = {'pair': deque(), 'auth': deque()}
-        self.slots = threading.BoundedSemaphore(12)
-        self.action_gate = threading.BoundedSemaphore(1)
-        self.session_lock = threading.Lock()
-        # socketserver calls server_close() if the configured address cannot bind.
+        self.application = None
+        self.owns_application = application is None
+        # socketserver can call server_close() before the listener has started.
         super().__init__(access.listener(config), RemoteHandler)
-        self.desktop = desktop.Sessions(config,bsm.connected_displays,remote_layout.Layout(bsm.SCREENS,desktop.session_kind))
-        try:
-            self.changes = sync.ConfigurationChanges()
-        except OSError:
-            pass
+        if application is None:
+            application = RemoteApplication()
+        self.application = application
+        self.desktop = application.desktop
+        self.changes = application.changes
+        self.attempts = application.attempts
+        self.slots = application.slots
+        self.action_gate = application.action_gate
+        self.session_lock = application.session_lock
 
     def server_close(self):
         self.finished.set()
         try:
-            if self.desktop is not None:
-                self.desktop.close()
-            if self.changes is not None:
-                self.changes.close()
-                self.changes = None
+            if self.application is not None:
+                if self.owns_application:
+                    self.application.close()
+                else:
+                    self.desktop.end(remote=self.config)
         finally:
             super().server_close()
 
@@ -236,8 +257,12 @@ class RemoteHandler(BaseHTTPRequestHandler):
         if len(hosts) != 1:
             return False
         kind = access.mode(config)
-        if kind == 'tailscale' and not access.direct_tailscale(config) and self.headers.get_all('X-Forwarded-Proto') != ['https']:
-            return False
+        if kind == 'tailscale' and not access.direct_tailscale(config):
+            peers = self.headers.get_all('X-Forwarded-For') or []
+            if (self.client_address[0] != '127.0.0.1' or self.headers.get_all('X-Forwarded-Proto') != ['https']
+                    or self.headers.get_all('Tailscale-Funnel-Request')
+                    or len(peers) != 1 or not access.tail_peer(peers[0])):
+                return False
         port = urlsplit(config['endpoint']).port
         if kind == 'http' and hosts[0].lower() in [f'{name}:{port}' for name in config.get('aliases', ())]:
             return True
@@ -252,7 +277,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
         config = self.server.config
         if access.mode(config) == 'tailscale' and not access.direct_tailscale(config):
             peers = self.headers.get_all('X-Forwarded-For') or []
-            return peers[0] if len(peers) == 1 and access.tail_ipv4(peers[0]) else ''
+            return remote_tailscale.peer_ipv4(peers[0]) if len(peers) == 1 else ''
         return self.client_address[0]
 
     def request_origin_allowed(self):
@@ -296,8 +321,14 @@ class RemoteHandler(BaseHTTPRequestHandler):
             return self.dispatch()
         if not self.host_allowed():
             return self.send(403, {'error': 'Request denied'})
+        config = self.server.config
+        if not access.active_config(config):
+            return self.send(503, {'error':'This connection is disabled or restarting'})
         route = urlsplit(self.path).path.removeprefix('/') or 'index.html'
-        root = self.server.config.get('staticDirectory')
+        if route == '.well-known/bsm-remote':
+            kind = 'tailscale-cert' if access.direct_tailscale(config) else access.mode(config)
+            return self.send(204, extra={'X-BSM-Connection':kind})
+        root = config.get('staticDirectory')
         if not root or route not in STATIC:
             return self.send(404, {'error': 'Not found'})
         directory = Path(root).resolve()
@@ -320,7 +351,8 @@ class RemoteHandler(BaseHTTPRequestHandler):
     def desktop_proxy(self):
         origin = self.headers.get_all('Origin') or []
         config = self.server.config
-        if (not desktop.local_app(config) or not self.path.startswith(desktop.PREFIX) or not self.host_allowed()
+        if (not access.active_config(config) or not desktop.local_app(config)
+                or not self.path.startswith(desktop.PREFIX) or not self.host_allowed()
                 or (origin and origin != [self.request_origin()])
                 or self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin'
                 or (self.command in ('POST','PATCH','DELETE') and not origin)):
@@ -334,7 +366,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
         token = desktop.cookie_token('; '.join(self.headers.get_all('Cookie') or []), access.mode(config))
         try:
             code, result, mime, headers = self.server.desktop.forward(
-                token, self.media_peer(), self.command, self.path, self.headers, self.rfile.read(size))
+                token, self.media_peer(), self.command, self.path, self.headers, self.rfile.read(size),remote=config)
         except PermissionError:
             return self.send(403, {'error':'Remote Desktop session unavailable'})
         except (OSError, ValueError, RuntimeError, HTTPException):
@@ -349,15 +381,15 @@ class RemoteHandler(BaseHTTPRequestHandler):
             return self.send(404, {'error': 'Unknown API route', 'protocol': 1})
         try:
             # Honor Disable immediately, including while the process is restarting.
-            config = access.settings()
-            if config != self.server.config or not config.get('enabled'):
+            config = self.server.config
+            if not access.active_config(config):
                 return self.send(503, {'error': 'BSM Remote is disabled or restarting'})
             if route == 'pair':
                 if not self.server.rate('pair', 8, 60):
                     return self.send(429, {'error': 'Wait before pairing again'})
                 data = self.content()
                 try:
-                    result = access.redeem(data.get('code'), data.get('deviceName'))
+                    result = access.redeem(data.get('code'), data.get('deviceName'), config)
                 except access.ExpiredInvitation:
                     return self.send(410,{'error':'This pairing invitation expired. Create a new code in the Manager.'})
                 return self.send(200, {**result, 'protocol': 1, 'manager': bsm.APP_VERSION})
@@ -391,7 +423,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
                     if not self.server.action_gate.acquire(blocking=False):
                         raise ValueError('Another action is running.')
                     try:
-                        result, cookie = self.server.desktop.begin(device,self.media_peer(),data)
+                        result, cookie = self.server.desktop.begin(device,self.media_peer(),data,remote=config)
                     finally:
                         self.server.action_gate.release()
                     kind = access.mode(config)
@@ -406,14 +438,14 @@ class RemoteHandler(BaseHTTPRequestHandler):
                     payload = {'operation':'live-edits','edits':data['edits']} if live else {
                         'operation':'insert','text':data.get('text')}
                     result = self.server.desktop.insert_text(device,self.media_peer(),data.get('lease'),
-                        lambda: clipboard(payload,plain=True),input_id=data.get('inputId'))
+                        lambda: clipboard(payload,plain=True),input_id=data.get('inputId'),remote=config)
                     return self.send(200,result)
                 if route == 'desktop-refresh':
-                    active = self.server.desktop.refresh(device,data.get('lease'))
+                    active = self.server.desktop.refresh(device,data.get('lease'),remote=config)
                     changes = getattr(self.server,'changes',None)
                     return self.send(200,{'active':active,'cursor':changes.cursor if changes else None})
                 else:
-                    self.server.desktop.end(device,data.get('lease'))
+                    self.server.desktop.end(device,data.get('lease'),remote=config)
                     return self.send(200,{'active':False,'recoveryPending':self.server.desktop.layout_pending()})
             if self.command == 'GET':
                 result = self.read_route(route, scopes, device)
@@ -575,27 +607,21 @@ class RemoteHandler(BaseHTTPRequestHandler):
             self.server.action_gate.release()
 
 
-def start(config=None):
-    config = access.settings() if config is None else config
+def start(config, application=None):
     if not config.get('enabled') or not config.get('endpoint'):
         return None
-    with bsm.controller_config_lock():
-        sync.recover()
-    server = RemoteServer(config)
-    server.desktop.recover_layout()
-    server.listen_thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 1}, daemon=True)
+    server = RemoteServer(config,application)
+    server.listen_thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval':.25}, daemon=True)
     server.listen_thread.start()
-    if config.get('acmeProvider') or access.direct_tailscale(config):
-        renew = remote_tailscale.renew if access.direct_tailscale(config) else remote_acme.renew
+    if config.get('acmeProvider'):
         def renew_certificate():
-            while server.listen_thread.is_alive():
+            while not server.finished.is_set():
                 try:
-                    if renew(config):
+                    if remote_acme.renew(config):
                         server.tls = access.tls_context(config)
-                        print('BSM Remote HTTPS certificate renewed.',flush=True)
+                        print('BSM Remote Local HTTPS certificate renewed.',flush=True)
                 except (OSError,ValueError):
-                    print('BSM Remote could not renew its HTTPS certificate. Check the connection and certificate settings in the Manager.',flush=True)
-                # The existing service owns the listener and exits on disable.
+                    print('BSM Remote could not renew its Local HTTPS certificate. Check the DNS provider in the Manager.',flush=True)
                 if server.finished.wait(24*60*60):
                     return
         threading.Thread(target=renew_certificate,daemon=True).start()
@@ -607,19 +633,78 @@ def refresh_address(config):
     if not config.get('enabled') or not (kind == 'http' or config.get('manageDns')):
         return config
     network = access.network_for(config.get('interface',''))
-    if not network or network['address'] == config.get('bind'):
+    if not network or (network['address'] == config.get('bind')
+                       and (kind != 'http' or network['prefix'] == config.get('prefix'))):
         return config
     with release_manager.installation_lock():
-        if access.settings() != config:
+        entries = access.connections()
+        if entries.get(kind) != config:
             return config
         if kind == 'http':
             updated = access.http_config(network,old=config)
         else:
             remote_acme.refresh_lan_dns(config,network['address'])
             updated = {**config,'bind':network['address']}
-            access.write(access.ROOT/'remote-https-settings.json',updated)
-        access.write(access.SETTINGS,updated)
+        entries[kind] = updated
+        access.save_connections(entries)
     return updated
+
+
+class Listeners:
+    def __init__(self):
+        self.application = RemoteApplication()
+        self.listeners = {}
+        self.errors = {}
+        self.dns_refresh_due = 0
+
+    def close_listener(self, kind):
+        listener = self.listeners.pop(kind)
+        listener.shutdown()
+        listener.server_close()
+
+    def reconcile(self, entries):
+        effective = {kind: config for kind,config in entries.items() if config.get('enabled') and config.get('endpoint')}
+        # Close stale endpoints before binding their replacements. Each close
+        # can end the viewing lease only if it belongs to that listener.
+        for kind, listener in tuple(self.listeners.items()):
+            if listener.config != effective.get(kind):
+                self.close_listener(kind)
+        previous, self.errors = self.errors, {}
+        for kind,config in effective.items():
+            if kind in self.listeners:
+                continue
+            try:
+                self.listeners[kind] = start(config,self.application)
+            except (OSError,ValueError,TypeError,KeyError) as error:
+                message = str(error) if isinstance(error,OSError) else 'Invalid connection or certificate settings.'
+                self.errors[kind] = message
+                if previous.get(kind) != message:
+                    print(f'BSM Remote {kind}: {message}',flush=True)
+
+    def refresh_network(self, entries):
+        def refresh_https(config):
+            try:
+                refresh_address(config)
+            except (OSError,ValueError):
+                print('BSM Remote could not update the LAN DNS address. Check the provider and network settings.',flush=True)
+        https = entries.get('https',{})
+        if https.get('enabled') and https.get('manageDns') and time.monotonic() >= self.dns_refresh_due:
+            self.dns_refresh_due = time.monotonic()+120
+            threading.Thread(target=refresh_https,args=(https,),daemon=True).start()
+        http = entries.get('http',{})
+        if http.get('enabled'):
+            try:
+                refresh_address(http)
+            except (OSError,ValueError):
+                pass
+        return access.connections()
+
+    def close(self):
+        try:
+            for kind in tuple(self.listeners):
+                self.close_listener(kind)
+        finally:
+            self.application.close()
 
 
 def main():
@@ -627,51 +712,26 @@ def main():
         raise SystemExit('Run BSM Remote as the desktop user.')
     stopping = threading.Event()
     signal.signal(signal.SIGTERM,lambda *_:stopping.set())
-    listener = None
-    recovery = desktop.Sessions({},layout=remote_layout.Layout(bsm.SCREENS,desktop.session_kind))
-    last_error = None
-    dns_refresh_due = 0.0
+    with bsm.controller_config_lock():
+        sync.recover()
+    runtime = Listeners()
+    session = runtime.application.desktop
+    events = runtime.application.changes
     try:
         while not stopping.is_set():
             try:
-                if desktop.audio_recovery_path().exists():
-                    if listener is None:
+                entries = runtime.refresh_network(access.connections())
+                runtime.reconcile(entries)
+                with session.lock:
+                    if session.current is None and desktop.audio_recovery_path().exists():
                         desktop.restore_audio_output()
-                    else:
-                        with listener.desktop.lock:
-                            if listener.desktop.current is None:
-                                desktop.restore_audio_output()
-                if listener is None:
-                    recovery.recover_layout()
-                configured = access.settings()
-                if not configured.get('manageDns') or time.monotonic() >= dns_refresh_due:
-                    if configured.get('manageDns'):
-                        dns_refresh_due = time.monotonic()+120
-                    try:
-                        configured = refresh_address(configured)
-                    except ValueError:
-                        if listener is None:
-                            raise
-                        print('BSM Remote could not update the LAN DNS address. Check the provider and network settings.',flush=True)
-                if listener and listener.config != configured:
-                    listener.shutdown()
-                    listener.server_close()
-                    listener = None
-                if listener is None:
-                    listener = start(configured)
-                if listener and remote_layout.journal_path().exists():
-                    with listener.desktop.lock:
-                        listener.desktop.recover_layout(event=listener.changes.hotplug_cursor if listener.changes else None)
-                last_error = None
-            except (OSError,ValueError,TypeError,KeyError) as error:
-                if last_error != type(error):
-                    print('BSM Remote is waiting for its configured network or certificate.',flush=True)
-                    last_error = type(error)
-            stopping.wait(5)
+                    session.recover_layout(event=events.hotplug_cursor if events else None)
+            except (OSError,ValueError,TypeError,KeyError):
+                # A pending configuration write or network change can recover.
+                pass
+            stopping.wait(2)
     finally:
-        if listener:
-            listener.shutdown()
-            listener.server_close()
+        runtime.close()
 
 
 if __name__ == '__main__':

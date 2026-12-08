@@ -166,80 +166,128 @@ def _detect_lan_ip():
     return network['address'] if network else ''
 
 
-def listener_is_open(host, port):
-    import socket
+def connections_backend_ready():
+    metadata = HOME/'.local/share/bazzite-shortcuts-manager/backend/release.json'
     try:
-        with socket.create_connection((host, port), timeout=.25):
-            return True
-    except (OSError,ValueError,TypeError):
+        version = json.loads(metadata.read_text(encoding='utf-8'))['version']
+        return release_manager.version_tuple(version) >= (1, 8, 0)
+    except (OSError,ValueError,TypeError,KeyError):
         return False
 
 
+def require_connections_backend():
+    import remote_access as access
+    if not access.addon_installed():
+        raise ValueError('Install BSM Remote under Optional interfaces first.')
+    if not connections_backend_ready():
+        raise ValueError('Update the installed Manager from Install & updates to manage connections.')
+
+
+def connection_statuses(entries=None, tailscale=None):
+    import remote_access as access
+    import remote_tailscale
+    from http.client import HTTPException
+    import ssl
+
+    entries = access.connections() if entries is None else entries
+    installed = access.addon_installed()
+    backend = _fresh_status(access.UNIT,user=True) if installed else 'not-installed'
+    compatible = not installed or connections_backend_ready()
+    routes = {}
+    for kind in access.CONNECTIONS:
+        config = entries.get(kind,{})
+        enabled = config.get('enabled') is True
+        endpoint = config.get('endpoint','')
+        state, message, certificate = 'Not Configured', '', ''
+        if config:
+            state = 'Disabled' if endpoint else 'Not Configured'
+        if kind == 'tailscale':
+            tailscale = remote_tailscale.status(config) if tailscale is None else tailscale
+            message = tailscale['message']
+            if endpoint and not access.direct_tailscale(config) and tailscale['serving']:
+                certificate = 'Managed by Tailscale Serve'
+        if kind == 'https' and endpoint:
+            renewal = 'Automatic renewal' if config.get('acmeProvider') else 'Provided certificate'
+            expiry = access.certificate_expiry(config)
+            certificate = renewal + (f' · Expires {expiry}' if expiry else '')
+        if enabled:
+            if backend == 'activating':
+                state = 'Starting'
+            elif backend == 'deactivating':
+                state = 'Stopping'
+            elif backend != 'active' or not endpoint:
+                state, message = 'Unavailable', 'The shared backend or configured network is unavailable.'
+            elif kind == 'tailscale' and not access.direct_tailscale(config) and not (
+                    tailscale['ready'] and tailscale['serving'] and
+                    urlparse(endpoint).hostname == tailscale['domain']):
+                state = 'Unavailable'
+            else:
+                try:
+                    healthy = access.probe(config,timeout=.7)
+                    state = 'Active' if healthy else 'Unavailable'
+                    if kind == 'https' and healthy:
+                        certificate = 'Trusted · ' + certificate
+                    if not healthy:
+                        message = 'The configured address did not respond as this connection.'
+                except ssl.SSLCertVerificationError:
+                    state, message = 'Error', 'The certificate could not be verified for this address.'
+                    certificate = 'Certificate verification failed'
+                except (OSError,ValueError,TypeError,KeyError,HTTPException):
+                    state, message = 'Unavailable', 'The configured address did not respond on this PC.'
+        legacy = kind == 'tailscale' and access.direct_tailscale(config)
+        if legacy:
+            message = 'This connection uses a previous certificate. Switch to Tailscale Serve to complete migration.'
+        routes[kind] = {'enabled':enabled,'configured':bool(endpoint),'state':state,
+                        'address':config.get('app',''),'interface':config.get('interface',''),'certificate':certificate,
+                        'message':message,'legacy':legacy}
+    return {'status':routes,'backend':backend,'installed':installed,'compatible':compatible,'tailscale':tailscale}
+
+
 def interface_states(tailscale=None):
-    import remote_access
-    if not remote_access.addon_installed():
+    import remote_access as access
+    if not access.addon_installed():
         return {'bsm-remote':'Not installed'}
     try:
-        config = remote_access.settings()
-        if not config.get('enabled'):
-            return {'bsm-remote':'Disabled'}
-        if remote_access.mode(config) == 'tailscale' and not remote_access.direct_tailscale(config):
-            if tailscale is None:
-                import remote_tailscale
-                tailscale = remote_tailscale.status()
-            if not tailscale['serving']:
-                return {'bsm-remote':'Unavailable'}
-        if config.get('endpoint') and listener_is_open(*remote_access.listener(config)):
-            return {'bsm-remote':'Running'}
+        enabled = any(config.get('enabled') for config in access.connections().values())
+        backend = _fresh_status(access.UNIT,user=True)
+        return {'bsm-remote':('Disabled' if not enabled else 'Running' if backend == 'active'
+                              else 'Starting' if backend == 'activating' else 'Unavailable')}
     except (OSError,ValueError,TypeError,KeyError):
         return {'bsm-remote':'Error'}
-    return {'bsm-remote':'Starting' if status(remote_access.UNIT)=='activating' else 'Unavailable'}
 
 
-def apply_remote_config(config, *, verify_https=False, interactive=False):
-    import remote_access
-    import remote_tailscale
-    if not (HOME/'.config/systemd/user'/remote_access.UNIT).is_file():
-        raise ValueError('Install BSM Remote under Optional interfaces first.')
-    old = remote_access.settings()
-    unit = remote_access.UNIT
-    command = ['systemctl','--user']
-    running = _fresh_status(unit,user=True)=='active'
-    installed_state = script_check([*command,'is-enabled',unit],5)['output'].strip()
-    remote_access.write(remote_access.SETTINGS,config)
+def apply_remote_config(config, *, verify_https=False):
+    import remote_access as access
+    require_connections_backend()
+    kind = access.mode(config)
+    entries = access.connections()
+    if config.get('enabled'):
+        for other, saved in entries.items():
+            if other != kind and saved.get('enabled') and saved.get('endpoint') and access.listener(saved) == access.listener(config):
+                raise ValueError('Two BSM Remote connections cannot listen on the same address and port.')
+    access.save_connections({**entries,kind:config})
     try:
-        if config.get('enabled'):
-            result = script_check([*command,'enable','--now',unit],12)
-            if not result['code'] and running:
-                result = script_check([*command,'restart',unit],12)
-        else:
-            result = script_check([*command,'disable','--now',unit],12)
-        if result['code']:
-            raise ValueError('Could not apply the connection settings to the BSM Remote user service.')
+        if _fresh_status(access.UNIT,user=True) != 'active':
+            result = script_check(['systemctl','--user','enable','--now',access.UNIT],12)
+            if result['code']:
+                raise ValueError('Could not start the shared BSM Remote backend.')
         if verify_https:
             verify_remote_https(config)
-        if remote_access.mode(old) == 'tailscale' and (
-                remote_access.mode(config) != 'tailscale' or not config.get('enabled')):
-            remote_tailscale.remove(old,interactive=interactive)
     except Exception:
-        remote_access.write(remote_access.SETTINGS,old)
-        if installed_state not in ('enabled','enabled-runtime'):
-            script_check([*command,'disable',unit],12)
-        script_check([*command,'restart' if running else 'stop',unit],12)
-        if installed_state in ('enabled','enabled-runtime'):
-            options=['--runtime'] if installed_state=='enabled-runtime' else []
-            script_check([*command,*options,'enable',unit],12)
+        access.save_connections(entries)
         raise
-    remote_access.clear_invite()
+    old = entries.get(kind,{})
+    if old.get('endpoint') != config.get('endpoint') or not config.get('enabled'):
+        access.clear_invite('endpoint',old.get('endpoint'))
     return config
 
 
 def change_remote_https(data, *, enabled, acme_provider=None):
-    import remote_access
-    old = remote_access.settings()
+    import remote_access as access
+    old = access.connection('https')
     if not enabled:
-        return apply_remote_config({**old,'enabled':False})
-    config = remote_access.configure(data)
+        return apply_remote_config({**old,'mode':'https','enabled':False})
+    config = access.configure(data)
     if acme_provider:
         config['acmeProvider'] = acme_provider
         for key in ('interface','manageDns'):
@@ -247,79 +295,96 @@ def change_remote_https(data, *, enabled, acme_provider=None):
                 config[key] = data[key]
     elif old.get('acmeProvider') and all(config[key] == old.get(key) for key in ('certificate','key','endpoint')):
         config = {**old,**config}
-    if remote_access.mode(old) == 'tailscale' and old.get('enabled'):
-        # Switching away from an owned Serve route may require administrator
-        # authorization in the local terminal.
-        remote_access.write(remote_access.ROOT/'remote-https-settings.json',config)
-        return config
-    result = apply_remote_config(config,verify_https=bool(acme_provider))
-    remote_access.write(remote_access.ROOT/'remote-https-settings.json',result)
-    return result
+    return apply_remote_config(config,verify_https=True)
 
 
-def configure_tailscale():
-    import remote_access
+def apply_tailscale_connection(*, interactive=False):
+    import remote_access as access
     import remote_tailscale
-    if not remote_access.addon_installed():
-        raise ValueError('Install BSM Remote under Optional interfaces first.')
-    remote_tailscale.enable_service()
-    remote_tailscale.enable_https()
+    old = access.connection('tailscale')
+    config, created = remote_tailscale.configuration(old,interactive=interactive)
+    try:
+        apply_remote_config(config,verify_https=True)
+    except Exception:
+        if created:
+            remote_tailscale.remove(config,interactive=interactive)
+        raise
+    if access.direct_tailscale(old):
+        # The previous Manager copied its native certificate to this exact private path.
+        host = urlparse(old.get('endpoint','')).hostname
+        if remote_tailscale.ts_hostname(host):
+            saved = access.ROOT/'remote-tailscale'/host/'server.pem'
+            if (old.get('certificate') == str(saved) == old.get('key')
+                    and not any(parent.is_symlink() for parent in (saved,saved.parent,saved.parent.parent))):
+                try:
+                    saved.unlink(missing_ok=True)
+                except OSError:
+                    print('Could not remove the previous BSM certificate copy.',flush=True)
+    return config
+
+
+def configure_tailscale(*, migrate=False):
+    import remote_access as access
+    import remote_tailscale
+    require_connections_backend()
+    if migrate:
+        saved = access.connection('tailscale')
+        if not saved.get('enabled') or not access.direct_tailscale(saved):
+            return
+    else:
+        remote_tailscale.enable_service()
+        remote_tailscale.enable_https()
     with release_manager.installation_lock():
-        config, created = remote_tailscale.configuration(remote_access.settings(),interactive=True)
-        try:
-            apply_remote_config(config,verify_https=True,interactive=True)
-        except Exception:
-            if created:
-                remote_tailscale.remove(config,interactive=True)
-            raise
+        config = apply_tailscale_connection(interactive=True)
     print('BSM Remote is available at '+config['app'],flush=True)
 
 
 def select_remote_connection(operation, interface='', *, interactive=False):
-    import remote_access
+    import remote_access as access
+    import remote_tailscale
     with release_manager.installation_lock():
-        old = remote_access.settings()
-        if operation == 'disable':
-            return apply_remote_config({**old,'enabled':False},interactive=interactive)
+        if operation.startswith('disable-'):
+            kind = operation.removeprefix('disable-')
+            old = access.connection(kind)
+            if not old or not old.get('enabled'):
+                return old
+            disabled = apply_remote_config({**old,'enabled':False})
+            if kind == 'tailscale':
+                try:
+                    remote_tailscale.remove(old,interactive=interactive)
+                except ValueError as error:
+                    raise ValueError(f'Tailscale access is disabled in BSM Remote. Its Serve route could not be removed: {error}') from None
+            return disabled
         if operation == 'connection-http':
-            network = remote_access.network_for(interface)
+            old = access.connection('http')
+            network = access.network_for(interface or old.get('interface',''))
             if not network:
                 raise ValueError('Choose an active Ethernet or Wi-Fi connection with a private IPv4 address.')
-            return apply_remote_config(remote_access.http_config(network,old=old),interactive=interactive)
+            return apply_remote_config(access.http_config(network,old=old))
         if operation == 'connection-https':
-            saved = remote_access.read(remote_access.ROOT/'remote-https-settings.json',{})
+            saved = access.connection('https')
             if not saved:
                 raise ValueError('Configure Local HTTPS first.')
-            remote_access.tls_context(saved)
-            return apply_remote_config({**saved,'enabled':True},verify_https=True,interactive=interactive)
-        raise ValueError('Choose a BSM Remote connection mode.')
+            access.tls_context(saved)
+            return apply_remote_config({**saved,'enabled':True},verify_https=True)
+        raise ValueError('Choose a BSM Remote connection.')
 
 
 def verify_remote_https(config):
-    from http.client import HTTPException, HTTPResponse
-    import socket
-    import ssl
-    from urllib.parse import urlsplit
-    endpoint=urlsplit(config['endpoint'])
-    context=ssl.create_default_context()
-    tailscale = config.get('mode') == 'tailscale'
-    for _ in range(40 if tailscale else 8):
+    import remote_access as access
+    from http.client import HTTPException
+    tail = access.mode(config) == 'tailscale'
+    deadline = time.monotonic()+(35 if tail else 9)
+    while time.monotonic() < deadline:
         try:
-            with socket.create_connection((config['bind'],endpoint.port),timeout=1) as sock:
-                with context.wrap_socket(sock,server_hostname=endpoint.hostname) as secure:
-                    if not tailscale:
-                        return
-                    secure.sendall((f'GET / HTTP/1.1\r\nHost: {endpoint.netloc}\r\nConnection: close\r\n\r\n').encode('ascii'))
-                    with HTTPResponse(secure) as response:
-                        response.begin()
-                        if response.status == 200 and response.getheader('Content-Type','').startswith('text/html'):
-                            return
+            if access.probe(config):
+                return
         except (OSError, HTTPException):
             pass
         time.sleep(.25)
-    if tailscale:
-        raise ValueError('The tailnet did not deliver BSM Remote over trusted HTTPS. Check the connection and HTTPS Certificates.')
-    raise ValueError('The certificate was obtained, but the HTTPS listener did not start. Check the LAN port and try again.')
+    if tail:
+        raise ValueError('Tailscale Serve did not deliver the BSM Remote listener over trusted HTTPS.')
+    raise ValueError('The Local HTTPS listener did not respond with a trusted certificate. Check the address and port.')
 
 
 _REMOTE_SETUP_LOCK = threading.Lock()
@@ -336,8 +401,8 @@ def enable_remote_certificate(provider, hostname, bind, certificate, network=Non
     import remote_access
 
     defaults, _ = remote_access.setup_defaults(bind)
-    endpoint = f'https://{hostname}:{remote_access.DEFAULT_PORT}'
-    fields = {'name':remote_access.settings().get('name') or defaults['name'],
+    endpoint = f'https://{hostname}:{remote_access.https_port(bind)}'
+    fields = {'name':remote_access.connection('https').get('name') or defaults['name'],
               'bind':bind,'endpoint':endpoint,'app':endpoint+'/',
               'staticDirectory':str(remote_access.app_directory()),
               'certificate':str(certificate),'key':str(certificate)}
@@ -362,8 +427,7 @@ def lan_wake_change(profile, action):
 def start_remote_setup(data):
     import remote_access
     provider, hostname, token=remote_acme.request(data)
-    if not remote_access.addon_installed():
-        raise ValueError('Install BSM Remote under Optional interfaces first.')
+    require_connections_backend()
     support=remote_acme.status()
     if not support['available']:
         raise ValueError(support['message'])
@@ -391,10 +455,7 @@ def start_remote_setup(data):
                 pem=remote_acme.provision(provider,hostname,token,progress=progress)
                 progress('Enabling HTTPS and checking the connection…')
                 enable_remote_certificate(provider,hostname,bind,pem,network)
-            current = remote_access.settings()
-            message = ('The certificate is ready. Choose Use saved Local HTTPS to switch from Tailscale.'
-                       if remote_access.mode(current) == 'tailscale' else
-                       'HTTPS is ready. Open the access address in a browser and create a pairing code.')
+            message = 'Local HTTPS is ready. Open the access address in a browser and create a pairing code.'
             result={'success':True,'message':message}
         except ValueError as exc:
             result={'success':False,'message':str(exc)}
@@ -1166,7 +1227,7 @@ def controller_sync_preference():
 def save_controller_sync_preference(enabled):
     import remote_access
     path = CONF/'remote-controller-preference.json'
-    if remote_access.settings().get('enabled') or path.is_file():
+    if any(config.get('enabled') for config in remote_access.connections().values()) or path.is_file():
         remote_access.write(path,{'sync':enabled})
 
 
@@ -1332,7 +1393,7 @@ def retain_remote_controller_ids(kind, rows):
     """Preserve Remote identities when older editors submit mapping fields only."""
     import remote_access
     try:
-        remote_enabled = remote_access.settings().get('enabled')
+        remote_enabled = any(config.get('enabled') for config in remote_access.connections().values())
     except (OSError,ValueError):
         remote_enabled = False
     if not remote_enabled and not any('remote_id' in row for row in rows):
@@ -2947,17 +3008,16 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/lan/remote':
                 import remote_access
                 import remote_desktop
-                import remote_tailscale
-                tailscale=remote_tailscale.status()
-                data={**remote_access.public_settings(lan_ip=_detect_lan_ip()),
-                      'automaticSetup':remote_acme.status(), 'tailscale':tailscale,
-                      'service':interface_states(tailscale)['bsm-remote'],
-                      'streaming':remote_desktop.status(remote_access.settings(), diagnostics=True)}
+                report = connection_statuses()
+                data={**remote_access.public_settings(lan_ip=_detect_lan_ip()),**report,
+                      'automaticSetup':remote_acme.status(),
+                      'streaming':remote_desktop.status(diagnostics=True)}
                 if data['streaming']['installed']:
                     data['streaming']['displays']=connected_displays().get('connected', [])
                     audio=screen_audio_outputs()
                     data['streaming']['audioAvailable']=audio['available']
                     data['streaming']['audioOutputs']=len(audio['outputs'])
+            elif path.path=='/api/lan/remote/status':data=connection_statuses()
             elif path.path=='/api/lan/remote/setup':data=remote_setup_status()
             elif path.path=='/api/profile/export':
                 from urllib.parse import parse_qs
@@ -3041,11 +3101,11 @@ class Handler(BaseHTTPRequestHandler):
                     with release_manager.installation_lock():
                         change_remote_https(data, enabled=True)
                     out=remote_access.public_settings()
-                elif operation in ('disable','connection-http','connection-https'):
+                elif operation in ('disable-http','disable-https','disable-tailscale','connection-http','connection-https'):
                     interface = data.get('interface','')
                     if not isinstance(interface,str) or len(interface)>64:
                         raise ValueError('Choose a valid local network interface.')
-                    if remote_access.mode(remote_access.settings()) == 'tailscale':
+                    if operation == 'disable-tailscale':
                         out=terminal_action([sys.executable,str(Path(__file__).resolve()),
                                              '--remote-connection',operation,'--network-interface',interface],
                                             'Change BSM Remote connection',track_completion=True)
@@ -3053,22 +3113,25 @@ class Handler(BaseHTTPRequestHandler):
                         select_remote_connection(operation,interface)
                         out=remote_access.public_settings()
                 elif operation=='connection-tailscale':
-                    if not remote_access.addon_installed():
-                        raise ValueError('Install BSM Remote first.')
+                    require_connections_backend()
                     out=terminal_action([sys.executable,str(Path(__file__).resolve()),'--setup-tailscale'],
                                         'Set up BSM Remote on Tailscale',track_completion=True)
                 elif operation=='certificate-support':
-                    if not remote_access.addon_installed():
-                        raise ValueError('Install BSM Remote first.')
+                    require_connections_backend()
                     out=terminal_action([sys.executable,str(CORE_INSTALLER),'--certificate-support'],
                                         'Install BSM Remote certificate support',track_completion=True)
                 elif operation=='provision':
                     out=start_remote_setup(data)
                 elif operation=='invite':
+                    require_connections_backend()
                     with self.server.invite_lock:
                         if self.server.closing:
                             raise ValueError('The Manager is closing.')
-                        out=remote_access.invite(data,owner=self.server.secret)
+                        kind = data.get('connection')
+                        config = remote_access.connection(kind)
+                        if connection_statuses({kind:config})['status'].get(kind,{}).get('state') != 'Active':
+                            raise ValueError('Choose an active connection for pairing.')
+                        out=remote_access.invite(data,owner=self.server.secret,config=config)
                         self.server.created_invite=True
                 elif operation=='cancel-invite':
                     remote_access.cancel_invite(data.get('code'))
@@ -3553,12 +3616,13 @@ if __name__=='__main__':
     ap.add_argument('--port',type=int,default=0)
     ap.add_argument('--restart-fd',type=int,default=-1,help=argparse.SUPPRESS)
     ap.add_argument('--setup-tailscale',action='store_true',help=argparse.SUPPRESS)
-    ap.add_argument('--remote-connection',choices=['disable','connection-http','connection-https'],help=argparse.SUPPRESS)
+    ap.add_argument('--migrate-tailscale',action='store_true',help=argparse.SUPPRESS)
+    ap.add_argument('--remote-connection',choices=['disable-http','disable-https','disable-tailscale','connection-http','connection-https'],help=argparse.SUPPRESS)
     ap.add_argument('--network-interface',default='',help=argparse.SUPPRESS)
     args=ap.parse_args()
-    if args.setup_tailscale:
+    if args.setup_tailscale or args.migrate_tailscale:
         try:
-            configure_tailscale()
+            configure_tailscale(migrate=args.migrate_tailscale)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(str(error),file=sys.stderr)
             raise SystemExit(1)

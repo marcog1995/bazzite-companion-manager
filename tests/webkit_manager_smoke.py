@@ -17,7 +17,11 @@ let wakeGameMode = true;
 let wakeTest = null;
 let delayInvitation = false;
 let failHostnamePreview = false;
-let remoteMode = 'https';
+const remoteStates = {
+  http:{enabled:true,configured:true,state:'Active',interface:'fixture',address:'http://192.168.10.2:8765/'},
+  https:{enabled:true,configured:true,state:'Active',address:'https://fixture.duckdns.org:8766/'},
+  tailscale:{enabled:false,configured:false,state:'Not Configured'},
+};
 let desktopConfigured = false;
 let desktopFailure = false;
 let desktopAccess = false;
@@ -83,8 +87,9 @@ window.fetch = async (path, opts = {}) => {
     desktopAccess = JSON.parse(opts.body).enabled;
     return Response.json({});
   }
+  if (path === '/api/lan/remote/status') return Response.json({installed:true,status:remoteStates,backend:'active'});
   if (path === '/api/lan/remote') return Response.json({
-    config:{mode:remoteMode,enabled:true,endpoint:'https://fixture.duckdns.org:8766',app:'https://fixture.duckdns.org:8766/'},
+    connections:{http:{interface:'fixture'}},status:remoteStates,backend:'active',
     httpsConfig:{endpoint:'https://fixture.duckdns.org:8766',app:'https://fixture.duckdns.org:8766/'},
     networks:[{interface:'fixture',address:'192.168.10.2'}],service:'Running',
     installed:true,qrAvailable:true,streaming,
@@ -127,6 +132,10 @@ def exercise(html, origin, width):
     wait_for(lambda: run("return document.querySelector('#overviewRemoteStatus')?.textContent") == 'Running')
     assert run("return !document.querySelector('#overviewLanStatus')") == 'true'
     assert run("return !!document.querySelector('#installAll') && !document.querySelector('#uninstallDecky')") == 'true'
+    run("document.querySelector('[data-tab=install]').click();return true;")
+    wait_for(lambda: 'Local HTTP · Active' in run(
+        "return document.querySelector('#installRemoteConnectionStates').textContent"))
+    assert run("return document.querySelectorAll('#installRemoteConnectionStates .chip').length") == '3'
     open_remote = "document.querySelector('[data-tab=bsm-remote]').click();return true;"
     leave = "document.querySelector('[data-tab=overview]').click();return true;"
     run(open_remote)
@@ -136,22 +145,29 @@ def exercise(html, origin, width):
     wait_for(lambda: 'Ethernet wake setting saved' in run("return document.querySelector('#lanWakeMessage').textContent"))
 
     run("""
-      const mode=document.querySelector('#remoteMode');
-      mode.value='tailscale';
-      mode.dispatchEvent(new Event('change'));
-      document.querySelector('#remoteActivate').click();
+      document.querySelector('[data-connection-action=connection-tailscale]').click();
       return true;
     """)
     wait_for(lambda: run("return document.querySelector('#remoteConnectionError').textContent") ==
              'Tailscale HTTPS approval was not detected.')
-    assert run("return document.querySelector('#remoteMode').value") == 'tailscale'
+    assert run("return document.querySelector('[data-connection-action=connection-https]').disabled") == 'true'
+    assert run("return document.querySelector('[data-connection-action=connection-http]').disabled") == 'true'
+    assert run("return document.querySelector('#remotePairConnection').options.length") == '2'
+    assert run("return document.querySelector('[data-connection-action=disable-https]').disabled") == 'false'
+    run("""
+      remoteStates.https.state='Unavailable';
+      await refreshConnectionStatus();
+      return true;
+    """)
+    assert run("return document.querySelector('#remotePairConnection').options.length") == '1'
+    assert run("return document.querySelector('[data-connection-action=connection-https]').disabled") == 'false'
+    run("remoteStates.https.state='Active';await refreshConnectionStatus();return true;")
+    assert run("return document.querySelector('#remotePairConnection').options.length") == '2'
     assert run("return !document.querySelector('#remoteTailnetDns').hidden") == 'true'
     run("document.querySelector('#remoteTailnetDns').click();return true;")
     assert run("return requests.includes('/api/lan/remote/tailnet-dns')") == 'true'
-    run("document.querySelector('#remoteMode').value='http';document.querySelector('#remoteMode').dispatchEvent(new Event('change'));return true;")
 
     run("""
-      remoteMode='http';
       await refreshRemote();
       desktopFailure=true;
       document.querySelector('#remoteDesktopConfig').open=true;
@@ -174,7 +190,7 @@ def exercise(html, origin, width):
     run("window.confirm=()=>true;document.querySelector('#remoteDevices input').click();return true;")
     wait_for(lambda: 'open Remote Desktop and select Start Streaming' in run(
         "return document.querySelector('#remoteDesktopStatus').textContent"))
-    run("remoteMode='https';await refreshRemote();return true;")
+    run("document.querySelector('#remoteConfigureHttps').click();return true;")
     assert run("return document.querySelector('#remoteAutomatic').open") == 'true'
     assert run("return document.querySelector('#remoteDnsName').value") == 'fixture'
     wait_for(lambda: run("return document.querySelector('#remoteGeneratedUrl').textContent") == 'https://fixture.duckdns.org:8766')
@@ -224,7 +240,7 @@ def exercise(html, origin, width):
     assert run("return document.querySelector('#remoteAdvanced').open") == 'false'
     assert run("return requests.filter(item=>item==='cancel-invite').length") == '1'
     run(open_remote)
-    assert run("return document.querySelector('#remoteAutomatic').open && !document.querySelector('#remoteAgreement').checked") == 'true'
+    assert run("return document.querySelector('#remoteAutomatic').open === false && !document.querySelector('#remoteAgreement').checked") == 'true'
     run("delayInvitation=true;document.querySelector('#remoteInvite').click();return true;")
     run(leave)
     wait_for(lambda: run("return requests.filter(item=>item==='cancel-invite').length") == '2')

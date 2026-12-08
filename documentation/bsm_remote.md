@@ -14,27 +14,32 @@ Local HTTP sends traffic unencrypted. Use it only on a trusted network. App pref
 
 ## Install and configure
 
-1. Open **Install & updates → Optional interfaces** in the KDE Manager and select **BSM Remote**. A new installation uses Local HTTP. Select **Clipboard** for text transfer or **Remote Desktop Streaming** for the optional viewer.
-2. Open **BSM Remote** in the Manager. Confirm the network interface and use the address shown there. The PC must be on the selected network.
-3. You can change modes from the same **BSM Remote** section. The Manager displays the active address and service status.
+1. Open **Install & updates → Optional interfaces** and select **BSM Remote**. Select **Clipboard** for text transfer or **Remote Desktop Streaming** for the optional viewer.
+2. Open **Manage connections**. **Connection Status** shows the shared backend and each access method. You can enable any combination of the three methods. A fresh installation leaves the network connections disabled until you choose one. If you launched a newer portable Manager over an older installation, update the installed Manager before changing connections.
+3. An **Active** status means the configured listener responded on the host. A client on a different network, a guest Wi-Fi or a restricted tailnet may still be unable to connect.
+4. Use **Disable** on an individual connection to close that access path. Saved addresses and certificate settings stay available for reactivation.
+
+### Local HTTP
+
+Choose a trusted Ethernet or Wi-Fi network in **Local HTTP** and select **Enable**. Use the displayed address, usually port 8765. The Manager needs no DNS, certificate or external account. Local HTTP stays available on its own address when you also enable HTTPS.
 
 ### Local HTTPS
 
-1. Choose **Local — HTTPS** and your Ethernet or Wi-Fi interface. Under **HTTPS Setup**, install certificate support if prompted and restart Bazzite when required.
+1. Select **Configure** on **Local HTTPS** and choose your Ethernet or Wi-Fi interface. Install certificate support if prompted and restart Bazzite when required.
 2. Choose a provider and enter the token for a dedicated DNS hostname. For **DuckDNS**, enter the subdomain and the Manager adds `.duckdns.org`. For **deSEC**, use the `dedyn.io` suffix or **Custom domain**. For **Cloudflare** and **DigitalOcean**, enter the full hostname and give the token read and edit access for that zone.
 3. Leave **Publish the selected private IPv4 address** checked to create or update its DNS record through the provider. The Manager checks the system resolver after publishing the record and again after a LAN address change. If the system resolver disagrees, the Manager checks public DNS over HTTPS to help distinguish local filtering from propagation. If you already manage the DNS for this hostname, clear the checkbox.
-4. Accept the Let’s Encrypt agreement and choose **Set up HTTPS**. The status shows DNS publication, validation and issuance. If you already have a trusted certificate, use **Advanced settings**. [DuckDNS API](https://www.duckdns.org/spec.jsp) · [Let’s Encrypt DNS-01](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge)
+4. Accept the Let’s Encrypt agreement and choose **Set up HTTPS**. The status shows DNS publication, validation and issuance. If you already have a trusted certificate, use **Advanced settings**. **Use saved Local HTTPS** reactivates an existing setup. The status shows the local certificate expiry and whether renewal is managed by the Manager. [DuckDNS API](https://www.duckdns.org/spec.jsp) · [Let’s Encrypt DNS-01](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge)
 
 Some DNS resolvers block public names that return private IP addresses as a DNS rebind precaution. When the Manager reports this, use a per-host exception in the resolver, provide a local DNS record for that hostname, or select Tailscale HTTPS or Local HTTP. Keep unrelated router protections in place. DNS may take time to reflect an address change. A DHCP reservation can keep the address stable.
 
 ### Tailscale HTTPS
 
-1. Choose **Tailscale — HTTPS → Set up Tailscale HTTPS**. The Manager starts the service and guides you through Tailscale sign-in in Konsole if needed. Bazzite normally provides the service. [Bazzite ujust commands](https://docs.bazzite.gg/Installing_and_Managing_Software/ujust/)
-2. When HTTPS Certificates need approval, the Manager opens Tailscale's official consent page. Approve access in the browser. The setup continues when Tailscale reports that HTTPS is available. If MagicDNS is off or your tailnet requires an administrator, follow the message in the Manager and use **Tailnet DNS settings**. [Tailscale Serve consent](https://tailscale.com/docs/features/tailscale-serve#get-started-with-serve)
-3. Confirm any remaining authorization in Konsole. On a PC without an operator, this lets the Manager obtain and renew the certificate under your desktop account. An existing Tailscale operator is preserved.
-4. Connect the viewing device to the same tailnet and open the address shown in the Manager. New setups use the PC's verified Tailscale IPv4 on HTTPS port 8766. The existing tailnet access rules and BSM device pairing both apply.
+1. Choose **Set up Tailscale HTTPS** on the Tailscale card. The Manager starts the service and guides you through sign-in in Konsole if needed. [Bazzite ujust commands](https://docs.bazzite.gg/Installing_and_Managing_Software/ujust/)
+2. Approve Tailscale's official HTTPS consent page if requested. If an administrator must enable MagicDNS or HTTPS Certificates, use **Tailnet DNS settings**. The Manager continues after the tailnet reports that these features are available. [Tailscale Serve consent](https://tailscale.com/docs/features/tailscale-serve#get-started-with-serve)
+3. Open the address shown on the card from a device connected to your tailnet. Tailscale Serve owns the HTTPS certificate and forwards requests to a BSM Remote listener bound to loopback. BSM Remote device pairing still applies.
+4. **Disable** closes this access path and removes the BSM-owned Serve route when Tailscale is available. The tailnet account and any other services can continue running.
 
-An existing BSM Tailscale Serve setup keeps its address on port 8443 when upgraded. Switching away from it or uninstalling BSM Remote removes the BSM-owned route. Account enrollment and other Serve routes are retained. The Manager removes its own certificate copies when BSM Remote is uninstalled. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+The Manager uses an existing BSM Serve address when available. New setups use port 8443. For an older installation that used a certificate directly, the updater attempts to reuse that origin with Serve. If verification fails, the saved connection and its certificate remain available for retry. The Tailscale card shows **Migrate to Serve** while that transition is pending. [Tailscale Serve CLI](https://tailscale.com/docs/reference/tailscale-cli/serve)
 
 ## Open or install on a device
 
@@ -44,12 +49,12 @@ An existing BSM Tailscale Serve setup keeps its address on port 8443 when upgrad
 
 ## Pair a PC
 
-1. On the PC, open **BSM Remote**, select the permissions you want to grant, and choose **Create pairing QR and code**. Keep the page open. The invitation expires after five minutes, after use or when you leave the page.
+1. On the PC, open **BSM Remote → Pair a device**, select the active connection you plan to use and the permissions you want to grant, then choose **Create pairing QR and code**. Keep the page open. The invitation expires after five minutes, after use or when you leave the page.
 2. In BSM Remote, open **Settings → Pair a PC → Scan QR code**. On Local HTTPS or Tailscale HTTPS, allow camera access for live scanning. On Local HTTP, supported mobile browsers open the system camera or file picker directly. Take the picture and confirm it if the device asks. **Take QR photo** and **Choose QR image** remain available. Photos and screenshots are decoded on the device. HEIC and HEIF work when the browser can open the image. Keep the full white border visible around the code. The device camera app can also open the QR directly.
-3. Use the **Pairing link** field if camera access is unavailable or your device opens pairing links in a different browser. Paste the link and code into the app you plan to use.
+3. Use **Copy link** in the Manager and the **Pairing link** field if camera access is unavailable or your device opens pairing links in a different browser. Paste the link and code into the app you plan to use.
 4. Tap **Pair and synchronize**. Check **Online** and **Last sync** on the Dashboard.
 
-Use the PC picker to switch between paired computers. Browsers keep separate storage for each origin. After switching schemes, addresses or browser profiles, open the new address and pair there when needed. A Local HTTP token is valid only on Local HTTP. Existing encrypted pairings remain valid for their original addresses when you return. **Remove PC from this device** clears the phone’s local association and drafts for that PC. **Revoke** in the Manager invalidates that device’s access.
+Use the PC picker to switch between paired computers. Browsers keep separate storage for each origin. After switching schemes, addresses or browser profiles, open the new address and pair there when needed. Each invitation works only for the selected address. A Local HTTP token is valid only over Local HTTP. HTTPS credentials stay inside their browser origin by default. Existing encrypted pairings remain valid for their original addresses when you return. **Remove PC from this device** clears the phone’s local association and drafts for that PC. **Revoke** in the Manager invalidates that device’s access.
 
 To carry saved settings, favorites and appearance to another address, use **Settings → Export configuration** before switching. Pair at the new address and import the file. The backup excludes pairing tokens.
 

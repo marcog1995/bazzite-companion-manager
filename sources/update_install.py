@@ -96,7 +96,20 @@ def preview(path,mode):
 def apply(package,mode):
     if os.geteuid()==0:raise ValueError('Launch the update as your desktop user, not root')
     with release.installation_lock():
-        return apply_locked(package,mode)
+        result = apply_locked(package,mode)
+    settings = CONF/'remote-settings.json'
+    manager = APP/'backend/manager.py'
+    if result == 0 and settings.is_file() and manager.is_file() and not settings.is_symlink() and not manager.is_symlink():
+        try:
+            config = json.loads(settings.read_text(encoding='utf-8'))
+            entries = config.get('connections',{})
+            tail = entries.get('tailscale',{}) if isinstance(entries,dict) else {}
+            if tail.get('enabled') and tail.get('tlsProvider') == 'tailscale':
+                print('Migrating the previous Tailscale listener to Serve…',flush=True)
+                subprocess.run([sys.executable,str(manager),'--migrate-tailscale'],check=True)
+        except (OSError,ValueError,TypeError,AttributeError,subprocess.CalledProcessError):
+            print('Tailscale Serve migration needs attention. Review the saved connection in BSM Remote.',flush=True)
+    return result
 
 
 def apply_locked(package,mode):

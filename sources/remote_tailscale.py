@@ -1,14 +1,12 @@
-"""Provision private Tailscale HTTPS and maintain existing BSM Serve routes."""
+"""Configure and inspect the private Tailscale Serve route used by BSM Remote."""
 from __future__ import annotations
 
-import hashlib
+from functools import lru_cache
 import json
 import os
-import pwd
 import re
 import selectors
 import socket
-import tempfile
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,12 +15,10 @@ from urllib.parse import urlsplit
 
 import remote_access as access
 import host_dependencies
-import release_manager
 from release_manager import installation_lock
 
 PORT = 8443
 TARGET = f'http://127.0.0.1:{access.TAIL_PROXY_PORT}'
-CERT_PORT = access.DEFAULT_PORT
 CONSOLE = 'https://login.tailscale.com/admin/dns'
 
 
@@ -54,7 +50,7 @@ def _daemon_active():
         return None
 
 
-def status():
+def status(config=None):
     installed = bool(shutil.which('tailscale'))
     info, daemon = {}, None
     if installed:
@@ -97,7 +93,8 @@ def status():
             message = 'Enable HTTPS Certificates in the Tailscale admin console for this tailnet.'
         else:
             try:
-                configured = _owned(_serve_status(),domain)
+                port = (urlsplit(config.get('endpoint','')).port if config else None) or PORT
+                configured = _owned(_serve_status(),domain,port)
                 message = 'Private Tailscale Serve route is active.' if configured else 'Tailscale is ready to set up BSM Remote.'
             except ValueError as error:
                 message = str(error)
@@ -106,13 +103,18 @@ def status():
             'address':address,'serving':configured}
 
 
-def _owned(data, domain):
-    key = f'{domain}:{PORT}'
+def _owned(data, domain, port=PORT):
+    key = f'{domain}:{port}'
+    if any(name != key and name.endswith(f':{port}') for name in _serve_map(data,'Web')):
+        return False
+    if any(name.endswith(f':{port}') and allowed for name,allowed in _serve_map(data,'AllowFunnel').items()):
+        return False
+    if any(_occupied(row,port) for row in _serve_map(data,'Foreground').values()):
+        return False
     paths = _object(_object(data.get('Web')).get(key)).get('Handlers') or {}
     root = paths.get('/',{})
     return (paths.keys() == {'/'} and root == {'Proxy':TARGET} and
-            _object(_object(data.get('TCP')).get(str(PORT))).get('HTTPS') is True and
-            not _object(data.get('AllowFunnel')).get(key))
+            _object(_object(data.get('TCP')).get(str(port))) == {'HTTPS':True})
 
 
 def _serve_map(data, key, *, nullable=True):
@@ -332,181 +334,65 @@ def local_tailscale_address(ip):
     return ip
 
 
-def profile_dir(hostname):
-    return access.ROOT/'remote-tailscale'/hostname
+def peer_ipv4(peer):
+    if access.tail_ipv4(peer):
+        return peer
+    if not access.tail_peer(peer):
+        return ''
+    return _ipv4_for_peer(peer,int(time.monotonic()//30))
 
 
-class CertificatePermission(ValueError):
-    pass
-
-
-def _issue_certificate(executable, hostname, directory):
-    with tempfile.TemporaryDirectory(prefix='.ts-cert-', dir=directory) as stage:
-        stage_dir = Path(stage)
-        stage_dir.chmod(0o700)
-        cert_file = stage_dir / 'fullchain.crt'
-        key_file = stage_dir / 'privkey.key'
-        try:
-            result = subprocess.run(
-                [executable, 'cert', '--cert-file', str(cert_file), '--key-file', str(key_file), hostname],
-                stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                timeout=120, umask=0o077,
-            )
-        except subprocess.TimeoutExpired:
-            raise ValueError('Tailscale certificate issuance timed out. Check Internet access and retry.') from None
-        except OSError:
-            raise ValueError('Could not execute the Tailscale CLI.') from None
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or '').lower()
-            if any(token in detail for token in ('access denied', 'permission', 'must be root', 'operator', 'sudo')):
-                raise CertificatePermission(
-                    'Tailscale requires operator permission for your user to issue certificates. '
-                    'Ask the tailnet device administrator to grant access, then retry.'
-                )
-            if any(token in detail for token in ('https', 'cert', 'not enabled', 'magicdns')):
-                raise ValueError(
-                    'Enable HTTPS Certificates in your Tailscale Admin Console (DNS tab), then retry.'
-                )
-            raise ValueError('Tailscale could not issue the HTTPS certificate. Check Tailscale status and retry.')
-        try:
-            cert_bytes = cert_file.read_bytes()
-            key_bytes = key_file.read_bytes()
-        except OSError:
-            raise ValueError('Tailscale did not write the certificate and private key.') from None
-    return access.publish_certificate(hostname, directory, cert_bytes, key_bytes)
-
-
-def grant_certificate_access(executable):
-    # Tailscale has one local operator. Never replace a different user's grant.
+@lru_cache(maxsize=32)
+def _ipv4_for_peer(peer, _interval):
     try:
-        readback = subprocess.run(['sudo',executable,'debug','prefs'],capture_output=True,
-                                  text=True,check=True,timeout=90)
-        saved = json.loads(readback.stdout)
+        info = _object(_json('tailscale','whois','--json',peer))
+        addresses = _strings(_object(info.get('Node')).get('Addresses'))
+        if not any(address.split('/')[0] == peer for address in addresses):
+            return ''
+        return next((address.split('/')[0] for address in addresses if access.tail_ipv4(address.split('/')[0])),'')
     except (OSError,ValueError,subprocess.SubprocessError):
-        raise ValueError('Could not verify the current Tailscale operator. Check administrator permissions.') from None
-    if not isinstance(saved,dict) or 'WantRunning' not in saved or saved.get('OperatorUser') not in (None,''):
-        raise ValueError('Tailscale already has an operator or its settings could not be verified. Ask the administrator to grant certificate access.')
-    username = pwd.getpwuid(os.getuid()).pw_name
-    with open('/dev/tty','w') as prompt, open('/dev/tty','r') as answer:
-        print(f'Grant {username} Tailscale operator access for automatic HTTPS certificate renewal? [y/N] ',
-              end='',file=prompt,flush=True)
-        if answer.readline().strip().lower() not in ('y','yes'):
-            raise CertificatePermission('Tailscale operator access is required for automatic HTTPS certificate renewal.')
-    if subprocess.run(['sudo',executable,'set',f'--operator={username}'], timeout=90).returncode:
-        raise ValueError('Tailscale operator access could not be granted.')
-
-
-def provision(hostname=None, *, interactive=False):
-    """Issue and atomically publish a verified Let's Encrypt certificate via Tailscale."""
-    executable = shutil.which('tailscale')
-    if not executable:
-        raise ValueError('Tailscale is not installed on this system.')
-    info = status()
-    if not info['ready']:
-        raise ValueError(info['message'])
-    fqdn = ts_hostname(hostname or info['domain'])
-    if not fqdn or fqdn != info['domain']:
-        raise ValueError('The Tailscale hostname changed. Refresh BSM Remote and try again.')
-    bind_ip = local_tailscale_address(info['address'])
-    directory = profile_dir(fqdn)
-    release_manager._safe_parent(directory / '.managed')
-    directory.chmod(0o700)
-    try:
-        pem = _issue_certificate(executable,fqdn,directory)
-    except CertificatePermission:
-        if not interactive:
-            raise
-        grant_certificate_access(executable)
-        pem = _issue_certificate(executable,fqdn,directory)
-    return fqdn, bind_ip, pem
-
-
-def renew(config):
-    """Renew a Tailscale-managed certificate within 30 days of expiry."""
-    if not access.direct_tailscale(config):
-        return False
-    hostname = ts_hostname(urlsplit(config.get('endpoint', '')).hostname or '')
-    if not hostname:
-        return False
-    directory = profile_dir(hostname)
-    if any(config.get(key) != str(directory / 'server.pem') for key in ('certificate', 'key')):
-        return False
-    try:
-        valid = subprocess.run(
-            ['openssl', 'x509', '-checkend', str(30 * 24 * 60 * 60),
-             '-noout', '-in', config['certificate']],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError):
-        raise ValueError('OpenSSL is unavailable to check Tailscale certificate expiry.') from None
-    if valid.returncode == 0:
-        return False
-    executable = shutil.which('tailscale')
-    if not executable:
-        raise ValueError('Tailscale is unavailable for certificate renewal.')
-    with release_manager.installation_lock():
-        if access.settings() != config:
-            return False
-        before = hashlib.sha256((directory / 'server.pem').read_bytes()).digest()
-        pem = _issue_certificate(executable, hostname, directory)
-        return hashlib.sha256(pem.read_bytes()).digest() != before
+        return ''
 
 
 def configuration(current, *, interactive=False):
-    if access.mode(current) == 'tailscale' and current.get('tailscaleOwned'):
-        return _serve_configuration(current,interactive=interactive)
-    info = status()
-    if not info['ready']:
-        raise ValueError(info['message'])
-    serve = _serve_status()
-    if _occupied(serve,CERT_PORT) or any(
-            key.endswith(f':{CERT_PORT}') and allowed for key,allowed in _serve_map(serve,'AllowFunnel').items()):
-        raise ValueError(f'Tailscale Serve or Funnel already uses port {CERT_PORT}. BSM Remote preserved that configuration.')
-    hostname, bind, certificate = provision(info['domain'],interactive=interactive)
-    endpoint = f'https://{hostname}:{CERT_PORT}'
-    return {'mode':'tailscale','tlsProvider':'tailscale','enabled':True,
-            'endpoint':endpoint,'origin':endpoint,'app':endpoint+'/', 'bind':bind,
-            'name':current.get('name') or hostname.split('.')[0],
-            'staticDirectory':str(access.app_directory()),'certificate':str(certificate),
-            'key':str(certificate)}, False
-
-
-def _serve_configuration(current, *, interactive=False):
     info = status()
     if not info['ready']:
         raise ValueError(info['message'])
     domain = info['domain']
-    config = _serve_status()
-    key = f'{domain}:{PORT}'
-    if any(name.endswith(f':{PORT}') and allowed for name,allowed in _serve_map(config,'AllowFunnel').items()):
-        raise ValueError('Tailscale Funnel already uses the BSM Remote port. Disable Funnel on that port before setup.')
-    if _occupied(config):
-        if not (_owned(config,domain) and current.get('tailscaleOwned') and current.get('endpoint') == f'https://{key}'):
-            raise ValueError(f'Tailscale Serve already uses port {PORT}. BSM Remote preserved that configuration.')
-    created = not _owned(config,domain)
-    if created:
-        _serve('--bg',f'--https={PORT}','--yes',TARGET,interactive=interactive)
-    if not _owned(_serve_status(),domain):
-        raise ValueError('Tailscale did not confirm the private BSM Remote Serve route.')
+    bind = local_tailscale_address(info['address'])
+    saved = urlsplit(current.get('endpoint',''))
+    port = saved.port if saved.hostname == domain and saved.port and saved.port >= 1024 else PORT
+    key = f'{domain}:{port}'
     endpoint = f'https://{key}'
-    return {'mode':'tailscale','enabled':True,'tailscaleOwned':True,'endpoint':endpoint,'origin':endpoint,
-            'app':endpoint+'/','bind':info['address'],'name':current.get('name') or domain.split('.')[0],
-            'staticDirectory':str(access.app_directory())}, created
+    routes = _serve_status()
+    owned = _owned(routes,domain,port) and current.get('tailscaleOwned') and current.get('endpoint') == endpoint
+    if (_occupied(routes,port) and not owned) or any(
+            name.endswith(f':{port}') and allowed for name,allowed in _serve_map(routes,'AllowFunnel').items()):
+        raise ValueError(f'Tailscale Serve or Funnel already uses port {port}. Its configuration was preserved.')
+    if not owned:
+        _serve('--bg',f'--https={port}','--yes',TARGET,interactive=interactive)
+    config = {'mode':'tailscale','enabled':True,'tailscaleOwned':True,'endpoint':endpoint,'origin':endpoint,
+              'app':endpoint+'/','bind':bind,'name':current.get('name') or domain.split('.')[0],
+              'staticDirectory':str(access.app_directory())}
+    try:
+        if not _owned(_serve_status(),domain,port):
+            raise ValueError('Tailscale did not confirm the private BSM Remote Serve route.')
+    except ValueError:
+        if not owned:
+            remove(config,interactive=interactive)
+        raise
+    return config, not owned
 
 
 def remove(config, *, interactive=False):
     if access.mode(config) != 'tailscale' or not config.get('tailscaleOwned'):
         return
-    endpoint = config.get('endpoint')
-    if not isinstance(endpoint,str):
+    endpoint = urlsplit(config.get('endpoint',''))
+    domain,port = ts_hostname(endpoint.hostname),endpoint.port
+    if not domain or not port:
         raise ValueError('The saved BSM Tailscale endpoint is invalid.')
-    domain = urlsplit(endpoint).hostname
-    if not domain or not domain.endswith('.ts.net'):
-        raise ValueError('The saved BSM Tailscale endpoint is invalid.')
-    data = _serve_status()
-    if _owned(data,domain):
-        _serve(f'--https={PORT}','off',interactive=interactive)
+    if _owned(_serve_status(),domain,port):
+        _serve(f'--https={port}','off',interactive=interactive)
 
 
 def other_uses():

@@ -18,7 +18,7 @@ import stat
 import tempfile
 import zipfile
 
-VERSION = '1.7.2'
+VERSION = '1.8.0'
 CHANNEL = 'stable'
 APP_ID = 'org.bazzite.ShortcutsManager'
 APP_DIR = Path.home()/'.local/opt/bazzite-shortcuts-manager'

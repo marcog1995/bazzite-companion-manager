@@ -199,13 +199,15 @@ def setup_shared_backend():
 def setup_remote_service():
     """Replace the old shared listener in place and migrate its settings."""
     import remote_access
-    config = remote_access.upgrade_config(remote_access.settings())
-    if not config.get('endpoint') and remote_access.mode(config) != 'http':
-        config = remote_access.http_config(remote_access.network_for(),old=config)
-    config.pop('remoteOnly',None)
-    remote_access.write(remote_access.SETTINGS,config)
-    if remote_access.mode(config) == 'https' and config.get('endpoint'):
-        remote_access.write(remote_access.ROOT/'remote-https-settings.json',config)
+    raw = remote_access.upgrade_config(remote_access.settings())
+    entries = remote_access.connections(raw)
+    if not entries:
+        entries['http'] = remote_access.http_config(remote_access.network_for(),
+            enabled=release_manager.lan_http_marker(HOME).is_file())
+    for kind, config in entries.items():
+        if config.get('staticDirectory'):
+            config['staticDirectory'] = str(remote_access.app_directory())
+    remote_access.save_connections(entries)
     unit = HOME/'.config/systemd/user'/remote_access.UNIT
     unit.parent.mkdir(parents=True,exist_ok=True)
     if unit.is_symlink():
@@ -219,13 +221,12 @@ def setup_remote_service():
                '[Install]\nWantedBy=default.target\n')
     release_manager._atomic_bytes(unit,content.encode(),0o644)
     run('systemctl','--user','daemon-reload')
-    if config.get('enabled'):
-        run('systemctl','--user','enable',remote_access.UNIT)
-        run('systemctl','--user','restart',remote_access.UNIT)
-        print('BSM Remote:',config.get('app') or 'Waiting for an active LAN address.')
-    else:
-        run('systemctl','--user','disable','--now',remote_access.UNIT)
-    obsolete = [release_manager.lan_http_marker(HOME),CONF/'lan-credentials.json',
+    run('systemctl','--user','enable',remote_access.UNIT)
+    run('systemctl','--user','restart',remote_access.UNIT)
+    for config in entries.values():
+        if config.get('enabled'):
+            print('BSM Remote:',config.get('app') or 'Waiting for an active network address.')
+    obsolete = [release_manager.lan_http_marker(HOME),CONF/'lan-credentials.json',CONF/'remote-https-settings.json',
                 *(APP/'backend'/name for name in ('lan_server.py','lan_auth.py','mobile.html','ui.html','display-layout.js'))]
     cache = APP/'backend/__pycache__'
     if not cache.is_symlink():
