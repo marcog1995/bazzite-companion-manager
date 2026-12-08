@@ -9,6 +9,8 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+
+import bcm_paths
 import platform
 import re
 import secrets
@@ -42,14 +44,14 @@ HOME = Path.home()
 ROOT = access.ROOT / 'remote-desktop'
 SETTINGS = ROOT / 'settings.json'
 BRIDGE_CONFIG = ROOT / 'bridge.json'
-ARTIFACTS = HOME / '.local/share/bazzite-shortcuts-manager/remote-desktop'
+ARTIFACTS = bcm_paths.data_dir(HOME)/'remote-desktop'
 ARTIFACT = ARTIFACTS / BRIDGE_VERSION
 PORTABLE = ARTIFACTS / ('sunshine-' + SUNSHINE_VERSION)
-HOST_UNIT = 'bsm-remote-sunshine.service'
-BRIDGE_UNIT = 'bsm-remote-desktop.service'
+HOST_UNIT = 'bcm-remote-sunshine.service'
+BRIDGE_UNIT = 'bcm-remote-desktop.service'
 EXTERNAL_UNITS = (f'app-{APP_ID}.service', 'sunshine.service', 'sunshine-kms.service',
                   'homebrew.sunshine.service', 'homebrew.sunshine-beta.service')
-PREFIX = '/desktop/'
+PREFIX = '/bcm-desktop/'
 WEBRTC = 'api/host/stream/webrtc'
 BRIDGE_PORT = 48765
 MEDIA_PORTS = (48950, 48955)
@@ -262,7 +264,7 @@ def install():
         raise ValueError('The Sunshine provider changed. Remove and reinstall Remote Desktop Streaming to select it.')
     current.update(kind=kind, scope=scope, managed=managed)
     if 'bridgeHeader' not in current:
-        current['bridgeHeader'] = 'X-Bsm-Bridge-' + secrets.token_hex(18)
+        current['bridgeHeader'] = 'X-bcm-Bridge-' + secrets.token_hex(18)
     access.write(SETTINGS, current)
     return current
 
@@ -274,12 +276,12 @@ def prepare_managed(config):
         apps = path.with_name('apps.json')
         access.write(apps, {'env': {}, 'apps': [{'name': 'Desktop', 'cmd': ''}]})
         release._atomic_bytes(path, ('bind_address = 127.0.0.1\nupnp = disabled\nsystem_tray = disabled\n'
-                                     'sunshine_name = BSM Remote Desktop\n'
+                                     'sunshine_name = BCM Remote Desktop\n'
                                      'origin_web_ui_allowed = pc\n').encode(), 0o600)
     secret_path = ROOT/'sunshine-console.json'
     secret = access.read(secret_path, {})
     if not secret:
-        secret = {'username': 'bsm-streaming', 'password': secrets.token_urlsafe(32)}
+        secret = {'username': 'bcm-streaming', 'password': secrets.token_urlsafe(32)}
         process = subprocess.run([PORTABLE/'usr/bin/sunshine',path,'--creds',secret['username'],secret['password']],
                                  cwd=PORTABLE, env={**os.environ, **dict(v.split('=',1) for v in portable_environment())},
                                  capture_output=True, timeout=20)
@@ -359,7 +361,7 @@ def start_bridge(config, bind):
 @contextmanager
 def bridge(config, method, route, *, body=None, mime=None, etag=None):
     connection = HTTPConnection('127.0.0.1', BRIDGE_PORT, timeout=15)
-    headers = {config['bridgeHeader']: 'bsm-local'}
+    headers = {config['bridgeHeader']: 'bcm-local'}
     if mime:
         headers['Content-Type'] = mime
     if etag:
@@ -475,7 +477,7 @@ def configure_services(username, password, port):
             if len(requests) != 1 or requests[0]['address'] != '127.0.0.1':
                 raise ValueError('Sunshine did not report a unique local pairing request.')
             if not sunshine_api(config, secret, 'pin', {'pairing_id':requests[0]['id'], 'pin':pin,
-                                                       'name':'BSM Remote Desktop'})['status']:
+                                                       'name':'BCM Remote Desktop'})['status']:
                 raise ValueError('Sunshine did not confirm the pairing.')
             result = json.loads(response.readline(128_000))
             if not isinstance(result, dict) or 'Paired' not in result:
@@ -610,7 +612,7 @@ def restore_audio_output():
 
 def capture_permission_files(home):
     data = Path(os.environ.get('XDG_DATA_HOME', home/'.local/share'))
-    artifacts = home/'.local/share/bazzite-shortcuts-manager/remote-desktop'
+    artifacts = bcm_paths.data_dir(home)/'remote-desktop'
     applications = data/'applications'
     if applications.is_symlink():
         return
@@ -631,7 +633,7 @@ def remove_capture_permissions(home=None):
 
 
 def remove():
-    stop()
+    stop_and_restore()
     remove_capture_permissions()
     for path in (ARTIFACTS, ROOT):
         if path.is_dir() and not path.is_symlink():
@@ -721,7 +723,7 @@ def start_capture(config, mode, display, alternatives):
 
 
 def cookie_name(kind):
-    return 'bsmDesktopHttp' if kind == 'http' else 'bsmDesktop'
+    return 'bcmDesktopHttp' if kind == 'http' else 'bcmDesktop'
 
 
 def cookie_token(header, kind='https'):
@@ -745,19 +747,25 @@ def check_offer(body, config, stream_quality, dimensions=None):
         raise PermissionError('Stream does not match the authorized desktop session.')
 
 
-def local_ice(body, client, *, allow_mdns=True):
-    # A LAN client may use mDNS to hide its address. Tailnet signaling must
-    # use the authorized peer and interface, even when both devices share a LAN.
-    lines = body.decode().splitlines(keepends=True)
+def local_ice(body, peer, *, replace_mdns=False):
+    # The LAN signaling socket already identifies the approved client. Chrome
+    # can advertise its host candidate as a .local name even when multicast
+    # between client and bridge fails. Use that socket's peer IP and keep the
+    # browser's UDP port. The answer and the tailnet path require exact IPs.
     output = []
-    for line in lines:
+    for line in body.decode().splitlines(keepends=True):
         if line.startswith('a=candidate:'):
-            parts = line.split()
+            candidate = line.rstrip('\r\n')
+            parts = candidate.split()
             if len(parts) < 8 or parts[2].lower() != 'udp':
                 continue
-            address = parts[4]
-            if address != client and not (allow_mdns and re.fullmatch(r'[0-9a-fA-F-]{36}\.local', address)):
-                continue
+            if parts[4] != peer:
+                if not (replace_mdns and parts[6:8] == ['typ', 'host']
+                        and re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.local', parts[4], re.I)
+                        and re.fullmatch(r'[1-9][0-9]{0,4}', parts[5]) and int(parts[5]) <= 65535):
+                    continue
+                parts[4] = peer
+                line = ' '.join(parts) + line[len(candidate):]
         output.append(line)
     return ''.join(output).encode()
 
@@ -802,7 +810,7 @@ class Sessions:
             return self.layout.restore(stop)
         except remote_layout.LIFECYCLE_ERRORS:
             self.recovery_failures += 1
-            print('BSM Remote display recovery is pending. The original layout is saved.',flush=True)
+            print('BCM Remote display recovery is pending. The original layout is saved.',flush=True)
             return False
 
     def capture_target(self, output, mode):
@@ -822,7 +830,7 @@ class Sessions:
                 row = active_outputs[0]
                 name = row.get('label') or row['name']
                 return None,[],f'Gamescope has one active output ({name}). Sunshine uses its configured KMS capture target.'
-            return None,[], 'Sunshine selects its configured KMS output. BSM cannot identify a unique Gamescope output.'
+            return None,[], 'Sunshine selects its configured KMS output. BCM cannot identify a unique Gamescope output.'
         return None,[], 'Sunshine uses its configured capture target on this session.'
 
     def begin(self, device, client, options, *, remote=None):
@@ -869,7 +877,7 @@ class Sessions:
                     elif self.layout:
                         if selection != 'current' and mode == 'wayland' and not config.get('managed'):
                             if selection == 'profile':
-                                raise ValueError('Profile streaming requires Sunshine managed by BSM.')
+                                raise ValueError('Profile streaming requires Sunshine managed by BCM.')
                             layout_notice = 'Sunshine uses an existing capture configuration. Keeping the current layout.'
                         else:
                             layout_notice = self.layout.apply(selection,options)
@@ -906,7 +914,7 @@ class Sessions:
                             'deadline':time.monotonic()+LEASE_SECONDS,'mode':mode,'quality':preset,'config':config,
                             'dimensions':dimensions,'resource':None,'layoutNotice':layout_notice,'inputId':input_id,'remote':remote}
             if self.monitor is None:
-                self.monitor = threading.Thread(target=self.watch,daemon=True,name='BSM desktop leases')
+                self.monitor = threading.Thread(target=self.watch,daemon=True,name='BCM desktop leases')
                 self.monitor.start()
         _,fps,bitrate = preset
         query = urlencode({'hostId':config['hostId'],'appId':config['appId'],'videoSize':'custom',
@@ -1020,13 +1028,13 @@ class Sessions:
                 if lease['resource']:
                     raise PermissionError
                 check_offer(body,config,lease['quality'],lease['dimensions'])
-                body = local_ice(body, client,allow_mdns=not tailnet)
+                body = local_ice(body, client, replace_mdns=not tailnet)
                 upstream = WEBRTC
             elif method in ('PATCH','DELETE') and route == lease['resource'] and STREAM.fullmatch(route):
                 if method == 'PATCH':
                     if mime != 'application/trickle-ice-sdpfrag':
                         raise PermissionError
-                    body = local_ice(body, client,allow_mdns=not tailnet)
+                    body = local_ice(body, client, replace_mdns=not tailnet)
                 upstream = route
             else:
                 raise PermissionError
@@ -1046,7 +1054,7 @@ class Sessions:
                         raise ValueError('Moonlight Web Stream returned an invalid session path.')
                     lease['resource'] = location[len(PREFIX):]
                     extra['Location'] = location
-                    result = local_ice(result,lease['remote']['bind'],allow_mdns=False)
+                    result = local_ice(result, lease['remote']['bind'])
                 if method == 'DELETE' and code < 400:
                     lease['resource'] = None
                 for header in ('Accept-Post','ETag'):
@@ -1060,7 +1068,7 @@ class Sessions:
                     result = result.replace(b'<script src=stream.js>', (
                         b'<script>console.debug=()=>{};if(window.RTCPeerConnection){'
                         b'window.RTCPeerConnection=new Proxy(window.RTCPeerConnection,{construct(target,args){'
-                        b'return window.bsmDesktopPeer=new target(...args);}});}</script><script src=stream.js>'),1)
+                        b'return window.bcmDesktopPeer=new target(...args);}});}</script><script src=stream.js>'),1)
                     extra['Content-Security-Policy'] = stream_csp(result)
                 return code,result,response.getheader('Content-Type','application/octet-stream'),extra
 

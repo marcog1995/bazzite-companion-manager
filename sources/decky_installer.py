@@ -10,17 +10,19 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
+import bcm_paths
 import subprocess
 import sys
 import uuid
 
 HOME = Path.home()
-APP = HOME / '.local/share/bazzite-shortcuts-manager'
-CONF = HOME / '.config/bazzite-shortcuts-manager'
+APP = bcm_paths.data_dir(HOME)
+CONF = bcm_paths.config_dir(HOME)
 PLUGINS = HOME / 'homebrew/plugins'
-DEST = PLUGINS / 'BazziteShortcutsManager'
+DEST = PLUGINS / bcm_paths.DECKY_FOLDER
 SOURCE_ROOT = Path(__file__).resolve().parent
-SOURCE = SOURCE_ROOT / 'Decky/BazziteShortcutsManager'
+SOURCE = SOURCE_ROOT / 'Decky/BazziteCompanionManager'
 EXPECTED = (
     'plugin.json', 'package.json', 'main.py', 'bridge.py',
     'dist/index.js', 'README.md', 'LICENSE',
@@ -69,10 +71,10 @@ def validate_package():
         if not path.is_file() or path.is_symlink():
             raise ValueError('Bundled Decky plugin file is missing or unsafe: ' + name)
     info=json.loads((SOURCE/'plugin.json').read_text(encoding='utf-8'))
-    if not isinstance(info,dict) or info.get('name')!='BazziteShortcutsManager':
+    if not isinstance(info,dict) or info.get('name')!=bcm_paths.NAME:
         raise ValueError('Invalid bundled plugin identity')
     info=json.loads((SOURCE/'package.json').read_text(encoding='utf-8'))
-    if not isinstance(info,dict) or info.get('version')!=VERSION:
+    if not isinstance(info,dict) or info.get('version')!=VERSION or info.get('name')!=bcm_paths.DECKY_PACKAGE:
         raise ValueError('Bundled Decky plugin version does not match this release')
     import ast
     for name in ('main.py','bridge.py'):
@@ -91,7 +93,7 @@ def validate_target():
             info=json.loads(info_file.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             raise ValueError('Existing Decky plugin identity is invalid')
-        if not isinstance(info,dict) or info.get('name')!='BazziteShortcutsManager':
+        if not isinstance(info,dict) or info.get('name')!=bcm_paths.NAME:
             raise ValueError('Decky plugin destination belongs to another plugin')
 
 
@@ -107,8 +109,8 @@ def ready_backend():
         APP/'backend/manager.py':SOURCE_ROOT/'manager.py',
         APP/'backend/wake_on_controller.py':SOURCE_ROOT/'wake_on_controller.py',
         APP/'backend/wake_on_lan.py':SOURCE_ROOT/'wake_on_lan.py',
-        APP/'bin/steam_hid.py':SOURCE_ROOT/'Bazzite-Complete/Bazzite-Controller-Shortcuts/src/steam_hid.py',
-        APP/'bin/bazzite-controller-gamepads.py':SOURCE_ROOT/'Bazzite-Complete/Bazzite-Controller-Shortcuts/src/bazzite-controller-gamepads.py',
+        APP/'bin/steam_hid.py':SOURCE_ROOT/'BCM-Components/BCM-Controller-Shortcuts/src/steam_hid.py',
+        APP/'bin/bcm-controller-gamepads.py':SOURCE_ROOT/'BCM-Components/BCM-Controller-Shortcuts/src/bcm-controller-gamepads.py',
     }
     for dest,source in bundled.items():
         if dest.is_symlink() or not dest.is_file() or not source.is_file() or sha(dest)!=sha(source):
@@ -176,8 +178,8 @@ def install(upgrade=False, strict=False):
               (DEST.exists() and not os.access(DEST,os.W_OK)))
     prefix=['sudo'] if elevated else []
     token=uuid.uuid4().hex[:16]
-    staged=plugins/('.bsm-stage-'+token)
-    backup=plugins/('.bsm-backup-'+token)
+    staged=plugins/('.bcm-stage-'+token)
+    backup=plugins/('.bcm-backup-'+token)
     # Local and root-owned installs use the same limited fixed source folder.
     renamed=False
     try:
@@ -203,20 +205,45 @@ def install(upgrade=False, strict=False):
     print('Controller mappings, settings and unrelated Decky plugins were preserved.')
 
 
+def plugin_removals(home):
+    """Match the exact BCM plugin and its own Decky data directories."""
+    base = home/'homebrew'
+    dest = base/'plugins/BazziteCompanionManager'
+    for parent in (base, dest.parent):
+        if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+            raise ValueError('Unsafe Decky plugin location')
+    paths = []
+    if dest.exists() or dest.is_symlink():
+        marker = dest/'plugin.json'
+        if dest.is_symlink() or not dest.is_dir() or marker.is_symlink() or not marker.is_file():
+            raise ValueError('The installed BCM Decky plugin identity could not be verified')
+        info = json.loads(marker.read_text(encoding='utf-8'))
+        if not isinstance(info, dict) or info.get('name') != bcm_paths.NAME:
+            raise ValueError('The Decky plugin directory belongs to another plugin')
+        paths.append(dest)
+    for name in ('settings', 'data', 'logs'):
+        parent = base/name
+        path = parent/dest.name
+        if not parent.is_symlink() and (path.exists() or path.is_symlink()):
+            paths.append(path)
+    return paths
+
+
+def remove_plugin(home):
+    """Leave Decky's service and frontend alone while removing BCM files."""
+    paths = plugin_removals(home)
+    for path in paths:
+        prefix = [] if os.access(path.parent, os.W_OK) and (
+            path.is_symlink() or os.access(path, os.W_OK)) else ['sudo']
+        run([*prefix, 'rm', '-rf', '--', path])
+        print('Removed Decky plugin resources:', path, flush=True)
+    return paths
+
+
 def uninstall():
-    """Remove only the installed plugin with the Manager's verified identity."""
-    if os.geteuid()==0:
+    if os.geteuid() == 0:
         raise ValueError('Run as the desktop user, not root')
-    validate_target()
-    if not DEST.exists():
-        print('Decky plugin is not installed. Nothing to remove.')
-        return
-    safe_location(DEST)
-    prefix=['sudo'] if (not os.access(PLUGINS,os.W_OK) or not os.access(DEST,os.W_OK)) else []
-    # Validate again immediately before deletion; never remove the loader or
-    # any other plugin, even if its directory has a similar name.
-    validate_target()
-    run(prefix+['rm','-rf','--',str(DEST)])
+    remove_plugin(HOME)
     manifest=CONF/'components.json'
     try:
         data=json.loads(manifest.read_text(encoding='utf-8')) if manifest.is_file() else {}
@@ -226,9 +253,7 @@ def uninstall():
             manifest.chmod(0o600)
     except (OSError,ValueError,TypeError) as exc:
         print('WARNING: Decky removed, component manifest could not be updated:',exc)
-    print('Removed Decky plugin:',DEST)
     print('Decky Loader, controller mappings and the Manager were preserved.')
-    print(restart_loader().replace('Plugin installed','Plugin removed'))
 
 
 def main():

@@ -280,7 +280,7 @@ def main():
           window.clipboardRequests = [];
           const original = window.fetch;
           window.fetch = (url, opts) => {
-            if (!url.endsWith('/remote/v1/clipboard')) return original(url, opts);
+            if (!url.endsWith('/bcm/v1/clipboard')) return original(url, opts);
             const body = JSON.parse(opts.body);
             window.clipboardRequests.push(body);
             return Promise.resolve(new Response(JSON.stringify(body.operation === 'read' ?
@@ -411,11 +411,12 @@ def main():
           const playback = {id:'fixture_sink',label:'Fixture speakers',available:true,
                             target:{sink_name:'fixture_sink',label:'Fixture speakers'}};
           const inventory = {available:true,outputs:[playback],current:playback,message:'Fixture output detected'};
-          const power = {id:'fixture-power',name:'Fixture power action',component:'power',runnable:true,confirm:'EXECUTE'};
-          const catalog = {...pc.snapshot.catalog,groups:[{id:'power',title:'Power',entries:[power]}]};
+          const power = {id:'fixture-power',name:'Fixture power action',component:'power',runnable:true,confirm:'EXECUTE',shortCommand:'FixturePower'};
+          const clipboard = {id:'fixture-clip',name:'Send clipboard text',component:'clipboard',clipboard:'insert',shortCommand:'ClipboardSend'};
+          const catalog = {...pc.snapshot.catalog,groups:[{id:'power',title:'Power',entries:[power]},{id:'clipboard',title:'Clipboard',entries:[clipboard]}]};
           const original = window.fetch;
           window.fetch = (url, opts) => {
-            if (!url.startsWith(pc.endpoint + '/remote/v1/')) return original(url, opts);
+            if (!url.startsWith(pc.endpoint + '/bcm/v1/')) return original(url, opts);
             const route = url.split('/').at(-1);
             if (route === 'wake-on-lan') return Promise.resolve(Response.json({observed:true,adapters:[
               {interface:'eno1',mac:'02:00:00:00:00:07',supported:true,enabled:true}
@@ -555,7 +556,7 @@ def main():
         """)
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Actions')
         run("""
-          [...document.querySelectorAll('button')].find(item => item.textContent === 'Search Actions').click();
+          document.querySelector('.masthead #search-actions').click();
           const search = document.querySelector('dialog input[type=search]');
           search.value = 'fixture power';
           search.dispatchEvent(new Event('input'));
@@ -568,6 +569,21 @@ def main():
           return true;
         """)
         wait_for(lambda: run('return window.lastAction?.action') == 'fixture-power')
+        run("""
+          document.querySelector('#search-actions').click();
+          const search = document.querySelector('dialog input[type=search]');
+          search.value = 'clipboardsend';
+          search.dispatchEvent(new Event('input'));
+          [...document.querySelectorAll('dialog button')].find(button => button.textContent === 'Open Clipboard').click();
+          const field = document.querySelector('#clipboard-text');
+          field.value = 'Local draft';
+          field.dispatchEvent(new Event('input'));
+          document.querySelector('[aria-label="Clear text"]').click();
+          return true;
+        """)
+        assert run("return document.querySelector('#clipboard-text').value") == ''
+        assert run("return document.querySelector('[aria-label=\"Clear text\"]').disabled") == 'true'
+        assert run("return !!document.querySelector('.masthead #pc-picker')") == 'false'
         run("location.hash='#displays'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Displays')
         run("""
@@ -640,7 +656,7 @@ def main():
           const tab = stage.querySelector('#desktop-tools-tab');
           const area = stage.querySelector('#desktop-tools-area');
           area.getBoundingClientRect = () => ({left:0,top:0,width:400,height:700});
-          localStorage.removeItem('bsm-stream-tools-position');
+          localStorage.removeItem('bcm-stream-tools-position');
           const aborter = new AbortController();
           const tools = trackDesktopTools(stage,aborter.signal);
           const emit = (type,x,y,pointerType='touch') => tab.dispatchEvent(new PointerEvent(type,{

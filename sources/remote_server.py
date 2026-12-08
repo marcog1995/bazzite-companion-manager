@@ -1,4 +1,4 @@
-"""Shared BSM Remote application and independent connection listeners."""
+"""Shared BCM Remote application and independent connection listeners."""
 from __future__ import annotations
 
 from collections import deque
@@ -16,7 +16,7 @@ import time
 import release_manager
 from urllib.parse import urlsplit, parse_qs
 
-import manager as bsm
+import manager as bcm
 import remote_access as access
 import remote_acme
 import remote_tailscale
@@ -24,7 +24,7 @@ import remote_desktop as desktop
 import remote_layout
 import remote_sync as sync
 
-PREFIX = '/remote/v1/'
+PREFIX = '/bcm/v1/'
 STATIC = access.STATIC
 ROUTES = {
     'GET': {'status', 'snapshot', 'audio', 'audio-outputs', 'displays', 'connected-displays', 'changes',
@@ -45,7 +45,7 @@ def action_entry(action, scopes):
 
 class RemoteApplication:
     def __init__(self):
-        self.desktop = desktop.Sessions({},bsm.connected_displays,remote_layout.Layout(bsm.SCREENS,desktop.session_kind))
+        self.desktop = desktop.Sessions({},bcm.connected_displays,remote_layout.Layout(bcm.SCREENS,desktop.session_kind))
         self.attempts = {'pair':deque(),'auth':deque()}
         self.slots = threading.BoundedSemaphore(12)
         self.action_gate = threading.BoundedSemaphore(1)
@@ -75,11 +75,8 @@ class RemoteServer(ThreadingHTTPServer):
         kind = access.mode(config)
         if kind not in ('http','https','tailscale') or urlsplit(config['endpoint']).scheme != (
                 'http' if kind == 'http' else 'https'):
-            raise ValueError('The BSM Remote connection mode and address do not match.')
-        direct = access.direct_tailscale(config)
-        if direct:
-            remote_tailscale.local_tailscale_address(config['bind'])
-        self.tls = access.tls_context(config) if kind == 'https' or direct else None
+            raise ValueError('The BCM Remote connection mode and address do not match.')
+        self.tls = access.tls_context(config) if kind == 'https' else None
         self.finished = threading.Event()
         self.application = None
         self.owns_application = application is None
@@ -124,9 +121,7 @@ class RemoteServer(ThreadingHTTPServer):
         config = self.config
         kind = access.mode(config)
         if ((kind == 'http' and not access.same_lan(config, client_address[0]))
-                or (kind == 'tailscale' and not (
-                    access.tail_ipv4(client_address[0]) if access.direct_tailscale(config)
-                    else client_address[0] == '127.0.0.1'))
+                or (kind == 'tailscale' and client_address[0] != '127.0.0.1')
                 or not self.slots.acquire(blocking=False)):
             self.shutdown_request(request)
             return
@@ -150,12 +145,12 @@ class RemoteServer(ThreadingHTTPServer):
 
 def audio():
     def read(*args):
-        result = bsm.script_check(args, 3)
+        result = bcm.script_check(args, 3)
         return result['output'].strip() if result['code'] == 0 else None
 
     return {'output': read('pactl', 'get-default-sink'), 'volume': read('pactl', 'get-sink-volume', '@DEFAULT_SINK@'),
             'mute': read('pactl', 'get-sink-mute', '@DEFAULT_SINK@'),
-            'inventory': bsm.screen_audio_outputs(), 'microphone': read('pactl', 'get-default-source'),
+            'inventory': bcm.screen_audio_outputs(), 'microphone': read('pactl', 'get-default-source'),
             'micMute': read('pactl', 'get-source-mute', '@DEFAULT_SOURCE@'),
             'media': read('playerctl', 'status')}
 
@@ -165,11 +160,14 @@ class ClipboardError(ValueError):
 
 
 def clipboard(data, *, plain=False):
-    command = bsm.BIN / 'clipboard-ssh'
+    command = bcm.BIN / 'clipboard-ssh'
     if not command.is_file():
         raise ClipboardError('Install the Clipboard component in the Manager.')
     operation = data.get('operation')
     read = operation == 'read'
+    direct = {'copy-selection': ('--copy','Copy requested on the PC.'),
+              'paste-pc': ('--paste','Paste requested on the PC.'),
+              'probe': ('--probe','The PC clipboard is available.')}.get(operation) if isinstance(operation,str) and not plain else None
     encoded = b''
     if plain and operation == 'live-edits':
         edits = data.get('edits')
@@ -181,7 +179,7 @@ def clipboard(data, *, plain=False):
             raise ClipboardError('Invalid remote keyboard input.') from error
         if len(encoded) > 65536:
             raise ClipboardError('The remote keyboard batch is too large.')
-    elif not read:
+    elif not read and direct is None:
         if operation not in ('insert', 'type', 'send', 'paste'):
             raise ClipboardError('Unknown clipboard operation.')
         value = data.get('text')
@@ -200,13 +198,15 @@ def clipboard(data, *, plain=False):
             '-p', 'RuntimeMaxSec=25s', '-p', 'KillMode=process', '--', str(command)]
     failure = ('Could not read the active PC clipboard. Copy plain text on the PC and try again.' if read else
                'The PC did not confirm text insertion. Check the Clipboard component and the active text field.')
+    if direct:
+        failure = 'The PC did not complete the clipboard action.'
     try:
-        option = ['--read'] if read else ['--live-edits'] if operation == 'live-edits' else ['--plain'] if plain else []
+        option = [direct[0]] if direct else ['--read'] if read else ['--live-edits'] if operation == 'live-edits' else ['--plain'] if plain else []
         result = subprocess.run(argv + option, input=encoded,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=27)
         if result.returncode == 0:
             return {'text': result.stdout.decode('utf-8')} if read else {
-                'message': 'Text sent to the focused field.'}
+                'message': direct[1] if direct else 'Text sent to the focused field.'}
     except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired) as error:
         raise ClipboardError(failure) from error
     raise ClipboardError(failure)
@@ -217,12 +217,12 @@ def run_action(data, scopes):
     entry = action_entry(action,scopes)
     if entry['confirm'] and data.get('confirmation') != entry['confirm']:
         raise ValueError('Explicit confirmation required')
-    result = bsm.run_test_action(action, '', True, data.get('confirmation'))
+    result = bcm.run_test_action(action, '', True, data.get('confirmation'))
     return {'message': result['message']} if entry['custom'] else result
 
 
 class RemoteHandler(BaseHTTPRequestHandler):
-    server_version = 'BSM-Remote'
+    server_version = 'BCM-Remote'
     timeout = 8
 
     def log_message(self, fmt, *args):
@@ -257,7 +257,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
         if len(hosts) != 1:
             return False
         kind = access.mode(config)
-        if kind == 'tailscale' and not access.direct_tailscale(config):
+        if kind == 'tailscale':
             peers = self.headers.get_all('X-Forwarded-For') or []
             if (self.client_address[0] != '127.0.0.1' or self.headers.get_all('X-Forwarded-Proto') != ['https']
                     or self.headers.get_all('Tailscale-Funnel-Request')
@@ -275,7 +275,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
 
     def media_peer(self):
         config = self.server.config
-        if access.mode(config) == 'tailscale' and not access.direct_tailscale(config):
+        if access.mode(config) == 'tailscale':
             peers = self.headers.get_all('X-Forwarded-For') or []
             return remote_tailscale.peer_ipv4(peers[0]) if len(peers) == 1 else ''
         return self.client_address[0]
@@ -295,11 +295,11 @@ class RemoteHandler(BaseHTTPRequestHandler):
         headers = {h.strip().lower() for h in self.headers.get('Access-Control-Request-Headers', '').split(',')}
         route = urlsplit(self.path).path.removeprefix(PREFIX)
         if (not self.host_allowed() or not self.request_origin_allowed() or not self.path.startswith(PREFIX) or
-                route not in ROUTES.get(method, ()) or not headers <= {'authorization', 'content-type', 'x-bsm-remote'} or
-                'x-bsm-remote' not in headers):
+                route not in ROUTES.get(method, ()) or not headers <= {'authorization', 'content-type', 'x-bcm-remote'} or
+                'x-bcm-remote' not in headers):
             return self.send(403, {'error': 'Request denied'})
         self.send(204, extra={'Access-Control-Allow-Methods': method, 'Access-Control-Max-Age': '300',
-                              'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-BSM-Remote'})
+                              'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-BCM-Remote'})
 
     def content(self):
         sizes = self.headers.get_all('Content-Length') or []
@@ -325,9 +325,9 @@ class RemoteHandler(BaseHTTPRequestHandler):
         if not access.active_config(config):
             return self.send(503, {'error':'This connection is disabled or restarting'})
         route = urlsplit(self.path).path.removeprefix('/') or 'index.html'
-        if route == '.well-known/bsm-remote':
-            kind = 'tailscale-cert' if access.direct_tailscale(config) else access.mode(config)
-            return self.send(204, extra={'X-BSM-Connection':kind})
+        if route == '.well-known/bcm-remote':
+            kind = access.mode(config)
+            return self.send(204, extra={'X-BCM-Connection':kind})
         root = config.get('staticDirectory')
         if not root or route not in STATIC:
             return self.send(404, {'error': 'Not found'})
@@ -374,7 +374,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
         return self.send(code,result,mime,headers,embedded=True)
 
     def dispatch(self):
-        if not self.host_allowed() or not self.request_origin_allowed() or self.headers.get('X-BSM-Remote') != '1':
+        if not self.host_allowed() or not self.request_origin_allowed() or self.headers.get('X-BCM-Remote') != '1':
             return self.send(403, {'error': 'Request denied'})
         route = urlsplit(self.path).path.removeprefix(PREFIX)
         if not self.path.startswith(PREFIX) or route not in ROUTES[self.command]:
@@ -383,7 +383,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
             # Honor Disable immediately, including while the process is restarting.
             config = self.server.config
             if not access.active_config(config):
-                return self.send(503, {'error': 'BSM Remote is disabled or restarting'})
+                return self.send(503, {'error': 'BCM Remote is disabled or restarting'})
             if route == 'pair':
                 if not self.server.rate('pair', 8, 60):
                     return self.send(429, {'error': 'Wait before pairing again'})
@@ -392,7 +392,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
                     result = access.redeem(data.get('code'), data.get('deviceName'), config)
                 except access.ExpiredInvitation:
                     return self.send(410,{'error':'This pairing invitation expired. Create a new code in the Manager.'})
-                return self.send(200, {**result, 'protocol': 1, 'manager': bsm.APP_VERSION})
+                return self.send(200, {**result, 'protocol': 1, 'manager': bcm.APP_VERSION})
             try:
                 device, scopes = access.authorize(self.headers.get('Authorization', ''),mode=access.mode(config))
             except PermissionError:
@@ -428,9 +428,9 @@ class RemoteHandler(BaseHTTPRequestHandler):
                         self.server.action_gate.release()
                     kind = access.mode(config)
                     flags = '; Secure' if kind != 'http' else ''
-                    result['textAvailable'] = (bsm.BIN/'clipboard-ssh').is_file() and result.get('textMode') in ('wayland','game')
+                    result['textAvailable'] = (bcm.BIN/'clipboard-ssh').is_file() and result.get('textMode') in ('wayland','game')
                     return self.send(200,result,extra={'Set-Cookie':
-                        f'{desktop.cookie_name(kind)}={cookie}; Path=/desktop/; HttpOnly; SameSite=Strict{flags}'})
+                        f'{desktop.cookie_name(kind)}={cookie}; Path=/bcm-desktop/; HttpOnly; SameSite=Strict{flags}'})
                 if route == 'desktop-text':
                     live = 'edits' in data
                     if live and not isinstance(data.get('inputId'),str):
@@ -481,7 +481,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
             access.authorize(self.headers['Authorization'],mode=access.mode(self.server.config))
             return {'protocol':1, 'cursor':cursor}
         if route == 'status':
-            return {'protocol': 1, 'manager': bsm.APP_VERSION, 'scopes': scopes,
+            return {'protocol': 1, 'manager': bcm.APP_VERSION, 'scopes': scopes,
                     'mode':access.mode(self.server.config),
                     'desktop': 'streaming' in scopes and desktop.status(self.server.config)['available'],
                     'features': ['clipboard-send','clipboard-paste','clipboard-insert','display-audio'], 'cursor':cursor, **sync.version_info(device)}
@@ -489,22 +489,22 @@ class RemoteHandler(BaseHTTPRequestHandler):
             return {**sync.snapshot(device), 'cursor':cursor,
                     'desktop': 'streaming' in scopes and desktop.status(self.server.config)['available']}
         if route == 'displays':
-            return bsm.detect_displays()
+            return bcm.detect_displays()
         if route == 'connected-displays':
-            return bsm.connected_displays()
+            return bcm.connected_displays()
         if route == 'aliases':
             return self.aliases(scopes)
         if route == 'wake-on-lan':
             if 'configuration' not in scopes:
                 raise PermissionError
-            return bsm.wake_on_lan.public_inventory()
+            return bcm.wake_on_lan.public_inventory(home=bcm.HOME)
         if route == 'host-info':
             if 'configuration' not in scopes:
                 raise PermissionError
-            return {'components':bsm.installed_components(), 'controllers':bsm.installed_universal(),
-                    'services':bsm.visible_services(), 'controllerWake':bsm.wake_inventory() if bsm.installed_universal() else {}}
+            return {'components':bcm.installed_components(), 'controllers':bcm.installed_universal(),
+                    'services':bcm.visible_services(), 'controllerWake':bcm.wake_inventory() if bcm.installed_universal() else {}}
         if route == 'audio-outputs':
-            return bsm.screen_audio_outputs()
+            return bcm.screen_audio_outputs()
         if 'control' not in scopes:
             raise PermissionError
         return audio()
@@ -512,7 +512,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
     def aliases(self, scopes):
         if 'configuration' not in scopes:
             raise PermissionError
-        data = bsm.get_aliases()
+        data = bcm.get_aliases()
         return {'revision':sync.revision(data['preferences']),
                 'targets':[{'id':row['target'],'label':row['label'],'aliases':row['aliases'],
                             'defaultAlias':row['defaultAlias'],'category':row['category']}
@@ -525,33 +525,33 @@ class RemoteHandler(BaseHTTPRequestHandler):
             if route == 'keyboard-defaults':
                 if 'configuration' not in scopes:
                     raise PermissionError
-                return bsm.restore_default_keyboard(data.get('confirmed'))
+                return bcm.restore_default_keyboard(data.get('confirmed'))
             if route == 'diagnostics':
                 if 'control' not in scopes:
                     raise PermissionError
-                return bsm.diagnose()
+                return bcm.diagnose()
             if route == 'action-preview':
                 action_entry(data.get('action'),scopes)
-                return bsm.preview_test_action(data['action'])
+                return bcm.preview_test_action(data['action'])
             if route in ('display-preview','display-audio-test'):
                 if 'control' not in scopes:
                     raise PermissionError
-                with bsm.controller_config_lock():
+                with bcm.controller_config_lock():
                     if route == 'display-preview':
-                        return bsm.screen_preview(data.get('name'))
-                    return bsm.screen_test_audio(data.get('name'))
+                        return bcm.screen_preview(data.get('name'))
+                    return bcm.screen_test_audio(data.get('name'))
             if route == 'profile-exchange':
                 if 'configuration' not in scopes:
                     raise PermissionError
                 if 'document' in data:
-                    return bsm.import_portable_profile(data.get('section'),data['document'])
-                return bsm.export_portable_profile(data.get('section'))
+                    return bcm.import_portable_profile(data.get('section'),data['document'])
+                return bcm.export_portable_profile(data.get('section'))
             if route == 'aliases-update':
-                with bsm.controller_config_lock():
+                with bcm.controller_config_lock():
                     aliases = self.aliases(scopes)
                     if aliases['revision'] != data.get('revision'):
                         raise ValueError('Aliases changed on the PC. Load the latest aliases before saving.')
-                    current = bsm.ALIASES.load_preferences()
+                    current = bcm.ALIASES.load_preferences()
                     changes = data.get('changes')
                     known = {row['id']:row for row in aliases['targets']}
                     if not isinstance(changes,dict) or not changes.keys() <= known.keys():
@@ -567,7 +567,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
                                 current['extra'][name] = target
                         else:
                             current['overrides'][target] = name
-                    bsm.save_alias_settings(current)
+                    bcm.save_alias_settings(current)
                     return self.aliases(scopes)
             if route == 'clipboard':
                 if 'clipboard' not in scopes:
@@ -576,18 +576,18 @@ class RemoteHandler(BaseHTTPRequestHandler):
             if route == 'select-display':
                 if 'control' not in scopes:
                     raise PermissionError
-                with bsm.controller_config_lock():
-                    return bsm.select_display(data.get('id'))
+                with bcm.controller_config_lock():
+                    return bcm.select_display(data.get('id'))
             if route == 'select-audio-output':
                 if 'control' not in scopes:
                     raise PermissionError
-                return bsm.DISPLAY_AUDIO.select_output(data.get('id'))
-            with bsm.controller_config_lock():
+                return bcm.DISPLAY_AUDIO.select_output(data.get('id'))
+            with bcm.controller_config_lock():
                 sync.recover()
                 if route == 'custom-details':
                     if 'custom' not in scopes:
                         raise PermissionError
-                    for group in bsm.ssh_command_catalog()['groups']:
+                    for group in bcm.ssh_command_catalog()['groups']:
                         if group['id'] != 'custom':
                             continue
                         for item in group['entries']:
@@ -599,10 +599,10 @@ class RemoteHandler(BaseHTTPRequestHandler):
                         raise PermissionError
                     name = data.get('name')
                     if 'profile' in data:
-                        profiles = sync.display_profiles(bsm.get_screens()['doc'])
+                        profiles = sync.display_profiles(bcm.get_screens()['doc'])
                         if not isinstance(name, str) or profiles.get(name) != data['profile']:
                             raise ValueError('This display profile changed on the PC. Sync and review it before applying.')
-                    result = bsm.apply_screen(name, data.get('confirmed') is True)
+                    result = bcm.apply_screen(name, data.get('confirmed') is True)
                     if result['exit']:
                         raise ValueError('The display mode could not be applied')
                     return result
@@ -623,9 +623,9 @@ def start(config, application=None):
                 try:
                     if remote_acme.renew(config):
                         server.tls = access.tls_context(config)
-                        print('BSM Remote Local HTTPS certificate renewed.',flush=True)
+                        print('BCM Remote Local HTTPS certificate renewed.',flush=True)
                 except (OSError,ValueError):
-                    print('BSM Remote could not renew its Local HTTPS certificate. Check the DNS provider in the Manager.',flush=True)
+                    print('BCM Remote could not renew its Local HTTPS certificate. Check the DNS provider in the Manager.',flush=True)
                 if server.finished.wait(24*60*60):
                     return
         threading.Thread(target=renew_certificate,daemon=True).start()
@@ -683,14 +683,14 @@ class Listeners:
                 message = str(error) if isinstance(error,OSError) else 'Invalid connection or certificate settings.'
                 self.errors[kind] = message
                 if previous.get(kind) != message:
-                    print(f'BSM Remote {kind}: {message}',flush=True)
+                    print(f'BCM Remote {kind}: {message}',flush=True)
 
     def refresh_network(self, entries):
         def refresh_https(config):
             try:
                 refresh_address(config)
             except (OSError,ValueError):
-                print('BSM Remote could not update the LAN DNS address. Check the provider and network settings.',flush=True)
+                print('BCM Remote could not update the LAN DNS address. Check the provider and network settings.',flush=True)
         https = entries.get('https',{})
         if https.get('enabled') and https.get('manageDns') and time.monotonic() >= self.dns_refresh_due:
             self.dns_refresh_due = time.monotonic()+120
@@ -713,10 +713,10 @@ class Listeners:
 
 def main():
     if os.geteuid() == 0:
-        raise SystemExit('Run BSM Remote as the desktop user.')
+        raise SystemExit('Run BCM Remote as the desktop user.')
     stopping = threading.Event()
     signal.signal(signal.SIGTERM,lambda *_:stopping.set())
-    with bsm.controller_config_lock():
+    with bcm.controller_config_lock():
         sync.recover()
     runtime = Listeners()
     session = runtime.application.desktop

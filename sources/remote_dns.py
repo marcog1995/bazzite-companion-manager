@@ -32,6 +32,8 @@ def _request(url, *, method='GET', authorization='', data=None, accept='applicat
     except HTTPError as error:
         if error.code == 404:
             return None
+        if error.code == 429:
+            raise ValueError('The DNS provider is limiting requests. Wait before trying again.') from None
         raise ValueError(f'The DNS provider rejected the request (HTTP {error.code}). Check token permissions.') from None
     except (URLError, OSError):
         raise ValueError('The DNS provider could not be reached. Check the connection and retry.') from None
@@ -85,12 +87,12 @@ def public_ipv4_records(hostname):
 
 def _one(records):
     if len(records) > 1:
-        raise ValueError('The hostname has multiple IPv4 records. Choose a dedicated BSM Remote hostname.')
+        raise ValueError('The hostname has multiple IPv4 records. Choose a dedicated BCM Remote hostname.')
     return records[0] if records else None
 
 
 def _reconcile_record(current, address, ownership, *, write, delete):
-    """Restore only the exact published record while it still matches BSM's last write."""
+    """Restore only the exact published record while it still matches BCM's last write."""
     if ownership:
         expected = ownership['applied']
         if current != expected:
@@ -128,7 +130,7 @@ def _cloudflare(host, address, token, ownership=None):
     path = '/zones/'+quote(zone['id'],safe='')+'/dns_records'
     named = api(path+'?'+urlencode({'name':host})) or []
     if any(row['type']=='CNAME' for row in named):
-        raise ValueError('This hostname already points to a CNAME. Choose a dedicated BSM Remote hostname.')
+        raise ValueError('This hostname already points to a CNAME. Choose a dedicated BCM Remote hostname.')
     def record(row):
         return {'id':row['id'],'address':row['content'],'proxied':bool(row.get('proxied'))}
     old = _one([row for row in named if row['type']=='A'])
@@ -170,7 +172,7 @@ def _digitalocean(host, address, token, ownership=None):
     base = '/domains/'+quote(zone,safe='')+'/records'
     named = api(base+'?'+urlencode({'name':host}))['domain_records']
     if any(row['type']=='CNAME' for row in named):
-        raise ValueError('This hostname already points to a CNAME. Choose a dedicated BSM Remote hostname.')
+        raise ValueError('This hostname already points to a CNAME. Choose a dedicated BCM Remote hostname.')
     def record(row):
         return {'id':int(row['id']),'address':row['data']}
     old = _one([row for row in named if row['type']=='A'])

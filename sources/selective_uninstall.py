@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remove only user-selected Bazzite Shortcuts components.
+"""Remove only user-selected Bazzite Companion components.
 
 An exact, previewable allowlist prevents deleting unrelated applications and
 rejects changes that would break an installed dependent component. User mapping
@@ -11,23 +11,27 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
+import bcm_paths
+import release_manager
 import pwd
 import shutil
 import subprocess
 import sys
 import wake_on_controller
+import decky_installer
 
 from release_manager import KEYBOARD_UNITS
 
 HOME=Path.home()
-SHARE=HOME/'.local/share/bazzite-shortcuts-manager'
+SHARE=bcm_paths.data_dir(HOME)
 BIN=SHARE/'bin'
-CONF=HOME/'.config/bazzite-shortcuts-manager'
+CONF=bcm_paths.config_dir(HOME)
 USER_UNITS=HOME/'.config/systemd/user'
 SYS_UNITS=Path('/etc/systemd/system')
-APP_PLUGIN=HOME/'homebrew/plugins/BazziteShortcutsManager'
+APP_PLUGIN=HOME/'homebrew/plugins/BazziteCompanionManager'
 FEATURES=('ssh','clipboard','audio','displays','session','steam','power','system',
-          'bsm-remote','remote-desktop','keyboard','display-manager','decky','controllers')
+          'bcm-remote','remote-desktop','keyboard','display-manager','decky','controllers')
 SCRIPTS={
   'clipboard':('clipboard-ssh','clipboard_bridge.py'),
   'audio':('audio-control',),
@@ -36,21 +40,21 @@ SCRIPTS={
   'steam':('steam-ssh','steam-actions.py'),
   'power':('power-ssh',),
   'system':('system-control',),
-  'controllers':('steam_hid.py','bazzite-controller-gamepads.py',
+  'controllers':('steam_hid.py','bcm-controller-gamepads.py',
                  'controller-shortcuts-config','controller_configurator.py'),
 }
 USER_SERVICES={
-  'controllers':('bazzite-controller-steam.service','bazzite-controller-gamepads.service'),
-  'bsm-remote':('bazzite-shortcuts-lan.service',),
+  'controllers':(bcm_paths.STEAM_UNIT,bcm_paths.GAMEPAD_UNIT),
+  'bcm-remote':(bcm_paths.REMOTE_UNIT,),
 }
 SYSTEM_SERVICES={
   'keyboard':KEYBOARD_UNITS,
-  'clipboard':('bazzite-shortcuts-ydotoold.service',),
+  'clipboard':(bcm_paths.YDOTOOL_UNIT,),
 }
 # Decky needs a controller reader to edit the mappings. Other features are
 # deliberately independent: removing Audio must not uninstall a controller or
 # delete the shortcut that used Audio. That shortcut becomes dormant instead.
-REQUIRES={'decky': {'controllers'}, 'remote-desktop': {'bsm-remote'}}
+REQUIRES={'decky': {'controllers'}, 'remote-desktop': {'bcm-remote'}}
 
 
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -63,14 +67,10 @@ def manifest():
     except (OSError,ValueError):return {}
 
 def owned_decky():
-    if APP_PLUGIN.is_symlink() or not APP_PLUGIN.is_dir():return False
-    marker=APP_PLUGIN/'plugin.json'
-    if marker.is_symlink() or not marker.is_file():return False
     try:
-        if any((APP_PLUGIN/name).is_symlink() or not (APP_PLUGIN/name).is_file() for name in ('main.py','bridge.py','dist/index.js')):return False
-        info=json.loads(marker.read_text(encoding='utf-8'))
-        return isinstance(info,dict) and info.get('name')=='BazziteShortcutsManager'
-    except (OSError,ValueError):return False
+        return APP_PLUGIN in decky_installer.plugin_removals(HOME)
+    except (OSError, ValueError):
+        return False
 
 def managed_reader(path):
     """Reader scripts are installed by a separate Bash installer; unlike
@@ -81,7 +81,7 @@ def managed_reader(path):
         prefix=path.read_text(encoding='utf-8',errors='replace')[:1500]
     except OSError:return False
     marker=('Steam Controller HID shortcut reader' if path.name=='steam_hid.py'
-            else 'Bazzite Controller Shortcuts: backend DualSense/Xbox')
+            else 'BCM Controller Shortcuts: backend DualSense/Xbox')
     return marker in prefix
 
 
@@ -89,9 +89,8 @@ def unit_identity(path):
     if path.is_symlink() or not path.is_file():return False
     try:body=path.read_text(encoding='utf-8',errors='replace')
     except OSError:return False
-    return ('Bazzite Controller Shortcuts' in body or 'Bazzite Toolkit' in body
-            or 'Bazzite Shortcuts Manager - LAN editor' in body
-            or 'Bazzite Shortcuts Manager - BSM Remote' in body)
+    return ('BCM Controller Shortcuts' in body or 'BCM Toolkit' in body
+            or 'Bazzite Companion Manager - BCM Remote' in body)
 
 
 def installed():
@@ -111,7 +110,7 @@ def installed():
     if (CONF/'display-manager-installed.json').is_file():found.add('display-manager')
     if owned_decky():found.add('decky')
     import remote_access
-    if remote_access.addon_installed():found.add('bsm-remote')
+    if remote_access.addon_installed():found.add('bcm-remote')
     if (CONF/'remote-desktop/settings.json').is_file():found.add('remote-desktop')
     if wake_on_controller.cleanup_pending(wake_on_controller.Host(), HOME, os.getuid()):
         found.add('controllers')
@@ -147,7 +146,7 @@ def removal_plan(selection):
                 # Never remove a user-modified or unidentified executable.
                 if (p.is_symlink() or not p.is_file() or
                     (owned.get(str(p))!=digest(p) and
-                     not (part=='controllers' and name in ('steam_hid.py','bazzite-controller-gamepads.py') and managed_reader(p)))):
+                     not (part=='controllers' and name in ('steam_hid.py','bcm-controller-gamepads.py') and managed_reader(p)))):
                     raise ValueError('Unmanaged or modified file will not be removed: '+str(p))
                 files.append(p)
     # Manager shared backend/dispatcher, other module files, user aliases,
@@ -161,13 +160,13 @@ def removal_plan(selection):
             raise ValueError('Refusing to modify an unverified service unit: '+str(path))
     for u in sys_services:
         drop=SYS_UNITS/(u+'.d')
-        override=drop/'zzzz-bazzite-shortcuts.conf'
+        override=drop/'zzzz-bcm.conf'
         if override.exists() or override.is_symlink():
-            if override.is_symlink() or not override.is_file() or 'bazzite-shortcuts-manager' not in override.read_text(errors='replace'):
+            if override.is_symlink() or not override.is_file() or 'bazzite-companion-manager' not in override.read_text(errors='replace'):
                 raise ValueError('Unverified keyboard service override: '+str(override))
             admin_paths.append(override)
     if 'keyboard' in selection:
-        lib=Path('/usr/local/libexec/bazzite-shortcuts-manager/keyboard_hotkeys.py')
+        lib=Path('/usr/local/libexec/bazzite-companion-manager/keyboard_hotkeys.py')
         if lib.exists() or lib.is_symlink():admin_paths.append(lib)
     if 'controllers' in selection:
         # The reader installer creates an additional dedicated data directory.
@@ -179,13 +178,13 @@ def removal_plan(selection):
                 not marker.is_file() or 'controller' not in marker.read_text(errors='replace').lower()):
                 raise ValueError('Unverified controller support directory: '+str(runtime))
             user_paths.append(runtime)
-    if 'bsm-remote' in selection:
+    if 'bcm-remote' in selection:
         import remote_access
         if not remote_access.addon_installed():
-            raise ValueError('Unverified BSM Remote installation directory')
+            raise ValueError('Unverified BCM Remote installation directory')
         remote_paths = (remote_access.app_directory(), remote_access.SETTINGS, remote_access.DEVICES,
                         remote_access.INVITE, remote_access.ROOT/'remote-acme',remote_access.ROOT/'remote-tailscale',
-                        remote_access.ROOT/'remote-tls/imported',remote_access.ROOT/'remote-https-settings.json',
+                        remote_access.ROOT/'remote-tls/imported',
                         remote_access.ROOT/'remote-receipts.json',remote_access.ROOT/'remote-last-backup.json')
         for path in remote_paths:
             if path.is_symlink() or path.parent.is_symlink():
@@ -198,7 +197,7 @@ def removal_plan(selection):
     sudoers_paths=[]
     for c,suffix in (('power','power'),('display-manager','display-manager')):
         if c in selection:
-            p=Path('/etc/sudoers.d')/('bazzite-shortcuts-'+suffix+'-'+user)
+            p=Path('/etc/sudoers.d')/('bcm-'+suffix+'-'+user)
             # These are the exact managed sudoers names for this user only.
             sudoers_paths.append(p)
     if 'display-manager' in selection:
@@ -217,7 +216,7 @@ def preview(plan):
            'Other installed components kept: '+(', '.join(plan['remaining']) or '(none)'),
            'Files to remove (only files installed by this Manager):']
     paths=[*plan['files'],*plan['user_paths'],*plan['admin_paths'],*plan['sudoers_paths']]
-    if plan['decky']:paths.append(APP_PLUGIN)
+    if plan['decky']:paths.extend(decky_installer.plugin_removals(HOME))
     lines.extend('  '+str(p) for p in paths) if paths else lines.append('  (no individual files)')
     installed_units = {path.name for path in (*plan['user_paths'], *plan['admin_paths'])}
     for unit in (*plan['user_services'],*plan['system_services']):
@@ -256,17 +255,17 @@ def remove_shell_integration():
     # Only remove the exact block created by the installer.
     path=HOME/'.bashrc'
     if path.is_symlink() or not path.is_file():return
-    head='# >>> BAZZITE SHORT SSH COMMANDS >>>\n'
-    tail='# <<< BAZZITE SHORT SSH COMMANDS <<<\n'
+    head='# >>> BCM SSH COMMANDS >>>\n'
+    tail='# <<< BCM SSH COMMANDS <<<\n'
     contents=path.read_text(encoding='utf-8')
     if head not in contents:return
     start=contents.index(head);end=contents.find(tail,start)
     if end<0:raise ValueError('Modified Manager SSH PATH block; leaving it in place')
     end+=len(tail)
     expected=contents[start:end]
-    if 'bazzite-shortcuts-manager/bin' not in expected or expected.count('\n')!=3:
+    if 'bazzite-companion-manager/bin' not in expected or expected.count('\n')!=3:
         raise ValueError('Modified SSH PATH block; leaving it in place')
-    tmp=path.with_name('.bashrc.bsm-uninstall-'+str(os.getpid()))
+    tmp=path.with_name('.bashrc.bcm-uninstall-'+str(os.getpid()))
     try:
         tmp.write_text(contents[:start]+contents[end:],encoding='utf-8')
         tmp.chmod(path.stat().st_mode&0o777)
@@ -282,12 +281,20 @@ def remove(plan):
     admin=bool(plan['admin_paths'] or plan['system_services'] or plan['sudoers_paths'])
     if admin and not execute('sudo','-v'):
         raise ValueError('Administrator authorization failed; nothing removed')
+    username = pwd.getpwuid(os.getuid()).pw_name
+    owned_rules = []
+    for path in plan['sudoers_paths']:
+        owned = release_manager.owned_sudoers_rule(path,username)
+        if owned is False:
+            raise ValueError('Unverified sudoers file was left in place: '+str(path))
+        if owned:
+            owned_rules.append(path)
     if 'controllers' in plan['selected']:
         try:
             wake_on_controller.cleanup(HOME)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             raise ValueError(f'Wake-on-Controller cleanup failed. Removal stopped before deleting components: {exc}') from exc
-    if 'bsm-remote' in plan['selected']:
+    if 'bcm-remote' in plan['selected']:
         import remote_access
         import remote_tailscale
         import wake_on_lan
@@ -303,9 +310,7 @@ def remove(plan):
         if path.is_file() and not path.is_symlink():
             if not execute('sudo','systemctl','disable','--now',unit):
                 raise ValueError('Unable to stop '+unit+'; not removing its files')
-    for path in plan['sudoers_paths']:
-        # rm needs elevated traversal of sudoers.d. Without recursion it can
-        # only unlink the exact managed entry, including a stale symlink.
+    for path in owned_rules:
         if not execute('sudo','rm','-f','--',str(path)):
             raise ValueError('Unable to remove '+str(path))
     if 'remote-desktop' in plan['selected']:
@@ -322,16 +327,7 @@ def remove(plan):
             raise ValueError('Unable to remove '+str(path))
     if 'ssh' in plan['selected']:remove_shell_integration()
     if plan['decky']:
-        if not owned_decky():raise ValueError('Plugin identity changed during uninstall')
-        if os.access(APP_PLUGIN,os.W_OK) and os.access(APP_PLUGIN.parent,os.W_OK):
-            remove_owned(APP_PLUGIN)
-        elif not execute('sudo','rm','-rf','--',str(APP_PLUGIN)):
-            raise ValueError('Unable to remove Decky plugin')
-        if execute('systemctl','--user','is-active','--quiet','plugin_loader.service'):
-            execute('systemctl','--user','restart','plugin_loader.service')
-        elif subprocess.run(['systemctl','is-active','--quiet','plugin_loader.service'],
-                            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode == 0:
-            execute('sudo','systemctl','restart','plugin_loader.service')
+        decky_installer.remove_plugin(HOME)
     if plan['user_services']:execute('systemctl','--user','daemon-reload')
     if plan['system_services']:execute('sudo','systemctl','daemon-reload')
     # Manifest accurately reflects removed modules; shared files remain managed.

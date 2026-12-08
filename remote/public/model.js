@@ -169,7 +169,7 @@ export function validateConfig(config, snapshot, previous) {
 export function backup(config, preferences) {
   const copy = structuredClone(config);
   for (const profile of Object.values(copy.displays)) delete profile.audio;
-  return {format:'bsm-remote-configuration', schema:1, configuration:copy,
+  return {format:'bcm-remote-configuration', schema:1, configuration:copy,
     ...(preferences ? {preferences:backupPreferences(preferences)} : {})};
 }
 
@@ -181,15 +181,18 @@ export function quickAccess(values) {
 }
 
 export function searchActions(groups, query, scopes) {
-  if (!scopes.includes('control')) return [];
   const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   if (!tokens.length) return [];
-  return groups.flatMap(group => group.entries.flatMap(action => {
-    if (!action.runnable || action.installed === false || (action.custom && !scopes.includes('custom'))) return [];
-    const text = [action.name, action.description, group.title, group.id, action.shortCommand]
+  const matches = groups.flatMap(group => group.entries.flatMap(action => {
+    const alias = action.shortCommand;
+    if (!alias || action.installed === false || (action.custom && !scopes.includes('custom'))) return [];
+    if (action.clipboard ? !scopes.includes('clipboard') : !action.runnable || !scopes.includes('control')) return [];
+    const text = [alias, action.name, action.description, action.component, group.title, group.id]
       .filter(Boolean).join(' ').toLowerCase();
-    return tokens.every(token => text.includes(token)) ? [{action,category:group.title}] : [];
-  })).slice(0,40);
+    return tokens.every(token => text.includes(token)) ? [{action,category:group.title,group:group.id}] : [];
+  }));
+  const shown = new Set(matches.filter(item => item.group !== 'aliases').map(item => item.action.shortCommand));
+  return matches.filter(item => item.group !== 'aliases' || !shown.has(item.action.shortCommand));
 }
 
 export function backupPreferences(values) {
@@ -245,10 +248,10 @@ function portableProfile(file, current) {
 export function importBackup(file, current, snapshot) {
   object(file);
   let candidate;
-  if (file.format === 'bazzite-shortcuts-manager-profile') candidate = portableProfile(structuredClone(file), current);
+  if (file.format === 'bazzite-companion-manager-profile') candidate = portableProfile(structuredClone(file), current);
   else {
     object(file, ['format','schema','configuration','preferences']);
-    if (file.format !== 'bsm-remote-configuration' || file.schema !== 1) throw Error('Unsupported backup format.');
+    if (file.format !== 'bcm-remote-configuration' || file.schema !== 1) throw Error('Unsupported backup format.');
     candidate = structuredClone(file.configuration);
     object(candidate);
     object(candidate.displays, null, 10);
@@ -265,7 +268,7 @@ export class ApiError extends Error {
 }
 
 export async function request(pc, route, body, fetcher = fetch, signal) {
-  const headers = {'X-BSM-Remote':'1'};
+  const headers = {'X-BCM-Remote':'1'};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (pc.token) headers.Authorization = 'Bearer ' + pc.device + '.' + pc.token;
   const controller = new AbortController();
@@ -277,20 +280,20 @@ export async function request(pc, route, body, fetcher = fetch, signal) {
     route === 'status' || route === 'desktop-refresh' ? 5_000 : 30_000;
   const timeout = setTimeout(abort, wait);
   try {
-    const response = await fetcher(connectionAddress(pc.endpoint) + '/remote/v1/' + route, {
+    const response = await fetcher(connectionAddress(pc.endpoint) + '/bcm/v1/' + route, {
       method: body === undefined ? 'GET' : 'POST',
       headers, body: body === undefined ? undefined : JSON.stringify(body),
       credentials:route === 'desktop-start' ? 'same-origin' : 'omit', keepalive:route === 'desktop-stop',
       cache:'no-store', redirect:'error', referrerPolicy:'no-referrer', signal:controller.signal,
     });
     let payload;
-    try { payload = await response.json(); } catch { throw new ApiError('The endpoint did not return BSM Remote API v1 JSON.', response.status); }
+    try { payload = await response.json(); } catch { throw new ApiError('The endpoint did not return BCM Remote API v1 JSON.', response.status); }
     if (response.status === 404 || (payload.protocol !== undefined && payload.protocol !== 1)) {
-      throw new ApiError('This endpoint needs a Manager with BSM Remote API v1.', 426);
+      throw new ApiError('This endpoint needs a Manager with BCM Remote API v1.', 426);
     }
     if (!response.ok) throw new ApiError(payload.error || 'The Manager rejected the request.', response.status);
     if (['pair','status','snapshot','sync'].includes(route) && payload.protocol !== 1) {
-      throw new ApiError('Unsupported BSM Remote protocol.', 426);
+      throw new ApiError('Unsupported BCM Remote protocol.', 426);
     }
     return payload;
   } finally {

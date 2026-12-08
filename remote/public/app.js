@@ -1,7 +1,7 @@
 import {KINDS, equal, merge, request, connectionAddress, localId, validateConfig, backup, backupPreferences, importBackup} from './model.js';
 import {pcs, putPC, removePC, getSetting, putSetting} from './storage.js';
 import {node, SECTIONS, chrome, dashboard, mappings, actionPage, clipboardPage, displaysPage, connectedDisplays, canApplyDisplay,
-  settingsPage, conflictPage, desktopPage, toolsPage, wakeInfo} from './ui.js';
+  settingsPage, actionSearch, conflictPage, desktopPage, toolsPage, wakeInfo} from './ui.js';
 import {referencePDF} from './pdf.js';
 import {attachDesktopViewer, desktopPan, exitDesktopFullscreen, toggleDesktopFullscreen,
   trackDesktopTools, trackDesktopViewport} from './desktop-viewer.js';
@@ -293,7 +293,7 @@ function closeDesktopOverlay() {
 
 async function openDesktop(stream, options) {
   const result = await request(stream.pc,'desktop-start',options);
-  if (typeof result.path !== 'string' || !result.path.startsWith('/desktop/stream.html?') ||
+  if (typeof result.path !== 'string' || !result.path.startsWith('/bcm-desktop/stream.html?') ||
       typeof result.lease !== 'string') throw Error('The streaming service returned an invalid session.');
   if (stream !== desktopStream) {
     return request(stream.pc,'desktop-stop',{lease:result.lease});
@@ -482,13 +482,15 @@ async function refreshWakeInfo(pc) {
   } finally { runtime.wakePending = false; }
 }
 
+document.getElementById('search-actions').addEventListener('click',() => actionSearch(current(),state(),handlers));
+
 function draw(force = false) {
   const pc = current();
   const status = state();
   if (route === 'settings') void refreshWakeInfo(pc);
   const local = {...status, invitation, pairing, theme, newMapping, newDisplay, offlineReady,
     update:!!workerUpdate, install:!!installPrompt};
-  chrome(paired, selected, route, id => attempt(() => choose(id)), hasDesktop(pc));
+  chrome(route, hasDesktop(pc));
   if (route === 'desktop') {
     if (viewChanged || !document.getElementById('desktop-screen')) {
       view.replaceChildren(desktopPage({start:startDesktop,stop:() => stopDesktop(),audio:updateDesktopAudio,
@@ -525,7 +527,7 @@ function draw(force = false) {
     keyboard: () => mappings(pc, local, handlers, 'keyboard'),
     clipboard: () => clipboardPage(pc, local, handlers),
     displays: () => displaysPage(pc, local, handlers),
-    settings: () => settingsPage(pc, local, handlers),
+    settings: () => settingsPage(pc, local, handlers, paired),
     tools: () => toolsPage(pc, local, handlers),
     conflict: () => status.conflict ? conflictPage(status.conflict.items, handlers) :
       dashboard(pc,local,{...handlers,desktop:hasDesktop(pc)}),
@@ -612,7 +614,7 @@ function decodeInvite(value) {
   const sameLocalPort = location.protocol === 'http:' && url.protocol === 'http:' && url.port && url.port === location.port;
   if ((url.origin !== location.origin && !sameLocalPort) || url.username || url.password ||
       url.pathname !== '/' || url.search || !/^#pair=[A-Za-z0-9_-]{1,2294}$/.test(url.hash)) {
-    throw Error('Use a pairing link created for this BSM Remote address.');
+    throw Error('Use a pairing link created for this BCM Remote address.');
   }
   const encoded = url.hash.slice(6).replaceAll('-', '+').replaceAll('_','/');
   try {
@@ -751,17 +753,21 @@ async function synchronize(id, choices, expectedRevision, automatic = false) {
 }
 
 function watchChanges(id, cursor) {
-  if (id !== selected || (!current()?.autoSync && route !== 'displays') || !cursor || changeMonitor ||
+  if (id !== selected || (!current()?.autoSync && !['displays','settings'].includes(route)) || !cursor || changeMonitor ||
       document.visibilityState === 'hidden') return;
   const controller = new AbortController();
   changeMonitor = controller;
   request(current(), 'changes?since=' + encodeURIComponent(cursor), undefined, fetch, controller.signal)
     .then(reply => {
+      if (reply.cursor !== cursor && id === selected && route === 'settings') {
+        state(id).wakeAttempt = 0;
+        void refreshWakeInfo(current());
+      }
       if (controller.signal.aborted || id !== selected) return;
       if (current()?.autoSync) {
         if (reply.cursor !== cursor) queueAutoSync(id);
-      } else if (route === 'displays') {
-        return refreshConnected().finally(() => {
+      } else if (['displays','settings'].includes(route)) {
+        return (route === 'displays' ? refreshConnected() : Promise.resolve()).finally(() => {
           if (changeMonitor === controller) changeMonitor = null;
           watchChanges(id,reply.cursor);
         });
@@ -797,6 +803,7 @@ async function foreground(force = false) {
       draw();
       try {
         const status = await request(pc,'status');
+        state(pc.id).cursor = status.cursor;
         learnDesktop(pc, status);
         if (route === 'desktop' && hasDesktop(pc)) void loadCaptureDisplays(pc);
         state(pc.id).connection = 'Online';
@@ -900,7 +907,7 @@ const handlers = {
   profile: safe(async (section,file) => {
     if (!file) {
       const profile = await online('profile-exchange',{section});
-      download('bsm-'+section+'.json',JSON.stringify(profile,null,2),'application/json');
+      download('bcm-'+section+'.json',JSON.stringify(profile,null,2),'application/json');
       return;
     }
     if (file.size > 490_000) throw Error('This profile file is too large.');
@@ -1004,11 +1011,25 @@ const handlers = {
   clipboard: (pc, operation, text) => request(pc, 'clipboard', {
     operation, ...(text === undefined ? {} : {text})
   }),
+  choose: id => attempt(() => choose(id)),
   action: safe(async action => {
     if (!action) return;
     const done = completionNotice({returnToTop:true});
     const pc = current();
-    const response = await online('action',{action:action.id, confirmation:action.confirm || undefined});
+    if (action.clipboard === 'insert' || action.clipboard === 'read') {
+      if (route !== 'clipboard') {
+        history.pushState(null,'','#clipboard');
+        readRoute();
+        draw();
+      }
+      const target = document.getElementById(action.clipboard === 'read' ? 'clipboard-read' : 'clipboard-text');
+      if (action.clipboard === 'read') target?.click();
+      else target?.focus({preventScroll:true});
+      return;
+    }
+    const response = action.clipboard
+      ? await handlers.clipboard(pc,action.clipboard)
+      : await online('action',{action:action.id, confirmation:action.confirm || undefined});
     if (pc.id !== selected) return;
     done(response.message);
     if (action.component === 'audio' && route === 'audio') await handlers.audio();
@@ -1087,12 +1108,12 @@ const handlers = {
   }),
   backup: safe(() => {
     const {draft,autoSync,favorites,quickAccess} = current();
-    download('bsm-remote-backup.json',JSON.stringify(backup(draft,{theme,autoSync,favorites,quickAccess}),null,2),'application/json');
+    download('bcm-remote-backup.json',JSON.stringify(backup(draft,{theme,autoSync,favorites,quickAccess}),null,2),'application/json');
   }),
   restore: safe(async file => {
     const done = completionNotice({returnToTop:true});
     const page = pageRevision;
-    if (!file || file.size > 512_000) throw Error('Choose a BSM Remote JSON backup under 512 KB.');
+    if (!file || file.size > 512_000) throw Error('Choose a BCM Remote JSON backup under 512 KB.');
     const pc = current();
     const data = JSON.parse(await file.text());
     const draft = importBackup(data,pc.draft,pc.snapshot);
@@ -1112,7 +1133,7 @@ const handlers = {
   }),
   pdf: safe(sections => {
     if (!sections.length) throw Error('Choose at least one PDF section.');
-    download('bsm-remote-reference.pdf', referencePDF(current(),sections),'application/pdf');
+    download('bcm-remote-reference.pdf', referencePDF(current(),sections),'application/pdf');
   }),
   review: () => go('conflict'),
   resolve: safe(async choices => {
@@ -1177,7 +1198,10 @@ async function load() {
     readRoute();
     draw(true);
     if (route === 'displays' || route === 'desktop') void foreground(true);
-    else if (!current()?.autoSync && changeMonitor) {
+    else if (route === 'settings') {
+      if (state().cursor) watchChanges(selected,state().cursor);
+      else if (current() && !current().autoSync && !state().wakeChecked) void refreshWakeInfo(current());
+    } else if (!current()?.autoSync && changeMonitor) {
       changeMonitor.abort();
       changeMonitor = null;
     }

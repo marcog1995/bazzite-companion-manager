@@ -1,4 +1,4 @@
-"""Configure and inspect the private Tailscale Serve route used by BSM Remote."""
+"""Configure and inspect the private Tailscale Serve route used by BCM Remote."""
 from __future__ import annotations
 
 from functools import lru_cache
@@ -95,11 +95,11 @@ def status(config=None):
             try:
                 port = (urlsplit(config.get('endpoint','')).port if config else None) or PORT
                 configured = _owned(_serve_status(),domain,port)
-                message = 'Private Tailscale Serve route is active.' if configured else 'Tailscale is ready to set up BSM Remote.'
+                message = 'Private Tailscale Serve route is active.' if configured else 'Tailscale is ready to set up BCM Remote.'
             except ValueError as error:
                 message = str(error)
     return {'available':installed,'daemon':daemon,'running':running,'state':state,'message':message,
-            'magicDNS':magic,'certificates':secure,'ready':ready,'domain':domain if ready else '',
+            'magicDNS':magic,'certificates':secure,'ready':ready,'nodeDomain':domain or '', 'domain':domain if ready else '',
             'address':address,'serving':configured}
 
 
@@ -167,7 +167,7 @@ def _serve(*args, interactive=False):
                 return
         except (OSError,subprocess.SubprocessError):
             break
-    raise ValueError('Tailscale Serve could not change the BSM Remote listener. Check Tailscale permissions.')
+    raise ValueError('Tailscale Serve could not change the BCM Remote listener. Check Tailscale permissions.')
 
 
 def _wait_for_daemon(info):
@@ -179,7 +179,7 @@ def _wait_for_daemon(info):
     return info
 
 
-def enable_service():
+def enable_service(*, sign_in=False):
     """Run in the local setup terminal so polkit/sudo and login are interactive."""
     if not shutil.which('tailscale'):
         if 'tailscale' in (host_dependencies.requested_layers() or ()):
@@ -211,15 +211,43 @@ def enable_service():
                                                enabled=enabled,started=True)
         info = status()
     info = _wait_for_daemon(info)
-    if info['state'] in ('NeedsLogin','Stopped'):
+    if info['state'] in ('NeedsLogin','Stopped') or (sign_in and info['running']):
         # Keep the authentication URL in the terminal, outside the Manager's operation log.
-        operation = 'login' if info['state'] == 'NeedsLogin' else 'up'
+        operation = 'login' if sign_in or info['state'] == 'NeedsLogin' else 'up'
         with open('/dev/tty','w') as terminal:
-            if subprocess.run(['sudo','tailscale',operation],stdout=terminal,stderr=terminal).returncode:
+            if subprocess.run(['sudo','tailscale',operation,'--timeout=2m'],stdout=terminal,stderr=terminal).returncode:
                 raise ValueError('Could not connect Tailscale. Check the terminal, network and permissions.')
         info = _wait_for_daemon(status())
     if not info['running']:
         raise ValueError(info['message'])
+
+
+def prepare_reauthentication(saved, disable):
+    """Retire only our route before signing out the active Tailscale profile."""
+    if not shutil.which('tailscale'):
+        return
+    info = status()
+    state = info['state']
+    if state == 'Inactive':
+        # Start the daemon without changing the existing account.
+        if subprocess.run(['sudo','systemctl','start','tailscaled.service']).returncode:
+            raise ValueError('Could not start Tailscale to check the current account.')
+        info = _wait_for_daemon(status())
+        state = info['state']
+    if state == 'NeedsLogin':
+        if saved.get('enabled'):
+            disable()
+        return
+    if state not in ('Running','Stopped','NeedsMachineAuth'):
+        raise ValueError(info['message'])
+    if (saved.get('tailscaleOwned') and info.get('nodeDomain') and
+            urlsplit(saved.get('endpoint','')).hostname == info['nodeDomain']):
+        remove(saved,interactive=True)
+    if saved.get('enabled'):
+        disable()
+    with open('/dev/tty','w') as terminal:
+        if subprocess.run(['sudo','tailscale','logout'],stdout=terminal,stderr=terminal).returncode:
+            raise ValueError('Could not sign out of Tailscale. Check the setup terminal and try again.')
 
 
 def _open_consent(address):
@@ -256,8 +284,8 @@ def _request_https_consent():
                 key.endswith(f':{port}') and enabled for key,enabled in _serve_map(routes,'AllowFunnel').items()):
             raise ValueError('The temporary Tailscale setup port is in use. Try setup again.')
         # Foreground Serve owns only the life of this CLI process. The target
-        # is harmless static text, with no BSM API, credentials or other data.
-        command = ['tailscale','serve',f'--https={port}','text:BSM Remote is preparing HTTPS.']
+        # is harmless static text, with no BCM API, credentials or other data.
+        command = ['tailscale','serve',f'--https={port}','text:BCM Remote is preparing HTTPS.']
         with subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT) as cli, selectors.DefaultSelector() as selector:
             selector.register(cli.stdout,selectors.EVENT_READ)
@@ -376,7 +404,7 @@ def configuration(current, *, interactive=False):
               'staticDirectory':str(access.app_directory())}
     try:
         if not _owned(_serve_status(),domain,port):
-            raise ValueError('Tailscale did not confirm the private BSM Remote Serve route.')
+            raise ValueError('Tailscale did not confirm the private BCM Remote Serve route.')
     except ValueError:
         if not owned:
             remove(config,interactive=interactive)
@@ -390,7 +418,7 @@ def remove(config, *, interactive=False):
     endpoint = urlsplit(config.get('endpoint',''))
     domain,port = ts_hostname(endpoint.hostname),endpoint.port
     if not domain or not port:
-        raise ValueError('The saved BSM Tailscale endpoint is invalid.')
+        raise ValueError('The saved BCM Tailscale endpoint is invalid.')
     if _owned(_serve_status(),domain,port):
         _serve(f'--https={port}','off',interactive=interactive)
         return True

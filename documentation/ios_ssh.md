@@ -1,6 +1,6 @@
 # iPhone and iPad — Apple Shortcuts
 
-Install the **SSH** input method in Bazzite Shortcuts Manager, then set up the PC address, user name, and authentication in **Run Script over SSH**.
+Install the **SSH** input method in Bazzite Companion Manager, then set up the PC address, user name, and authentication in **Run Script over SSH**.
 
 ## Run a Manager command
 

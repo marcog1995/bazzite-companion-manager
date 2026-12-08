@@ -12,6 +12,8 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+
+import bcm_paths
 import re
 import secrets
 import shutil
@@ -26,11 +28,11 @@ from contextlib import contextmanager
 
 import release_manager
 
-ROOT = Path.home() / '.config/bazzite-shortcuts-manager'
+ROOT = bcm_paths.config_dir()
 SETTINGS = ROOT / 'remote-settings.json'
 DEVICES = ROOT / release_manager.REMOTE_DEVICES_FILE
 INVITE = ROOT / release_manager.REMOTE_INVITE_FILE
-UNIT = 'bazzite-shortcuts-lan.service'
+UNIT = bcm_paths.REMOTE_UNIT
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
 LAN_NETWORKS = tuple(map(ipaddress.IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
@@ -45,56 +47,45 @@ STATIC = release_manager.REMOTE_ASSETS
 
 @contextmanager
 def pairing_lock():
-    with (release_manager.runtime_dir() / 'bsm-remote-pairing.lock').open('a') as lock:
+    with (release_manager.runtime_dir() / 'bcm-remote-pairing.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
 
 def read(path, default):
     if path.is_symlink():
-        raise ValueError('Unsafe BSM Remote configuration path')
+        raise ValueError('Unsafe BCM Remote configuration path')
     if not path.exists():
         return default
     if not path.is_file() or path.stat().st_mode & 0o077:
-        raise ValueError('BSM Remote configuration must be a private regular file')
+        raise ValueError('BCM Remote configuration must be a private regular file')
     value = json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(value, dict):
-        raise ValueError('Invalid BSM Remote configuration')
+        raise ValueError('Invalid BCM Remote configuration')
     return value
 
 
 def write(path, data):
     if ROOT.is_symlink() or path.is_symlink():
-        raise ValueError('Unsafe BSM Remote configuration path')
+        raise ValueError('Unsafe BCM Remote configuration path')
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     release_manager._atomic_bytes(path, json.dumps(data, ensure_ascii=False).encode(), 0o600)
 
 
 def settings():
-    config = read(SETTINGS, {})
-    config.pop('mac', None)
-    config.pop('remoteOnly',None)
-    return config
+    return read(SETTINGS, {})
 
 
 CONNECTIONS = ('http','https','tailscale')
 
 
-def connections(data=None, *, include_saved=True):
+def connections(data=None):
     data = settings() if data is None else data
-    if isinstance(data.get('connections'),dict):
-        return {kind: config for kind,config in data['connections'].items()
-                if kind in CONNECTIONS and isinstance(config,dict) and mode(config) == kind}
-    result = {}
-    if include_saved:
-        saved = read(ROOT/'remote-https-settings.json',{})
-        if saved.get('endpoint'):
-            result['https'] = {**saved,'mode':'https','enabled':False}
-    if data:
-        kind = 'http' if data.get('transport') == 'http' else mode(data)
-        if kind in CONNECTIONS:
-            result[kind] = data if mode(data) == kind else {**data,'mode':kind}
-    return result
+    entries = data.get('connections', {})
+    if not isinstance(entries, dict):
+        return {}
+    return {kind: config for kind, config in entries.items()
+            if kind in CONNECTIONS and isinstance(config, dict) and mode(config) == kind}
 
 
 def connection(kind, data=None):
@@ -112,47 +103,12 @@ def active_config(config):
 
 
 def mode(config):
-    if config.get('tlsProvider') == 'tailscale':
-        return 'tailscale'
     return config.get('mode', 'https')
-
-
-def upgrade_config(config):
-    if config.get('transport') not in ('http','https'):
-        return config
-    # The earlier experimental implementation issued unscoped tokens in both
-    # transports. Their origin cannot be determined safely on upgrade.
-    with pairing_lock():
-        old = devices()
-        scoped = {key: value for key, value in old.items()
-                  if value.get('realm') in ('http','https')}
-        if scoped != old:
-            write(DEVICES,scoped)
-        INVITE.unlink(missing_ok=True)
-    updated = dict(config)
-    transport = updated.pop('transport')
-    updated.pop('remoteOnly',None)
-    auto_dns = updated.pop('acmeAutoDns',False)
-    updated.pop('acmeLastIpv4',None)
-    if transport == 'http':
-        network = network_for(address=config.get('bind','')) or network_for()
-        port = urlsplit(config.get('endpoint','')).port
-        return http_config(network,enabled=config.get('enabled',False),
-                           old={**updated,'mode':'http','httpPort':port})
-    updated['mode'] = 'tailscale' if direct_tailscale(updated) else 'https'
-    if auto_dns and updated.get('acmeProvider'):
-        network = network_for(address=updated.get('bind',''))
-        updated.update(manageDns=True,interface=network['interface'] if network else '')
-    return updated
-
-
-def direct_tailscale(config):
-    return mode(config) == 'tailscale' and config.get('tlsProvider') == 'tailscale'
 
 
 def listener(config):
     kind = mode(config)
-    if kind == 'tailscale' and not direct_tailscale(config):
+    if kind == 'tailscale':
         return '127.0.0.1', TAIL_PROXY_PORT
     return config['bind'], urlsplit(config['endpoint']).port or (80 if kind == 'http' else 443)
 
@@ -160,15 +116,15 @@ def listener(config):
 def probe(config, *, timeout=1):
     """Check that the configured origin is being served by this listener on the host."""
     endpoint = urlsplit(config['endpoint'])
-    expected = 'tailscale-cert' if direct_tailscale(config) else mode(config)
+    expected = mode(config)
     port = endpoint.port or (80 if endpoint.scheme == 'http' else 443)
     with socket.create_connection((config['bind'],port),timeout=timeout) as sock:
         def check(connection):
-            request = f'GET /.well-known/bsm-remote HTTP/1.1\r\nHost: {endpoint.netloc}\r\nConnection: close\r\n\r\n'
+            request = f'GET /.well-known/bcm-remote HTTP/1.1\r\nHost: {endpoint.netloc}\r\nConnection: close\r\n\r\n'
             connection.sendall(request.encode('ascii'))
             with HTTPResponse(connection) as response:
                 response.begin()
-                return response.status == 204 and response.getheader('X-BSM-Connection') == expected
+                return response.status == 204 and response.getheader('X-BCM-Connection') == expected
         if endpoint.scheme == 'https':
             with ssl.create_default_context().wrap_socket(sock,server_hostname=endpoint.hostname) as secure:
                 return check(secure)
@@ -413,14 +369,14 @@ def setup_defaults(lan_ip):
     if not readable_file(certificate) or not readable_file(key):
         hints.append('Use Automatic HTTPS setup to obtain a trusted certificate. You can also use an existing certificate here.')
     if not addon_installed():
-        hints.append('Install BSM Remote under Optional interfaces to deploy the phone app.')
+        hints.append('Install BCM Remote under Optional interfaces to deploy the phone app.')
     return {'name': pc_name or 'Bazzite PC', 'bind': bind, 'endpoint': endpoint, 'app': endpoint + '/',
             'certificate': str(certificate), 'key': str(key),
             'staticDirectory': str(static)}, hints
 
 
 def app_directory():
-    return Path.home() / '.local/share/bazzite-shortcuts-manager/remote-app'
+    return bcm_paths.data_dir()/'remote-app'
 
 
 def addon_installed():
@@ -487,7 +443,7 @@ def import_addon_tls(config, *, interactive=False):
             chain, private_key = read_pem(certificate,elevated), read_pem(key,elevated)
             if not (0 < len(chain) <= 512_000 and 0 < len(private_key) <= 64_000):
                 continue
-            with tempfile.TemporaryDirectory(prefix='bsm-remote-tls-') as staged:
+            with tempfile.TemporaryDirectory(prefix='bcm-remote-tls-') as staged:
                 files = Path(staged)
                 (files / 'fullchain.pem').write_bytes(chain)
                 (files / 'privkey.pem').write_bytes(private_key)
@@ -509,10 +465,10 @@ def install_addon(source, *, interactive=False):
     for name in (*STATIC,'LICENSE'):
         path = source / name
         if not path.is_file() or path.is_symlink():
-            raise ValueError('Missing BSM Remote package file: ' + name)
+            raise ValueError('Missing BCM Remote package file: ' + name)
     target = app_directory()
     if target.is_symlink() or (target.exists() and not target.is_dir()):
-        raise ValueError('Unsafe BSM Remote installation directory')
+        raise ValueError('Unsafe BCM Remote installation directory')
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.remote-app-', dir=target.parent) as stage:
         staged = Path(stage) / 'app'
@@ -527,21 +483,12 @@ def install_addon(source, *, interactive=False):
             if backup.exists():
                 backup.rename(target)
             raise
-    raw = read(SETTINGS,{})
-    if 'mac' in raw or 'remoteOnly' in raw:
-        write(SETTINGS,settings())
     if config.get('acmeProvider'):
         return all(readable_file(Path(config.get(name, ''))) for name in ('certificate','key'))
     tls = import_addon_tls(config,interactive=interactive)
     if config.get('staticDirectory') and tls:
-        raw = settings()
         updated = {**config,**tls,'staticDirectory':str(app_directory())}
-        if 'connections' in raw:
-            save_connections({**connections(raw),'https':updated})
-        elif mode(raw) == 'https' and raw.get('transport') != 'http' and raw.get('endpoint'):
-            write(SETTINGS,updated)
-        else:
-            write(ROOT/'remote-https-settings.json',updated)
+        save_connections({**connections(),'https':updated})
     return bool(tls or readable_file(ROOT / 'remote-tls/imported/fullchain.pem'))
 
 
@@ -561,7 +508,7 @@ def configure(data):
     if origin == endpoint:
         static = Path(config['staticDirectory'])
         if app_parts.path not in ('', '/') or not static.is_absolute() or not (static / 'index.html').is_file():
-            raise ValueError('Same-origin hosting needs the installed BSM Remote app directory')
+            raise ValueError('Same-origin hosting needs the installed BCM Remote app directory')
     elif config['staticDirectory']:
         raise ValueError('A local static directory requires the PWA address to match the endpoint')
     tls_context(config)
@@ -624,7 +571,7 @@ def invite(request, *, owner=None, config=None):
             config = (connection(selected) if selected else
                       next((row for row in connections().values() if row.get('enabled')),{}))
         if config.get('enabled') is not True or not config.get('app') or not config.get('endpoint'):
-            raise ValueError('Enable BSM Remote first')
+            raise ValueError('Enable BCM Remote first')
         payload = {'endpoint': config['endpoint'], 'name': config['name']}
         def link(data):
             encoded = base64.urlsafe_b64encode(json.dumps(data, ensure_ascii=True, separators=(',', ':')).encode())

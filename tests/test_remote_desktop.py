@@ -27,9 +27,8 @@ class RemoteDesktopTests(unittest.TestCase):
         self.device = {'digest':'device-digest', 'scopes':['configuration','streaming']}
         self.sessions = desktop.Sessions(self.remote)
         self.peer_check = desktop.allowed_peer
-        self.addCleanup(self.sessions.close)
         self.enterContext(patch.object(desktop.access,'devices',return_value={'device':self.device}))
-        self.enterContext(patch.object(desktop.access,'settings',return_value=self.remote))
+        self.enterContext(patch.object(desktop.access,'settings',return_value={'connections':{'https':self.remote}}))
         self.enterContext(patch.object(desktop,'settings',return_value=self.config))
         self.enterContext(patch.object(desktop,'allowed_peer',return_value=True))
         self.enterContext(patch.object(desktop,'installed',return_value=True))
@@ -45,6 +44,7 @@ class RemoteDesktopTests(unittest.TestCase):
             'host':{'paired':'Paired','current_game':0}}))
         self.stop = self.enterContext(patch.object(desktop,'stop',return_value=None))
         self.enterContext(patch.object(desktop,'remember_audio_output'))
+        self.addCleanup(self.sessions.close)
 
     def test_virtual_audio_default_is_restored_only_when_sunshine_still_owns_it(self):
         with tempfile.TemporaryDirectory() as work, patch.object(desktop,'ROOT',Path(work)), \
@@ -73,8 +73,8 @@ class RemoteDesktopTests(unittest.TestCase):
         data, cookie = self.sessions.begin('device','192.168.10.3',self.preset)
         self.assertIn('hostId=8',data['path'])
         self.assertNotIn(cookie,data['path'])
-        self.assertEqual(cookie,desktop.cookie_token('bsmDesktop='+cookie))
-        self.assertIsNone(desktop.cookie_token(f'bsmDesktop={cookie}; bsmDesktop={cookie}'))
+        self.assertEqual(cookie,desktop.cookie_token('bcmDesktop='+cookie))
+        self.assertIsNone(desktop.cookie_token(f'bcmDesktop={cookie}; bcmDesktop={cookie}'))
         with self.assertRaises(ValueError):
             self.sessions.begin('device','192.168.10.3',self.preset)
         with self.assertRaises(PermissionError):
@@ -88,16 +88,16 @@ class RemoteDesktopTests(unittest.TestCase):
     def test_rejects_revoked_expired_cross_address_and_non_streaming_routes(self):
         data, cookie = self.sessions.begin('device','192.168.10.3',self.preset)
         for address, route in [
-                ('192.168.10.4','/desktop/stream.js'),
-                ('192.168.10.3','/desktop/api/host'),
-                ('192.168.10.3','/desktop/api/settings/permissions?host_id=1')]:
+                ('192.168.10.4','/bcm-desktop/stream.js'),
+                ('192.168.10.3','/bcm-desktop/api/host'),
+                ('192.168.10.3','/bcm-desktop/api/settings/permissions?host_id=1')]:
             with self.assertRaises(PermissionError):
                 self.sessions.forward(cookie,address,'GET',route,{},b'')
         self.device['scopes'].remove('streaming')
         with self.assertRaises(PermissionError):
             self.sessions.refresh('device',data['lease'])
         with self.assertRaises(PermissionError):
-            self.sessions.forward(cookie,'192.168.10.3','GET','/desktop/stream.js',{},b'')
+            self.sessions.forward(cookie,'192.168.10.3','GET','/bcm-desktop/stream.js',{},b'')
         self.device['scopes'].append('streaming')
         self.sessions.current['deadline'] = time.monotonic() - 1
         with self.assertRaises(PermissionError):
@@ -118,7 +118,7 @@ class RemoteDesktopTests(unittest.TestCase):
                 response = io.BytesIO(b'v=0\r\n')
                 response.status = 201
                 response.getheader = lambda key, default=None: {
-                    'Location':'/desktop/api/host/stream/webrtc/12', 'Content-Type':'application/sdp'
+                    'Location':'/bcm-desktop/api/host/stream/webrtc/12', 'Content-Type':'application/sdp'
                 }.get(key,default)
                 response.headers = Message()
                 yield response
@@ -323,7 +323,6 @@ class RemoteDesktopTests(unittest.TestCase):
         host = b'a=candidate:1 1 udp 100 100.100.10.2 48950 typ host\r\n'
         lan = b'a=candidate:2 1 udp 100 192.168.10.3 50000 typ host\r\n'
         mdns = b'a=candidate:3 1 udp 100 6b21b649-7759-4973-89a8-88dbb5d174f6.local 50000 typ host\r\n'
-        self.assertIn(mdns,desktop.local_ice(mdns,'192.168.10.3'))
 
         @contextmanager
         def bridge(_config, method, route, *, body=None, **_kwargs):
@@ -331,7 +330,7 @@ class RemoteDesktopTests(unittest.TestCase):
             response = io.BytesIO(b'v=0\r\n'+lan+host)
             response.status = 201
             response.getheader = lambda key, default=None: {
-                'Location':'/desktop/api/host/stream/webrtc/12', 'Content-Type':'application/sdp'
+                'Location':'/bcm-desktop/api/host/stream/webrtc/12', 'Content-Type':'application/sdp'
             }.get(key,default)
             response.headers = Message()
             yield response
@@ -342,6 +341,57 @@ class RemoteDesktopTests(unittest.TestCase):
         self.assertEqual((201,b'v=0\r\n'+host),(code,answer))
         self.sessions.current['resource'] = None
 
+    def test_lan_signaling_maps_browser_mdns_candidates_to_the_approved_client(self):
+        offer = (b'a=x-moonlight-host-id:8\r\na=x-moonlight-app-id:30\r\n'
+                 b'a=x-moonlight-mode:1280x720x30\r\na=x-moonlight-bitrate:4000\r\na=x-moonlight-hdr:0\r\n')
+        host = b'a=candidate:1 1 udp 100 192.168.10.2 48950 typ host\r\n'
+        mdns = b'a=candidate:2 1 udp 100 6b21b649-7759-4973-89a8-88dbb5d174f6.local 50000 typ host\r\n'
+        mapped = b'a=candidate:2 1 udp 100 192.168.10.3 50000 typ host\r\n'
+        ignored = (b'a=candidate:3 1 udp 100 192.168.10.4 50000 typ host\r\n'
+                   + mdns.replace(b'50000',b'65536')
+                   + mdns.replace(b'typ host',b'typ relay')
+                   + mdns.replace(b'udp',b'tcp')
+                   + mdns.replace(b'.local',b'.example'))
+        end = b'a=end-of-candidates\r\n'
+
+        @contextmanager
+        def bridge(_config, method, route, *, body=None, **_kwargs):
+            if method == 'POST':
+                self.assertEqual((route,body),(desktop.WEBRTC,offer+mapped+end))
+                response = io.BytesIO(host+mdns)
+            elif method == 'PATCH':
+                self.assertEqual((route,body),(desktop.WEBRTC+'/12',mapped+end))
+                response = io.BytesIO()
+            else:
+                self.assertEqual((method,route,body),('DELETE',desktop.WEBRTC+'/12',None))
+                response = io.BytesIO()
+            response.status = 201 if method == 'POST' else 204
+            response.getheader = lambda key, default=None: {
+                'Location':'/bcm-desktop/api/host/stream/webrtc/12', 'Content-Type':'application/sdp'
+            }.get(key,default)
+            response.headers = Message()
+            yield response
+
+        for mode, origin in [('http','http://192.168.10.2:8765'),
+                             ('https','https://pc.example.test')]:
+            with self.subTest(mode=mode):
+                config = {**self.remote, 'mode':mode, 'prefix':24, 'endpoint':origin, 'origin':origin}
+                with (patch.object(desktop.access,'settings',return_value={'connections':{mode:config}}),
+                      patch.object(desktop,'bridge',side_effect=bridge)):
+                    _, cookie = self.sessions.begin('device','192.168.10.3',self.preset,remote=config)
+                    with self.assertRaises(PermissionError):
+                        self.sessions.forward(cookie,'192.168.10.4','POST',desktop.PREFIX+desktop.WEBRTC,
+                                              {'Content-Type':'application/sdp'},offer+mdns,remote=config)
+                    code, answer, _, _ = self.sessions.forward(
+                        cookie,'192.168.10.3','POST',desktop.PREFIX+desktop.WEBRTC,
+                        {'Content-Type':'application/sdp'},offer+mdns+ignored+end,remote=config)
+                    self.assertEqual((201,host),(code,answer))
+                    code, _, _, _ = self.sessions.forward(
+                        cookie,'192.168.10.3','PATCH',desktop.PREFIX+desktop.WEBRTC+'/12',
+                        {'Content-Type':'application/trickle-ice-sdpfrag'},mdns+ignored+end,remote=config)
+                    self.assertEqual(code,204)
+                    self.sessions.end(remote=config)
+
     def test_local_http_enforces_lan_and_keeps_its_cookie_separate(self):
         url = 'http://192.168.10.2:8765'
         config = {**self.remote,'mode':'http','prefix':24,'endpoint':url,'origin':url}
@@ -351,9 +401,22 @@ class RemoteDesktopTests(unittest.TestCase):
         self.assertTrue(self.peer_check(config,'192.168.10.3'))
         self.assertFalse(self.peer_check(config,'192.168.11.3'))
         token = 'a'*43
-        self.assertEqual(desktop.cookie_token('bsmDesktopHttp='+token,'http'),token)
-        self.assertIsNone(desktop.cookie_token('bsmDesktop='+token,'http'))
-        self.assertIsNone(desktop.cookie_token('bsmDesktopHttp='+token))
+        self.assertEqual(desktop.cookie_token('bcmDesktopHttp='+token,'http'),token)
+        self.assertIsNone(desktop.cookie_token('bcmDesktop='+token,'http'))
+        self.assertIsNone(desktop.cookie_token('bcmDesktopHttp='+token))
+
+    def test_streaming_removal_keeps_data_when_display_recovery_fails(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            settings = root/'settings.json'
+            settings.touch()
+            with (patch.object(desktop,'ROOT',root),
+                  patch.object(desktop,'stop_and_restore',side_effect=ValueError('Reconnect displays')),
+                  patch.object(desktop,'remove_capture_permissions') as remove_permissions):
+                with self.assertRaisesRegex(ValueError,'Reconnect displays'):
+                    desktop.remove()
+            self.assertTrue(settings.is_file())
+            remove_permissions.assert_not_called()
 
     def test_removal_preserves_existing_sunshine_data(self):
         with tempfile.TemporaryDirectory() as work:

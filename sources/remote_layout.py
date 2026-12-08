@@ -1,4 +1,4 @@
-"""Temporary KScreen layouts for a single BSM Remote streaming lease."""
+"""Temporary KScreen layouts for a single BCM Remote streaming lease."""
 from __future__ import annotations
 
 from copy import deepcopy

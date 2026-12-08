@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the BSM Remote site embedded in the Manager release."""
+"""Build the BCM Remote site embedded in the Manager release."""
 from base64 import b64encode
 from hashlib import sha256
 import json
@@ -10,7 +10,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parent
 PUBLIC = ROOT / 'public'
 VERSION = json.loads((ROOT.parent / 'sources/release.json').read_text())['version']
-ICON = ROOT.parent / 'assets/bsm-icon.png'
+ICON = ROOT.parent / 'assets/bcm-icon.png'
 
 
 def icon(size, *, apple=False):
@@ -25,7 +25,7 @@ def site_files(version=VERSION):
             if path.is_symlink():
                 raise ValueError('The PWA bundle must contain regular files')
             files[path.relative_to(PUBLIC).as_posix()] = path.read_bytes()
-    files['guide.txt'] = (ROOT.parent / 'documentation/bsm_remote.md').read_bytes()
+    files['guide.txt'] = (ROOT.parent / 'documentation/bcm_remote.md').read_bytes()
     for name, size in (('icon-192.png',192), ('icon-512.png',512),
                        ('apple-touch-icon.png',180), ('favicon.png',32)):
         files['icons/' + name] = icon(size, apple=name == 'apple-touch-icon.png')

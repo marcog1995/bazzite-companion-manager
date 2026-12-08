@@ -1,0 +1,10 @@
+{
+  "name": "Bazzite Companion Manager",
+  "author": "Bazzite Companion Manager contributors",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["controller", "shortcuts", "configuration"],
+    "description": "Consult and edit Bazzite Companion Manager controller mappings from Game Mode."
+  }
+}

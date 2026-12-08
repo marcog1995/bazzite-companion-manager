@@ -11,7 +11,7 @@ Use these names in controller and keyboard mappings or run them from SSH. For ex
 Install SSH support and the desired action module. Connect as the same desktop user. For example, with audio installed and its default alias assigned, run:
 
 ```sh
-ssh USER@PC_ADDRESS '~/.local/share/bazzite-shortcuts-manager/bin/AudioCycle'
+ssh USER@PC_ADDRESS '~/.local/share/bazzite-companion-manager/bin/AudioCycle'
 ```
 
-The full path works in non-interactive SSH shells. For scripts and clients, `~/.local/share/bazzite-shortcuts-manager/bin/bsm-action --catalog-json` prints the saved aliases, targets, availability and input requirements. Actions that accept text can read it from standard input. Changing Wi-Fi or switching sessions may interrupt a remote connection.
+The full path works in non-interactive SSH shells. For scripts and clients, `~/.local/share/bazzite-companion-manager/bin/bcm-action --catalog-json` prints the saved aliases, targets, availability and input requirements. Actions that accept text can read it from standard input. Changing Wi-Fi or switching sessions may interrupt a remote connection.

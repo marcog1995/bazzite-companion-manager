@@ -14,7 +14,7 @@ import struct
 import threading
 from pathlib import Path
 
-import manager as bsm
+import manager as bcm
 import remote_access as access
 
 CONTROLLER_FIELDS = {'name', 'buttons', 'action', 'hold_ms', 'cooldown_ms', 'enabled', 'sync_id'}
@@ -43,15 +43,16 @@ class ConfigurationChanges:
         self.add = libc.inotify_add_watch
         self.add.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
         self.interests = {
-            bsm.CONF: {'controllers','displays.json','hotkeys.json','preferences.json',
+            bcm.CONF: {'controllers','displays.json','hotkeys.json','preferences.json',
                       'custom-actions.json','action-aliases.json','ssh-aliases.json',
-                      'remote-controller-preference.json','components.json','version'},
-            bsm.UNIVERSAL_CONF: {'steam.json','generic.json'},
-            bsm.BIN.parent: {bsm.BIN.name,bsm.CUSTOM_BIN.name},
-            bsm.BIN: None, bsm.CUSTOM_BIN: None,
+                      'remote-controller-preference.json','components.json','version',
+                      'wake-on-lan.json','wake-on-lan-observed.json'},
+            bcm.UNIVERSAL_CONF: {'steam.json','generic.json'},
+            bcm.BIN.parent: {bcm.BIN.name,bcm.CUSTOM_BIN.name},
+            bcm.BIN: None, bcm.CUSTOM_BIN: None,
         }
-        config_home = Path(os.environ.get('XDG_CONFIG_HOME') or bsm.HOME/'.config')
-        data_home = Path(os.environ.get('XDG_DATA_HOME') or bsm.HOME/'.local/share')
+        config_home = Path(os.environ.get('XDG_CONFIG_HOME') or bcm.HOME/'.config')
+        data_home = Path(os.environ.get('XDG_DATA_HOME') or bcm.HOME/'.local/share')
         self.interests.setdefault(config_home,set()).update({'kwinoutputconfig.json','kscreen'})
         self.interests[data_home/'kscreen'] = None
         self.drm_socket = None
@@ -161,11 +162,11 @@ def display_profiles(doc):
 
 def model():
     return {
-        'controllers': {kind: {bsm.remote_controller_id(kind, row): only(CONTROLLER_FIELDS, row)
-                               for row in bsm.controller_bindings(kind)} for kind in bsm.CONTROLLER_KINDS},
-        'keyboard': {row['id']: only(KEYBOARD_FIELDS, row) for row in bsm.get_hotkeys()['bindings']},
-        'displays': display_profiles(bsm.get_screens()['doc']),
-        'preferred': bsm.preferred_controller(),
+        'controllers': {kind: {bcm.remote_controller_id(kind, row): only(CONTROLLER_FIELDS, row)
+                               for row in bcm.controller_bindings(kind)} for kind in bcm.CONTROLLER_KINDS},
+        'keyboard': {row['id']: only(KEYBOARD_FIELDS, row) for row in bcm.get_hotkeys()['bindings']},
+        'displays': display_profiles(bcm.get_screens()['doc']),
+        'preferred': bcm.preferred_controller(),
         'controllerSync': access.read(PREFERENCE, {}).get('sync', True),
     }
 
@@ -176,8 +177,8 @@ def revision(document):
 
 
 def catalog_stamp():
-    paths = (bsm.ALIASES.MANIFEST, bsm.ALIASES.PREFERENCES, bsm.custom_actions_path(),
-             bsm.BIN, bsm.CUSTOM_BIN, bsm.HOME/'.bashrc', bsm.CONF/'components.json')
+    paths = (bcm.ALIASES.MANIFEST, bcm.ALIASES.PREFERENCES, bcm.custom_actions_path(),
+             bcm.BIN, bcm.CUSTOM_BIN, bcm.HOME/'.bashrc', bcm.CONF/'components.json')
     marks = []
     for path in paths:
         try:
@@ -185,54 +186,62 @@ def catalog_stamp():
             marks.append((info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
         except FileNotFoundError:
             marks.append(None)
-    return revision([bsm.APP_VERSION, marks])
+    return revision([bcm.APP_VERSION, marks])
 
 
 def version_info(device):
-    with bsm.controller_config_lock():
+    with bcm.controller_config_lock():
         return {'revision': revision(model()), 'catalogStamp': catalog_stamp(),
                 'receipt': access.read(RECEIPTS, {}).get(device)}
 
 
 def catalog():
     """Publish safe command references without copying fixed custom argv to a device."""
-    ssh = bsm.ssh_command_catalog()['groups']
-    menu = {entry['id']: entry for group in bsm.actions_test_catalog(ssh)['groups'] for entry in group['entries']}
-    aliases = bsm.get_aliases()
+    ssh = bcm.ssh_command_catalog()['groups']
+    menu = {entry['id']: entry for group in bcm.actions_test_catalog(ssh)['groups'] for entry in group['entries']}
+    aliases = bcm.get_aliases()
+    alias_targets = {row['name']:row['target'] for row in aliases['aliases']}
     for group in ssh:
         for entry in group['entries']:
-            descriptor = next((a['target'] for a in aliases['aliases'] if a['name'] == entry['name']), '') if group['id'] == 'aliases' else ''
+            descriptor = alias_targets.get(entry['name'],'') if group['id'] == 'aliases' else ''
             entry['custom'] = group['id'] == 'custom' or descriptor.startswith('custom:')
+            if entry['component'] == 'clipboard':
+                if descriptor:
+                    _, _, *arguments = bcm.ALIASES.target_descriptor(descriptor)
+                else:
+                    _, *arguments = bcm.shlex.split(entry['command'])
+                operation = arguments[0] if arguments else ''
+                entry['clipboard'] = {'':'insert','--text':'insert','--read':'read','--copy':'copy-selection',
+                                      '--paste':'paste-pc','--probe':'probe'}.get(operation)
             entry['runnable'] = (entry['id'] in menu and entry['component'] != 'clipboard' and
-                                 not descriptor.startswith('builtin:Clipboard') and
                                  entry['name'] != 'Edit layouts on PC')
             entry['confirm'] = 'EXECUTE' if (entry['risk'] or entry['custom'] or menu.get(entry['id'], {}).get('highRisk')) else ''
             if entry['custom'] and group['id'] == 'custom':
                 entry['command'] = entry.get('shortCommand') or ''
-    supported = bsm.supported_actions()
+    supported = bcm.supported_actions()
     return {'groups': ssh, 'aliases': aliases['aliases'], 'targets': aliases['targets'],
-            'selectable': bsm.selectable_actions(), 'supported': supported,
-            'minHoldMs': {action: bsm.CONTROLLER.minimum_hold_ms(action) for action in supported}}
+            'selectable': bcm.selectable_actions(), 'supported': supported,
+            'minHoldMs': {action: bcm.CONTROLLER.minimum_hold_ms(action) for action in supported}}
 
 
 def snapshot(device=None):
-    with bsm.controller_config_lock():
+    with bcm.controller_config_lock():
         recover()
         config = model()
         defaults = {}
-        for kind in bsm.CONTROLLER_KINDS:
-            doc = json.loads(bsm.controller_path(kind)[1].read_text())
+        for kind in bcm.CONTROLLER_KINDS:
+            doc = json.loads(bcm.controller_path(kind)[1].read_text())
             rows = doc['bindings'] if kind == 'steam' else doc['profiles'][kind]
-            defaults[kind] = {bsm.remote_controller_id(kind, row): only(CONTROLLER_FIELDS, row) for row in rows}
-        return {'protocol': 1, 'manager': bsm.APP_VERSION, 'configuration': config,
+            defaults[kind] = {bcm.remote_controller_id(kind, row): only(CONTROLLER_FIELDS, row) for row in rows}
+        return {'protocol': 1, 'manager': bcm.APP_VERSION, 'configuration': config,
                 'revision': revision(config), 'catalogStamp': catalog_stamp(),
                 'receipt': access.read(RECEIPTS, {}).get(device),
                 'catalog': catalog(), 'defaults': defaults,
-                'components':{**bsm.installed_components(),'controllers':bsm.installed_universal()},
-                'controllers': {kind: {'label': bsm.CONTROLLER_LABELS[kind],
-                                      'buttons': list(bsm.CONTROLLER.STEAM_BUTTONS if kind == 'steam' else bsm.CONTROLLER.GENERIC_BUTTONS)}
-                                for kind in bsm.CONTROLLER_KINDS},
-                'glyphs': bsm.controller_glyphs()}
+                'components':{**bcm.installed_components(),'controllers':bcm.installed_universal()},
+                'controllers': {kind: {'label': bcm.CONTROLLER_LABELS[kind],
+                                      'buttons': list(bcm.CONTROLLER.STEAM_BUTTONS if kind == 'steam' else bcm.CONTROLLER.GENERIC_BUTTONS)}
+                                for kind in bcm.CONTROLLER_KINDS},
+                'glyphs': bcm.controller_glyphs()}
 
 
 def strict(obj, fields, limit=None):
@@ -244,7 +253,7 @@ def strict(obj, fields, limit=None):
 def clean_controllers(doc, source):
     result = {}
     seen = {}
-    if not isinstance(doc, dict) or set(doc) != set(bsm.CONTROLLER_KINDS):
+    if not isinstance(doc, dict) or set(doc) != set(bcm.CONTROLLER_KINDS):
         raise ValueError('Four controller profiles are required')
     for kind, entries in doc.items():
         if not isinstance(entries, dict) or len(entries) > 80:
@@ -268,10 +277,10 @@ def clean_controllers(doc, source):
 
 
 def files():
-    return {'steam': bsm.controller_path('steam')[0], 'generic': bsm.controller_path('xbox')[0],
-            'hotkeys': bsm.CONF / 'hotkeys.json', 'displays': bsm.CONF / 'displays.json',
-            'preferences': bsm.PREFERRED_CONTROLLER_FILE, 'sync': PREFERENCE,
-            'aliases': bsm.ALIASES.MANIFEST, 'receipts': RECEIPTS}
+    return {'steam': bcm.controller_path('steam')[0], 'generic': bcm.controller_path('xbox')[0],
+            'hotkeys': bcm.CONF / 'hotkeys.json', 'displays': bcm.CONF / 'displays.json',
+            'preferences': bcm.PREFERRED_CONTROLLER_FILE, 'sync': PREFERENCE,
+            'aliases': bcm.ALIASES.MANIFEST, 'receipts': RECEIPTS}
 
 
 def copy_files():
@@ -280,26 +289,26 @@ def copy_files():
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise ValueError('Configuration paths must be regular files')
         originals[key] = base64.b64encode(path.read_bytes()).decode() if path.exists() else None
-    return {'files': originals, 'links': sorted(bsm.ALIASES._previous_aliases())}
+    return {'files': originals, 'links': sorted(bcm.ALIASES._previous_aliases())}
 
 
 def restore(previous):
     links = set(previous['links'])
-    current = bsm.ALIASES._previous_aliases()
+    current = bcm.ALIASES._previous_aliases()
     for name in current - links:
-        if bsm.ALIASES._owned_link(name):
-            (bsm.BIN / name).unlink()
+        if bcm.ALIASES._owned_link(name):
+            (bcm.BIN / name).unlink()
     for name in links:
-        path = bsm.BIN / name
+        path = bcm.BIN / name
         if not path.exists() and not path.is_symlink():
-            path.symlink_to('bsm-action')
+            path.symlink_to('bcm-action')
     for key, path in files().items():
         data = previous['files'][key]
         if data is None:
             path.unlink(missing_ok=True)
         else:
-            bsm.release_manager._atomic_bytes(path, base64.b64decode(data), 0o600)
-    bsm.refresh_changed_controller_readers(bsm.CONTROLLER_KINDS, strict=False)
+            bcm.release_manager._atomic_bytes(path, base64.b64decode(data), 0o600)
+    bcm.refresh_changed_controller_readers(bcm.CONTROLLER_KINDS, strict=False)
 
 
 def sync_directories(*directories):
@@ -313,7 +322,7 @@ def sync_directories(*directories):
 
 
 def finish_transaction():
-    sync_directories(bsm.BIN, *(path.parent for path in files().values()))
+    sync_directories(bcm.BIN, *(path.parent for path in files().values()))
     JOURNAL.unlink()
     sync_directories(JOURNAL.parent)
 
@@ -330,7 +339,7 @@ class RevisionConflict(Exception):
 
 
 def apply(request, device):
-    with bsm.controller_config_lock():
+    with bcm.controller_config_lock():
         recover()
         strict(request, {'revision', 'configuration', 'syncSource', 'transaction'})
         before = model()
@@ -347,7 +356,7 @@ def apply(request, device):
             raise ValueError('Incomplete configuration')
         source = request.get('syncSource')
         rows = clean_controllers(after['controllers'], source)
-        if (after['preferred'] not in bsm.CONTROLLER_KINDS or type(after['controllerSync']) is not bool or
+        if (after['preferred'] not in bcm.CONTROLLER_KINDS or type(after['controllerSync']) is not bool or
                 not isinstance(after['keyboard'], dict) or len(after['keyboard']) > 64 or
                 not isinstance(after['displays'], dict) or len(after['displays']) > 10):
             raise ValueError('Invalid configuration')
@@ -360,7 +369,7 @@ def apply(request, device):
             if not isinstance(profile.get('description', ''), str) or len(profile.get('description', '')) > 300:
                 raise ValueError('Invalid display description')
             if 'audio' in profile:
-                bsm.DISPLAY_AUDIO.validate_audio_config(profile['audio'])
+                bcm.DISPLAY_AUDIO.validate_audio_config(profile['audio'])
             outputs = profile.get('outputs')
             if not isinstance(outputs, dict) or len(outputs) > 32:
                 raise ValueError('Invalid display outputs')
@@ -375,33 +384,33 @@ def apply(request, device):
         sync_directories(JOURNAL.parent)
         try:
             if before['displays'] != after['displays']:
-                bsm.save_screens({'version': 1, 'profiles': after['displays']})
+                bcm.save_screens({'version': 1, 'profiles': after['displays']})
             if source:
-                bsm.save_controller_synchronized(source, rows[source])
+                bcm.save_controller_synchronized(source, rows[source])
             else:
                 for kind in changed:
-                    bsm.save_controller(kind, rows[kind], restart_reader=False)
+                    bcm.save_controller(kind, rows[kind], restart_reader=False)
             if before['keyboard'] != after['keyboard']:
                 hotkeys = {'version': 2, 'bindings': list(after['keyboard'].values())}
-                bsm.validate_hotkeys(hotkeys)
+                bcm.validate_hotkeys(hotkeys)
                 old_combos = {(row['key'], frozenset(row['modifiers'])) for row in before['keyboard'].values()
                               if row.get('enabled', True)}
                 edits = [row for row in hotkeys['bindings'] if (row['key'], frozenset(row['modifiers'])) not in old_combos]
-                conflicts = bsm.keyboard_conflicts({'bindings': edits})
+                conflicts = bcm.keyboard_conflicts({'bindings': edits})
                 if conflicts:
                     raise ValueError('KDE already uses ' + conflicts[0]['combination'])
-                bsm.save_hotkeys(hotkeys)
+                bcm.save_hotkeys(hotkeys)
             if before['displays'] != after['displays']:
                 lost = {row['action'] for group in (*rows.values(), after['keyboard'].values())
-                        for row in group if row['action'].startswith('target:profile:')} - bsm.aliased_target_ids()
+                        for row in group if row['action'].startswith('target:profile:')} - bcm.aliased_target_ids()
                 if lost:
                     raise ValueError('Reassign mappings that use the removed display profiles')
             if before['preferred'] != after['preferred']:
-                bsm.set_preferred_controller(after['preferred'])
+                bcm.set_preferred_controller(after['preferred'])
             if before['controllerSync'] != after['controllerSync']:
                 access.write(PREFERENCE, {'sync': after['controllerSync']})
             if changed and not source:
-                bsm.refresh_changed_controller_readers(changed)
+                bcm.refresh_changed_controller_readers(changed)
             receipts = {key: value for key, value in receipts.items() if key in access.devices()}
             receipts[device] = transaction
             access.write(RECEIPTS, receipts)

@@ -153,6 +153,52 @@ class WakeTests(unittest.TestCase):
         self.host.input(path, 3, 'USB gamepad')
         return path, self.row('USB')['id']
 
+    def test_generic_and_unclassified_devices_are_disabled_in_controller_wake(self):
+        unknown, key = self.bt_pair(appearance=0, allowed=True)
+        adapter = self.host.objects[unknown][wake.DEVICE]['Adapter']
+        keyboard = self.host.bluetooth(adapter, 2, appearance=0x03C1, allowed=True)
+        rows = {row['classification']: row for row in self.rows()}
+        for device_class in (wake.GENERIC, wake.UNCLASSIFIED):
+            row = rows[device_class]
+            self.assertEqual(row['state'], 'Disabled')
+            self.assertFalse(row['enabled'])
+            self.assertFalse(row['gameModeEnabled'])
+            self.assertFalse(row['canToggle'])
+        self.assertTrue(self.host.bluez_value(unknown))
+        self.assertTrue(self.host.bluez_value(keyboard))
+        with wake.edit_wake_monitor(self.home) as state:
+            state['classifications'] = {key: {'classification': wake.CONTROLLER}}
+        row = next(row for row in self.rows() if row['id'] == key)
+        self.assertEqual(row['state'], 'Enabled')
+        self.assertTrue(row['gameModeEnabled'])
+        self.assertTrue(row['canToggle'])
+
+    def test_manual_usb_receiver_classification_gates_the_device_counter(self):
+        receiver = self.host.usb(4,value='enabled',name='Wireless adapter')
+        self.host.put(receiver/'bDeviceClass','00')
+        self.host.put(receiver/'1-4:1.0/bInterfaceClass','ff')
+        row = self.row('USB')
+        self.assertEqual(row['classification'],wake.UNCLASSIFIED)
+        self.assertFalse(wake.eligible_usb_wake(self.host,self.host.inputs))
+        settings = {'classifications':{row['id']:{
+            'classification':wake.CONTROLLER,'device':{
+                'name':row['name'],'connection':row['connection'],'usbModel':row['usbModel']}}}}
+        self.assertIn(receiver,wake.eligible_usb_wake(self.host,self.host.inputs,settings))
+        self.host.put(receiver/'1-4:1.1/bInterfaceSubClass','01')
+        self.host.put(receiver/'1-4:1.1/bInterfaceProtocol','01')
+        self.assertFalse(wake.eligible_usb_wake(self.host,self.host.inputs,settings))
+        settings['classifications'][row['id']]['classification'] = wake.GENERIC
+        self.host.input(receiver,8,'Joysticks')
+        self.assertFalse(wake.eligible_usb_wake(self.host,self.host.inputs,settings))
+
+    def test_meaningful_input_ignores_keyboard_mouse_releases_and_axis_noise(self):
+        data = b''.join(wake.INPUT_EVENT.pack(10,0,*event) for event in (
+            (1,30,1),(1,0x110,1),(1,0x130,0),(3,0,3200)))
+        self.assertFalse(wake.meaningful_input(data,9,12))
+        press = wake.INPUT_EVENT.pack(10,0,1,0x130,1)
+        self.assertTrue(wake.meaningful_input(press,9,12))
+        self.assertFalse(wake.meaningful_input(press,11,12))
+
     def test_controller_wake_switch_requires_a_dedicated_device_irq(self):
         first, _ = self.usb_pad(value='enabled')
         self.assertEqual(wake.controller_wake_irq(self.host), {})
@@ -249,6 +295,7 @@ class WakeTests(unittest.TestCase):
                          {'pad','unknown'})
         self.assertEqual(wake.bluetooth_wake_candidates({'pad':pad,'mouse':(adapter,True,True,False)},adapter),set())
         self.assertEqual(wake.bluetooth_wake_candidates({'pad':(adapter,True,True,True)},adapter),set())
+        self.assertEqual(wake.bluetooth_wake_candidates({'pad':pad,'other pad':(adapter,True,True,True)},adapter),{'pad'})
 
     def test_monitor_requests_switch_once_only_after_verified_resume(self):
         from types import SimpleNamespace
@@ -279,7 +326,8 @@ class WakeTests(unittest.TestCase):
                                 DBusSignalFlags=SimpleNamespace(NONE=0), DBusCallFlags=SimpleNamespace(NONE=0)),
             GLib=SimpleNamespace(MainLoop=lambda: SimpleNamespace(run=loop), Variant=lambda *_: None,
                                  VariantType=SimpleNamespace(new=lambda *_:None),Error=RuntimeError,
-                                 timeout_add=lambda *_:1,source_remove=lambda *_:None))
+                                 timeout_add=lambda *_:1,source_remove=lambda *_:None,
+                                 SOURCE_REMOVE=False,SOURCE_CONTINUE=True))
         with patch.dict(sys.modules,{'gi.repository':fake_gi}), patch.object(wake,'Host',return_value=self.host), \
              patch('socket.socket',side_effect=OSError('fixture')), \
              patch.object(wake.time,'clock_gettime',side_effect=[0,5,5,10]), \
@@ -288,7 +336,7 @@ class WakeTests(unittest.TestCase):
              patch.object(wake.shutil,'which',return_value='/usr/bin/steamosctl'), \
              patch.object(wake,'command',return_value='') as execute:
             wake.run_wake_switch(self.home, Mock())
-        execute.assert_called_once_with(str(self.home/'.local/share/bazzite-shortcuts-manager/bin/session-switch'),
+        execute.assert_called_once_with(str(self.home/'.local/share/bazzite-companion-manager/bin/session-switch'),
                                         'wake-game')
         self.assertIn('unique device wake event counter',wake.switch_diagnostic(self.home).read_text())
         self.assertIn('Plasma after resume: locked',wake.switch_diagnostic(self.home).read_text())
@@ -367,8 +415,161 @@ class WakeTests(unittest.TestCase):
              patch.object(wake,'active_desktop_session',return_value=('5',False)), \
              patch.object(wake,'command',return_value='') as execute:
             wake.run_wake_switch(self.home, Mock())
-        execute.assert_called_once_with(str(self.home/'.local/share/bazzite-shortcuts-manager/bin/session-switch'),
+        execute.assert_called_once_with(str(self.home/'.local/share/bazzite-companion-manager/bin/session-switch'),
                                         'wake-game')
+
+    def test_unified_resume_inference_uses_paired_connections_and_activity_inside_the_window(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        wake.switch_on_wake_path(self.home).parent.mkdir(parents=True)
+        wake.switch_on_wake_path(self.home).touch()
+        adapter_usb = self.host.usb(4,value='enabled')
+        adapter = self.host.adapter(0,adapter_usb)
+        pad = self.host.bluetooth(adapter,1,allowed=True)
+        props = self.host.objects[pad][wake.DEVICE]
+        mouse = self.host.bluetooth(adapter,2,allowed=True,appearance=0x03C2)
+        key = wake.bluetooth_device_key(self.host.objects,adapter,props['Address'])
+        other_usb = self.host.usb(5,value='enabled')
+        counter = self.host.sysfs/'class/wakeup/wakeup0'
+        other_counter = self.host.sysfs/'class/wakeup/wakeup1'
+        self.host.link(counter/'device',adapter_usb)
+        self.host.link(other_counter/'device',other_usb)
+        other = 'usb-'+'2'*32
+        frames, live = {}, {}
+        os_open, os_read, os_close = wake.os.open, wake.os.read, wake.os.close
+        node = Path('/dev/input/event23')
+        alternate = Path('/dev/input/event24')
+        bus = Mock()
+        bus.call_with_unix_fd_list_sync.side_effect = OSError('fixture')
+        callbacks, timers = {}, {}
+        clock = [0]
+        slept = [0]
+        bus.signal_subscribe.side_effect = lambda *args: callbacks.update(sleep=args[-1])
+
+        def emit(suspending):
+            callbacks['sleep'](None,None,None,None,None,SimpleNamespace(unpack=lambda:(suspending,)))
+
+        def schedule(_interval, callback, *args):
+            timer = max(timers,default=0)+1
+            timers[timer] = lambda: callback(*args)
+            return timer
+
+        def tick():
+            for timer, callback in list(timers.items()):
+                if not callback():
+                    timers.pop(timer,None)
+
+        def activity(timestamp):
+            return wake.INPUT_EVENT.pack(timestamp,0,1,0x130,1)
+
+        def fake_open(path,*_args):
+            if path not in frames:
+                raise FileNotFoundError(path)
+            return 23 if path == node else 24
+
+        def fake_read(fd,_size):
+            return frames[node if fd == 23 else alternate].pop(0) if frames[node if fd == 23 else alternate] else b''
+
+        def loop():
+            for index, scenario in enumerate(('early','late','competing','disabled','reconnect only',
+                    'new peer','adapter re-enumeration','competing Bluetooth mouse','unrelated USB',
+                    'unrelated IRQ','no suspend')):
+                with self.subTest(scenario=scenario):
+                    timers.clear()
+                    frames.clear()
+                    live.clear()
+                    self.host.inputs.clear()
+                    props['Connected'] = scenario in ('reconnect only','adapter re-enumeration')
+                    self.host.objects[mouse][wake.DEVICE]['Connected'] = False
+                    execute.reset_mock()
+                    clock[0] = 100*index + 10
+                    with wake.edit_wake_monitor(self.home) as state:
+                        state.clear()
+                        if scenario == 'disabled':
+                            state['excluded'] = [key]
+                    self.host.put(self.host.sysfs/'power/pm_wakeup_irq','11' if scenario=='unrelated IRQ' else '0')
+                    self.host.put(counter/'event_count','4')
+                    self.host.put(other_counter/'event_count','4')
+                    if scenario == 'adapter re-enumeration':
+                        self.host.input(adapter_usb,1,'Bluetooth gamepad','0005',props['Address'])
+                    emit(True)
+                    if scenario != 'no suspend':
+                        slept[0] += 10
+                    if scenario in ('new peer','adapter re-enumeration'):
+                        # A different peripheral's reset must not erase the
+                        # Bluetooth evidence from the whole wake cycle.
+                        self.host.put(other_counter/'event_count','0')
+                    if scenario == 'adapter re-enumeration':
+                        self.host.put(counter/'event_count','5')
+                    if scenario == 'unrelated USB':
+                        self.host.put(other_counter/'event_count','5')
+                    emit(False)
+                    clock[0] += 2 if scenario != 'late' else 7
+                    live[node] = key,'Controller','Bluetooth'
+                    if scenario in ('new peer','adapter re-enumeration','reconnect only','competing Bluetooth mouse','unrelated USB'):
+                        props['Connected'] = True
+                        self.host.input(adapter_usb,2,'Bluetooth gamepad','0005',props['Address'])
+                        frames[node] = []
+                    else:
+                        frames[node] = [activity(clock[0])]
+                    if scenario == 'competing Bluetooth mouse':
+                        self.host.objects[mouse][wake.DEVICE]['Connected'] = True
+                    if scenario == 'competing':
+                        live[alternate] = other,'Receiver','USB'
+                        frames[alternate] = [activity(clock[0])]
+                    with patch.object(wake.os,'open',side_effect=lambda path,*a: fake_open(path,*a) if path in frames else os_open(path,*a)), \
+                         patch.object(wake.os,'read',side_effect=lambda fd,count: fake_read(fd,count) if fd in (23,24) else os_read(fd,count)), \
+                         patch.object(wake.os,'close',side_effect=lambda fd: None if fd in (23,24) else os_close(fd)):
+                        tick()
+                        clock[0] += 5
+                        tick()
+                    state = wake.wake_monitor_settings(self.home)
+                    if scenario in ('early','new peer','adapter re-enumeration'):
+                        execute.assert_called_once_with(
+                            str(self.home/'.local/share/bazzite-companion-manager/bin/session-switch'),'wake-game')
+                        self.assertEqual(state['reconnections'][key]['gameMode'],'requested')
+                        if scenario == 'adapter re-enumeration':
+                            self.assertIn('adapter wake counter and a new physical gamepad input',
+                                          wake.switch_diagnostic(self.home).read_text())
+                    else:
+                        execute.assert_not_called()
+                        self.assertNotEqual(state.get('reconnections',{}).get(key,{}).get('gameMode'),'requested')
+
+        fake_gi = SimpleNamespace(
+            Gio=SimpleNamespace(bus_get_sync=lambda *_:bus,BusType=SimpleNamespace(SYSTEM=1),
+                                DBusSignalFlags=SimpleNamespace(NONE=0),DBusCallFlags=SimpleNamespace(NONE=0)),
+            GLib=SimpleNamespace(MainLoop=lambda:SimpleNamespace(run=loop),Variant=lambda *_:None,
+                                 VariantType=SimpleNamespace(new=lambda *_:None),Error=RuntimeError,
+                                 timeout_add=schedule,source_remove=lambda timer:timers.pop(timer,None),
+                                 SOURCE_REMOVE=False,SOURCE_CONTINUE=True))
+        with patch.dict(sys.modules,{'gi.repository':fake_gi}), patch.object(wake,'Host',return_value=self.host), \
+             patch.object(self.host,'resume_devices',side_effect=lambda *_:dict(live)), \
+             patch.object(wake.time,'time',side_effect=lambda:clock[0]), \
+             patch('socket.socket',side_effect=OSError('fixture')), \
+             patch.object(wake.time,'clock_gettime',side_effect=lambda _:clock[0]+slept[0]), \
+             patch.object(wake.time,'monotonic',side_effect=lambda:clock[0]), \
+             patch.object(wake,'active_desktop_session',return_value=('5',True)), \
+             patch.object(wake.shutil,'which',return_value='/usr/bin/steamosctl'), \
+             patch.object(wake,'command',return_value='') as execute:
+            wake.run_wake_switch(self.home,Mock())
+
+    def test_steam_game_mode_requires_a_connected_gamescope_display(self):
+        import socket
+
+        proc = self.base/'proc'
+        steam = proc/'123'
+        steam.mkdir(parents=True)
+        (steam/'cmdline').write_bytes(b'steam\0-gamepadui\0')
+        (steam/'environ').write_bytes(b'GAMESCOPE_WAYLAND_DISPLAY=gamescope-0\0')
+        with patch.object(wake,'command',return_value='123\n'), \
+                patch.dict(os.environ,{'XDG_RUNTIME_DIR':str(self.base)}):
+            self.assertFalse(wake.steam_game_mode_ready(proc))
+            with socket.socket(socket.AF_UNIX) as compositor:
+                compositor.bind(str(self.base/'gamescope-0'))
+                self.assertTrue(wake.steam_game_mode_ready(proc))
+                (steam/'cmdline').write_bytes(b'steam\0')
+                self.assertFalse(wake.steam_game_mode_ready(proc))
 
     def test_wireless_receiver_changes_usb_identity_on_a_verified_hub_wake(self):
         from types import SimpleNamespace
@@ -410,12 +611,12 @@ class WakeTests(unittest.TestCase):
             self.host.put(receiver/'idProduct','1040')
             # The USB identity arrives before udev has initialized the gamepad.
             self.assertTrue(timers[250]())
-            control = self.host.input(receiver,1,'GameSir Nova Lite')
+            control = self.host.input(receiver,1,'Wireless controller')
             self.assertFalse(timers.pop(250)())
             self.assertFalse(timers.pop(500)())
             row = self.row('USB')
             self.assertEqual(row['state'],'Via USB hub')
-            self.assertFalse(row['canToggle'])
+            self.assertTrue(row['canToggle'])
             self.assertTrue(row['wakeVerified'])
             self.assertTrue(row['canTest'])
             self.assertEqual(row['testStatus'],'verified')
@@ -423,15 +624,71 @@ class WakeTests(unittest.TestCase):
 
             self.host.inputs.remove(control)
             self.host.put(receiver/'idProduct','2106')
+            self.host.put(evidence/'event_count','5')
+            wake.set_game_mode_permission(self.home,key,row['usbReceiver'],False)
+            previous_calls = len(execute.call_args_list)
+            dispatch(True)
+            self.host.put(evidence/'event_count','6')
+            dispatch(False)
+            self.host.put(receiver/'idProduct','1040')
+            control = self.host.input(receiver,1,'Wireless controller')
+            self.assertFalse(timers.pop(250)())
+            selected = self.row('USB')
+            self.assertEqual(selected['state'],'Via USB hub')
+            self.assertFalse(selected['gameModeEnabled'])
+            self.assertEqual(selected['lastWake']['gameMode'],'disabled')
+            self.assertTrue(selected['hubWake']['enabled'])
+            self.assertEqual(wake.read_text(hub/'power/wakeup'),'enabled')
+            self.assertNotIn('wake-game',[call.args[-1] for call in execute.call_args_list[previous_calls:]])
+            wake.set_game_mode_permission(self.home,key,row['usbReceiver'],True)
+
+            self.host.inputs.remove(control)
+            self.host.put(receiver/'idProduct','2106')
             with wake.edit_wake_monitor(self.home) as state:
                 state['excluded'] = [key]
             dispatch(True)
-            self.host.put(evidence/'event_count','6')
+            self.host.put(evidence/'event_count','7')
             dispatch(False)
             self.host.put(receiver/'idProduct','1040')
             self.host.inputs.add(control)
             self.assertFalse(timers.pop(250)())
             self.assertEqual(self.row('USB')['lastWake']['gameMode'],'disabled')
+            self.assertFalse(timers)
+
+            # The next attempt enters the session launcher, but its recovery
+            # path switches back to Plasma before Gamescope starts Steam.
+            wake.set_game_mode_permission(self.home,key,row['usbReceiver'],True)
+            self.host.inputs.remove(control)
+            self.host.put(receiver/'idProduct','2106')
+            dispatch(True)
+            self.host.put(evidence/'event_count','8')
+            dispatch(False)
+            self.host.put(receiver/'idProduct','1040')
+            self.host.inputs.add(control)
+            self.assertFalse(timers.pop(250)())
+            self.assertTrue(timers[500]())
+            self.assertEqual(self.row('USB')['lastWake']['gameMode'],'requested')
+            self.assertFalse(timers.pop(500)())
+            self.assertEqual(self.row('USB')['lastWake']['gameMode'],'returned')
+
+            row = self.row('USB')
+            self.assertTrue(row['gameModeEnabled'])
+            wake.change_controller_hub_wake(self.home,row,'disable')
+            self.host.inputs.remove(control)
+            self.host.put(receiver/'idProduct','2106')
+            dispatch(True)
+            self.host.put(evidence/'event_count','9')
+            dispatch(False)
+            self.host.put(receiver/'idProduct','1040')
+            self.host.inputs.add(control)
+            self.assertFalse(timers.pop(250)())
+            row = self.row('USB')
+            self.assertEqual(row['lastWake']['gameMode'],'wake-disabled')
+            self.assertEqual(row['state'],'Disabled for this controller')
+            self.assertFalse(row['enabled'])
+            self.assertFalse(row['canTest'])
+            self.assertTrue(row['gameModeEnabled'])
+            self.assertTrue(row['hubWake']['enabled'])
             self.assertFalse(timers)
 
         fake_gi = SimpleNamespace(
@@ -442,25 +699,34 @@ class WakeTests(unittest.TestCase):
                                  timeout_add=schedule,source_remove=timers.pop,SOURCE_REMOVE=False,SOURCE_CONTINUE=True))
         with patch.dict(sys.modules,{'gi.repository':fake_gi}), patch.object(wake,'Host',return_value=self.host), \
              patch('socket.socket',side_effect=OSError('fixture')), \
-             patch.object(wake.time,'clock_gettime',side_effect=[0,5,5,10]), \
+             patch.object(wake.time,'clock_gettime',side_effect=[0,5,5,10,10,15,15,20,20,25]), \
              patch.object(wake.time,'monotonic',return_value=0), \
              patch.object(wake,'active_desktop_session',return_value=('5',False)), \
-             patch.object(wake,'command',side_effect=['','Plasma: 0 | Game Mode: 1']) as execute:
+             patch.object(wake,'steam_game_mode_ready',side_effect=[True,False]), \
+             patch.object(wake,'command',side_effect=['','Plasma: 0 | Game Mode: 1',
+                                                     '','Plasma: 0 | Game Mode: 1',
+                                                     'Plasma: 1 | Game Mode: 0']) as execute:
             wake.run_wake_switch(self.home,Mock())
-        self.assertEqual([call.args[-1] for call in execute.call_args_list],['wake-game','status'])
+        self.assertEqual([call.args[-1] for call in execute.call_args_list],
+                         ['wake-game','status','wake-game','status','status'])
 
     def test_shared_hub_wake_requires_a_verified_physical_port(self):
-        hub = self.host.usb(2)
+        hub = self.host.usb(2,name='Front-panel hub')
         self.host.put(hub/'bDeviceClass','09')
         receiver = self.host.usb('2.3',hub=hub,value=None)
         self.host.input(receiver,1,'Xbox-compatible controller')
-        adapter, = self.adapter_rows()
-        self.assertEqual(adapter['connection'],'USB hub')
-        self.assertTrue(adapter['canEnable'])
-        self.assertEqual(self.row('USB')['hub'],adapter['id'])
-        wake.change_usb(self.host,self.uid,adapter['id'],'enable')
+        row = self.row('USB')
+        hub_wake = row['hubWake']
+        self.assertEqual((hub_wake['name'],hub_wake['location']),('Front-panel hub','1-2'))
+        self.assertTrue(hub_wake['shared'])
+        self.assertFalse(self.adapter_rows())
+        with self.assertRaisesRegex(ValueError,'Confirm'):
+            wake.change_controller_hub_wake(self.home,row,'enable')
+        wake.change_usb(self.host,self.uid,hub_wake['id'],'enable',controller=row['id'],confirmed=True)
         self.assertEqual(wake.read_text(hub/'power/wakeup'),'enabled')
         self.assertEqual(self.row('USB')['state'],'Via USB hub')
+        with self.assertRaisesRegex(ValueError,'shared'):
+            wake.change_usb(self.host,self.uid,hub_wake['id'],'disable',controller=row['id'])
         snapshot = wake.usb_hub_ports(self.host,(hub,))
         self.assertIsNone(wake.reconnected_usb_gamepad(self.host,hub,snapshot))
         self.host.put(receiver/'idProduct','5679')
@@ -469,8 +735,68 @@ class WakeTests(unittest.TestCase):
         (self.host.sysfs/'bus/usb/devices'/extra.name).unlink()
         self.host.put(receiver/'idVendor','4444')
         self.assertIsNone(wake.reconnected_usb_gamepad(self.host,hub,snapshot))
-        wake.change_usb(self.host,self.uid,adapter['id'],'restore')
+        wake.change_usb(self.host,self.uid,hub_wake['id'],'restore')
         self.assertEqual(wake.read_text(hub/'power/wakeup'),'disabled')
+
+    def test_hub_receiver_keeps_one_configurable_row_in_standby(self):
+        hub = self.host.usb(2,value='enabled')
+        self.host.put(hub/'bDeviceClass','09')
+        receiver = self.host.usb('2.3',hub=hub,value=None)
+        self.host.put(receiver/'bDeviceClass','00')
+        control = self.host.input(receiver,1,'Wireless controller')
+        row = self.row('USB')
+        wake.change_controller_hub_wake(self.home,row,'disable')
+        wake.set_game_mode_permission(self.home,row['id'],row['usbReceiver'],False,hub_receiver=row)
+        self.host.inputs.remove(control)
+        prop, port, vendor, _, serial = self.host.ports[receiver]
+        standby = (prop,port,vendor,'4321',serial)
+        self.host.ports[receiver] = standby
+        self.host.put(receiver/'idProduct','4321')
+        with patch.dict(wake.OBSERVED,clear=True):
+            rows = self.rows()
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['id'],row['id'])
+        self.assertEqual(rows[0]['name'],'Wireless controller')
+        self.assertFalse(rows[0]['enabled'])
+        self.assertFalse(rows[0]['gameModeEnabled'])
+        self.assertEqual(rows[0]['hubWake']['hardwareId'],wake.device_key('usb',*standby))
+        wake.change_controller_hub_wake(self.home,rows[0],'enable')
+        self.assertTrue(self.row('USB')['enabled'])
+        self.assertFalse(self.row('USB')['gameModeEnabled'])
+        self.assertEqual(wake.read_text(hub/'power/wakeup'),'enabled')
+
+    def test_dedicated_hub_switch_controls_the_single_receiver_and_restores_hardware(self):
+        hub = self.host.usb(2,value='enabled')
+        self.host.put(hub/'bDeviceClass','09')
+        self.host.put(hub/'maxchild','1')
+        receiver = self.host.usb('2.1',hub=hub,value=None)
+        self.host.input(receiver,1,'Wireless controller')
+        row = self.row('USB')
+        self.assertFalse(row['hubWake']['shared'])
+        self.assertFalse(self.adapter_rows())
+
+        def privileged(argv):
+            index = argv.index('--usb')
+            hub_id, action = argv[index+1:index+3]
+            receiver_id = argv[argv.index('--controller')+1]
+            wake.change_usb(self.host,self.uid,hub_id,action,controller=receiver_id)
+            return subprocess.CompletedProcess(argv,0)
+
+        with patch.object(wake.subprocess,'run',side_effect=privileged) as runner:
+            with self.assertRaises(wake.PermissionNeeded):
+                wake.change_controller_hub_wake(self.home,row,'disable')
+            runner.assert_not_called()
+            wake.change_controller_hub_wake(self.home,row,'disable',interactive=True)
+        self.assertEqual(wake.read_text(hub/'power/wakeup'),'disabled')
+        row = self.row('USB')
+        self.assertTrue(row['gameModeEnabled'])
+        self.assertFalse(row['enabled'])
+        self.assertTrue(row['canRestore'])
+        self.assertFalse(wake.receiver_wake_enabled(wake.wake_monitor_settings(self.home),row['usbReceiver']))
+        with patch.object(wake.subprocess,'run',side_effect=privileged):
+            wake.change_controller_hub_wake(self.home,row,'restore',interactive=True)
+        self.assertEqual(wake.read_text(hub/'power/wakeup'),'enabled')
+        self.assertTrue(self.row('USB')['enabled'])
 
     def test_kernel_without_a_recorded_wake_irq_is_an_unknown_source(self):
         import errno
@@ -493,7 +819,8 @@ class WakeTests(unittest.TestCase):
         classic = self.host.bluetooth(a2, 1, appearance=0, allowed=True)
         self.host.objects[classic][wake.DEVICE]['Class'] = 0x0508
         self.host.bluetooth(a2, 2, appearance=0x03C1)
-        devices = self.rows()
+        self.assertEqual(sum(row['classification'] == wake.GENERIC for row in self.rows()),1)
+        devices = [row for row in self.rows() if row['classification'] == wake.CONTROLLER]
         self.assertEqual(len(devices), 2)
         self.assertEqual({d['state'] for d in devices}, {'Enabled', 'Disabled'})
         self.assertEqual(len({d['id'] for d in devices}), 2)
@@ -800,15 +1127,33 @@ class WakeTests(unittest.TestCase):
             self.assertTrue(self.host.bluez_value(path))
             with patch.object(manager,'wake_reader_available',return_value=True), \
                     patch.object(manager,'wake_switch_available',return_value=True), \
+                    patch.object(manager,'installed_backend_at_least',return_value=True), \
                     patch.object(manager,'_fresh_status',return_value='active'), \
                     patch.object(manager,'script_check',return_value={'code':0}) as service:
+                original = self.row('Bluetooth')['name']
+                manager.wake_device_action(key,'rename',name='  Living Room DS4  ')
+                self.assertEqual(self.row('Bluetooth')['name'],'Living Room DS4')
+                self.assertEqual(self.row('Bluetooth')['originalName'],original)
+                self.assertEqual(self.host.objects[path][wake.DEVICE]['Alias'],original)
+                with self.assertRaisesRegex(ValueError,'printable'):
+                    manager.wake_device_action(key,'rename',name='unsafe\nname')
+                manager.wake_device_action(key,'rename',name='')
+                self.assertEqual(self.row('Bluetooth')['name'],original)
+                manager.wake_device_action(key,'classify',name=wake.GENERIC)
+                self.assertEqual(self.row('Bluetooth')['classification'],wake.GENERIC)
+                self.assertFalse(wake.bluetooth_wake_peers(
+                    self.host,self.host.objects,self.host.inputs,wake.wake_monitor_settings(self.home)))
+                self.host.objects[path][wake.DEVICE]['Connected'] = False
+                self.assertTrue(self.row('Bluetooth')['manualClassification'])
+                manager.wake_device_action(key,'classify',name='Automatic')
+                self.assertEqual(self.row('Bluetooth')['classification'],wake.CONTROLLER)
                 manager.wake_device_action(key,'session',False)
                 self.assertFalse(self.row('Bluetooth')['gameModeEnabled'])
                 manager.wake_device_action(key,'test')
                 self.assertEqual(self.row('Bluetooth')['testStatus'],'pending')
                 self.assertFalse(wake.switch_on_wake_path(self.home).is_file())
                 service.assert_called_once_with(
-                    ['systemctl','--user','restart','bazzite-controller-gamepads.service'],8)
+                    ['systemctl','--user','restart','bcm-controller-gamepads.service'],8)
             self.host.deny_bluetooth = True
             with patch.object(manager, 'wake_terminal', return_value={'jobToken': 'stub'}) as launch:
                 self.assertEqual(manager.wake_change(key, 'disable'), {'jobToken': 'stub'})
@@ -822,6 +1167,17 @@ class WakeTests(unittest.TestCase):
                 launch.assert_not_called()
                 self.assertEqual(manager.wake_change(adapter['id'], 'enable', True), {'jobToken': 'stub'})
                 self.assertEqual(launch.call_args.args[0][-3:], ['--desktop-usb', adapter['id'], 'enable'])
+            hub = self.host.usb(4,value='enabled')
+            self.host.put(hub/'bDeviceClass','09')
+            receiver = self.host.usb('4.3',hub=hub,value=None)
+            self.host.input(receiver,1,'Wireless controller')
+            row = self.row('USB')
+            with patch.object(manager,'wake_terminal') as launch:
+                result = manager.wake_change(row['id'],'disable')
+                self.assertIn('Hardware wake remains enabled',result['message'])
+                launch.assert_not_called()
+            self.assertFalse(self.row('USB')['enabled'])
+            self.assertEqual(wake.read_text(hub/'power/wakeup'),'enabled')
 
     def test_full_uninstall_keeps_only_pending_wake_record_when_restore_fails(self):
         state = wake.state_file(self.home)
@@ -831,7 +1187,7 @@ class WakeTests(unittest.TestCase):
         settings.touch()
         with (patch.object(reset_tool,'admin_removals',return_value=[]),
               patch.object(reset_tool,'execute',return_value=True),
-              patch.object(reset_tool,'owned_decky_plugin',return_value=None),
+              patch.object(reset_tool.decky_installer,'plugin_removals',return_value=[]),
               patch.object(reset_tool,'remaining_managed_units',return_value=[]),
               patch.object(wake,'cleanup',side_effect=ValueError('Reconnect Bluetooth adapter'))):
             self.assertEqual(reset_tool.apply('complete', self.home, 'example'), 1)

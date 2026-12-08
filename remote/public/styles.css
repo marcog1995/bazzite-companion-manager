@@ -88,8 +88,11 @@ label.field {display:grid;gap:5px;font-weight:640;font-size:.88rem;min-width:0}
 .check {display:inline-flex;gap:8px;align-items:center;min-height:44px}
 input[type=checkbox] {width:20px;height:20px;accent-color:#7256db;margin:0}
 select,input:not([type=checkbox]),textarea {background:var(--subtle);border:1px solid var(--line);padding:9px 10px;border-radius:9px;min-height:44px;width:100%;min-width:0}
-#pc-picker {min-width:0;margin-inline-start:auto}
-#pc-picker select {width:min(34vw,250px);text-overflow:ellipsis}
+#search-actions {
+  margin-inline-start:auto;display:grid;place-items:center;flex:none;width:44px;height:44px;
+  color:var(--ink);background:var(--subtle);border:1px solid var(--line);border-radius:11px;
+}
+#search-actions:is(:hover,:focus-visible) {color:var(--accent);background:var(--accent-soft)}
 textarea {resize:vertical;min-height:130px}
 details {border:1px solid var(--line);border-radius:13px;background:var(--subtle);padding:12px}
 summary {font-weight:690;padding:4px 2px}
@@ -124,7 +127,6 @@ pre {margin:0;background:var(--subtle);padding:10px;border-radius:9px;max-height
   .grid,.three {grid-template-columns:1fr}
   .masthead {gap:6px}
   .brand {gap:5px;font-size:1rem}
-  #pc-picker select {width:min(31vw,250px)}
   .hero {border-radius:18px;padding:18px}
 }
 
@@ -183,22 +185,14 @@ body{touch-action:manipulation;touch-action:pan-x pan-y}input,select,textarea{fo
   background:none;color:#fff;cursor:grab;touch-action:none;user-select:none;-webkit-touch-callout:none;
 }
 #desktop-tools-tab:active {cursor:grabbing}
-#desktop-tools-tab:is(:hover,:focus-visible,:active,[aria-expanded=true]) span {background:#294568;border-color:#ddd}
 #desktop-tools-tab span {
-  display:grid;place-items:center;width:22px;height:34px;
-  border:1px solid #fff6;border-radius:10px;background:#111b2cba;box-shadow:0 2px 8px #0005;pointer-events:none;
+  display:grid;place-items:center;width:30px;height:30px;
+  border:1px solid #becbde7a;border-radius:10px;background:#141d2add;
+  box-shadow:0 2px 8px #0007;pointer-events:none;transition:background .12s,border-color .12s,scale .12s;
 }
-#desktop-tools-area[data-edge=left] #desktop-tools-tab span {justify-self:start}
-#desktop-tools-area[data-edge=right] #desktop-tools-tab span {justify-self:end}
-#desktop-tools-area:is([data-edge=top],[data-edge=bottom]) #desktop-tools-tab span {width:34px;height:22px}
-#desktop-tools-area[data-edge=top] #desktop-tools-tab span {align-self:start}
-#desktop-tools-area[data-edge=bottom] #desktop-tools-tab span {align-self:end}
-#desktop-tools-tab span::before {
-  content:"";width:8px;height:8px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg);
-}
-#desktop-tools-area[data-edge=right] #desktop-tools-tab span::before {transform:rotate(225deg)}
-#desktop-tools-area[data-edge=top] #desktop-tools-tab span::before {transform:rotate(135deg)}
-#desktop-tools-area[data-edge=bottom] #desktop-tools-tab span::before {transform:rotate(315deg)}
+#desktop-tools-tab .icon {width:17px;height:17px}
+#desktop-tools-tab:is(:hover,:focus-visible,[aria-expanded=true]) span {background:#294568;border-color:#dde9ff}
+#desktop-tools-tab:active span {background:#395783;border-color:white;scale:.9}
 .desktop-control-panel {
   background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px;
   box-shadow:0 8px 24px #0005;touch-action:pan-y;overscroll-behavior:contain;
@@ -225,7 +219,6 @@ body{touch-action:manipulation;touch-action:pan-x pan-y}input,select,textarea{fo
     border-radius:0;box-shadow:none;padding:17px 12px}
   .shell{padding-inline-start:var(--sidebar)}
   #content{max-width:1600px;padding-inline:clamp(24px,3vw,54px)}
-  #pc-picker select{width:240px}
   .display-workspace{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
   .display-workspace .layout-stage{max-height:56dvh}
 }

@@ -14,9 +14,14 @@ const requests = [];
 const wakeRequests = [];
 let cleanupRequest;
 let wakeGameMode = true;
+let wakeEnabled = true;
+let wakeGameModeResult = 'confirmed';
+let wakeAlias = '';
 let wakeTest = null;
 let delayInvitation = false;
 let failHostnamePreview = false;
+let certificateRunning = false;
+let certificateRequested = false;
 const remoteStates = {
   http:{enabled:true,configured:true,state:'Active',interface:'fixture',address:'http://192.168.10.2:8765/'},
   https:{enabled:true,configured:true,state:'Active',address:'https://fixture.duckdns.org:8766/'},
@@ -36,6 +41,7 @@ window.fetch = async (path, opts = {}) => {
     cleanupRequest = JSON.parse(opts.body);
     return Response.json({message:'Cleanup started.',jobToken:'fixture-job'});
   }
+  if (path === '/api/controller/wake/changes') return new Promise(() => {});
   if (operation === 'connection-tailscale' || operation === 'reconfigure-tailscale')
     return Response.json({jobToken:'tailnet-job'});
   if (path === '/api/install/job?token=tailnet-job')
@@ -48,29 +54,58 @@ window.fetch = async (path, opts = {}) => {
     return Response.json({adapters:[{id:'profile-fixture',interface:'Ethernet fixture',
       mac:'02:00:00:00:00:01',state:'System default',canEnable:true}],diagnostics:[]});
   }
-  if (path === '/api/controller/wake') return Response.json({
+  if (path === '/api/controller/wake') {
+    if (opts.body) {
+      const body = JSON.parse(opts.body);
+      wakeRequests.push(body);
+      wakeEnabled = body.action === 'enable';
+      return Response.json({message:'Wake setting saved.'});
+    }
+    return Response.json({
     sessionSwitch:{enabled:true,available:true,canTest:true},
     sleep:{states:['mem'],modes:['deep'],active:'deep'},diagnostics:[],packages:[],
-    adapters:[{id:'hub-fixture',name:'USB hub fixture',state:'Enabled',location:'1-2.4',diagnostic:'Shared hub'}],
-    devices:[{id:'usb-fixture',name:'GameSir Nova Lite',state:'Via USB hub',connection:'USB',location:'1-2.4.3',
-      present:true,names:[],diagnostic:'Wake is available through the shared USB hub.',hub:'hub-fixture',
-      canTest:true,wakeVerified:wakeTest==='verified',lastWake:{observed:1796580000,gameMode:'confirmed'},
-      gameModeEnabled:wakeGameMode,testStatus:wakeTest}]
+    adapters:[],
+    devices:[{id:'usb-fixture',name:'Fixture wireless controller',state:wakeEnabled?'Via USB hub':'Disabled for this controller',connection:'USB',location:'1-2.4.3',
+      present:true,classification:'Controller',names:[],enabled:wakeEnabled,canToggle:true,
+      diagnostic:wakeEnabled?'Wake uses the shared USB hub.':'The hub may still wake the PC, but BCM ignores this receiver.',
+      hubWake:{id:'hub-fixture',name:'USB hub fixture',location:'1-2.4',enabled:true,shared:true,canChange:true},
+      canTest:wakeEnabled,wakeVerified:wakeTest==='verified',lastWake:{observed:1796580000,gameMode:wakeGameModeResult},
+      gameModeEnabled:wakeGameMode,testStatus:wakeTest},
+      {id:'bt-fixture',name:wakeAlias||'Wireless Controller',originalName:'Wireless Controller',alias:wakeAlias,
+        state:'Enabled',connection:'Bluetooth',present:true,names:[],canTest:true,gameModeEnabled:true,
+        classification:'Controller'},
+      {id:'generic-fixture',name:'Fixture keyboard',state:'Disabled',connection:'USB',present:true,names:[],
+        classification:'Generic Device',canClassify:true},
+      {id:'unknown-fixture',name:'Fixture receiver',state:'Disabled',connection:'USB',present:true,names:[],
+        classification:'Unclassified',canClassify:true}]
   });
+  }
   if (path === '/api/controller/wake/device') {
     const body = JSON.parse(opts.body);
     wakeRequests.push(body);
     if (body.action === 'session') wakeGameMode = body.enabled;
     if (body.action === 'test') wakeTest = 'pending';
+    if (body.action === 'rename') wakeAlias = body.name;
     return Response.json({message:'Wake setting saved.'});
   }
   if (path === '/api/state') return Response.json({
-    installed:{core:true,controllers:true}, components:{'bsm-remote':true},
-    application:{installed:true}, interfaces:{'bsm-remote':'Running'},
+    installed:{core:true,controllers:true}, components:{'bcm-remote':true},
+    application:{installed:true}, interfaces:{'bcm-remote':'Running'},
     services:{managed:[],dependencies:[]}, dependencies:{}});
   if (path === '/api/lan/remote/hostname') {
     if (failHostnamePreview) return Response.json({}, {status:500});
     return managerFetch(path, opts);
+  }
+  if (operation === 'provision') {
+    certificateRequested = certificateRunning = true;
+    return Response.json({operation:'fixture-certificate',running:true,timeout:540,message:'Contacting Let’s Encrypt…',
+      output:'Contacting Let’s Encrypt…'});
+  }
+  if (path === '/api/lan/remote/setup') {
+    if (!certificateRequested) return Response.json({});
+    return Response.json({operation:'fixture-certificate',running:certificateRunning,success:false,timeout:540,
+      message:certificateRunning?'Waiting for DNS propagation…':'The certificate request timed out.',
+      output:certificateRunning?'Waiting for DNS propagation…':'Waiting for DNS propagation…\\nThe certificate request timed out.'});
   }
   if (operation === 'invite') {
     if (delayInvitation) await new Promise(resolve => setTimeout(resolve,300));
@@ -142,7 +177,7 @@ def exercise(html, origin, width):
         "return document.querySelector('#overviewRemoteConnections').textContent"))
     assert run("return document.querySelectorAll('#overviewRemoteConnections .chip').length") == '3'
     assert run("return !document.querySelector('#installRemoteConnections') && !document.querySelector('#overview [data-goto=screens]')") == 'true'
-    open_remote = "document.querySelector('[data-tab=bsm-remote]').click();return true;"
+    open_remote = "document.querySelector('[data-tab=bcm-remote]').click();return true;"
     leave = "document.querySelector('[data-tab=overview]').click();return true;"
     run(open_remote)
     wait_for(lambda: run("return document.querySelector('#remoteInvite').disabled") == 'false')
@@ -177,7 +212,7 @@ def exercise(html, origin, width):
     wait_for(lambda: run("return document.querySelector('#remoteDesktopStop').disabled") == 'true')
     assert run("return requests.includes('desktop-stop')") == 'true'
     assert run("return document.querySelector('#operationResult').parentElement.tagName") == 'MAIN'
-    assert run("return document.querySelector('#bsm-remote').classList.contains('visible')") == 'true'
+    assert run("return document.querySelector('#bcm-remote').classList.contains('visible')") == 'true'
 
     run("""
       await refreshRemote();
@@ -189,9 +224,12 @@ def exercise(html, origin, width):
     assert run("return document.querySelector('#remoteDesktopSetup').textContent") == 'Configuring…'
     assert run("return document.querySelector('#remoteDesktopSetup').disabled") == 'true'
     assert run("return requests.filter(item=>item==='desktop-configure').length") == '1'
+    run("document.querySelector('#operationClose').click();return true;")
+    assert run("return document.querySelector('#operationResult').hidden") == 'true'
     run("finishDesktopCheck();return true;")
     wait_for(lambda: run("return document.querySelector('#remoteDesktopStatus').textContent") == 'Sunshine screen capture was denied.')
     assert run("return !document.querySelector('#remoteDesktopSetup').disabled") == 'true'
+    assert run("return document.querySelector('#operationResult').hidden") == 'true'
     assert run("return !document.querySelector('#remotePairDevice').open") == 'true'
     run("desktopFailure=false;document.querySelector('#remoteDesktopSetup').click();finishDesktopCheck();return true;")
     wait_for(lambda: 'enable Desktop access for your paired device' in run(
@@ -211,6 +249,19 @@ def exercise(html, origin, width):
     run("document.querySelector('#remoteAgreement').click();document.querySelector('#remoteAgreementLink').click();return true;")
     assert run("return document.querySelector('#remoteProvision').disabled") == 'false'
     assert run("return requests.includes('/api/lan/remote/agreement')") == 'true'
+    run("""
+      document.querySelector('#remoteDnsToken').value = 'fixture-token-not-in-operation-log';
+      document.querySelector('#remoteDnsToken').dispatchEvent(new Event('input'));
+      document.querySelector('#remoteProvision').click();
+      return true;
+    """)
+    wait_for(lambda: 'Waiting for DNS propagation' in run("return document.querySelector('#operationLog').textContent"))
+    assert run("return document.querySelector('#remoteProvision').disabled") == 'true'
+    run("certificateRunning=false;return true;")
+    wait_for(lambda: 'timed out' in run("return document.querySelector('#remoteProvisionStatus').textContent"))
+    assert 'fixture-token' not in run("return document.querySelector('#operationLog').textContent")
+    run("document.querySelector('#remoteAgreement').click();return true;")
+    assert run("return !document.querySelector('#remoteProvision').disabled") == 'true'
     run("""
       const provider = document.querySelector('#remoteProvider');
       const domain = document.querySelector('#remoteDnsName');
@@ -265,14 +316,43 @@ def exercise(html, origin, width):
       return true;
     """)
     wait_for(lambda: 'Via USB hub' in run("return document.querySelector('#wakeDevices').textContent"))
+    assert 'USB hub · USB hub fixture · 1-2.4' in run("return document.querySelector('#wakeControllerRows').innerText")
+    assert run("return !document.querySelector('#wakeOtherDevices').open") == 'true'
+    assert 'Fixture keyboard' not in run("return document.querySelector('#wakeDevices').innerText")
+    run("document.querySelector('#wakeOtherDevices summary').click();return true;")
+    other = run("return document.querySelector('#wakeOtherDevices').innerText")
+    assert all(label in other for label in ('Fixture keyboard','Fixture receiver','Disabled'))
+    assert run("return document.querySelectorAll('#wakeOtherDevices [data-wake-toggle],#wakeOtherDevices [data-wake-session]').length") == '0'
     run("document.querySelector('[data-wake-session]').click();return true;")
     wait_for(lambda: run("return wakeRequests.length === 1 && !document.querySelector('[data-wake-session]').checked") == 'true')
+    assert 'Via USB hub' in run("return document.querySelector('#wakeControllerRows').innerText")
     assert run("return wakeRequests[0].id === 'usb-fixture' && wakeRequests[0].enabled === false") == 'true'
+    assert run("return document.querySelector('#wakeAdapters').hidden && !document.querySelector('[data-adapter-enable]')") == 'true'
+    run("document.querySelector('[data-wake-toggle=usb-fixture]').click();return true;")
+    wait_for(lambda: 'Disabled for this controller' in run("return document.querySelector('#wakeControllerRows').innerText"))
+    assert run("return wakeRequests[1].id === 'usb-fixture' && wakeRequests[1].action === 'disable'") == 'true'
+    assert 'hub may still wake the PC' in run("return document.querySelector('#wakeControllerRows').innerText")
+    run("document.querySelector('[data-wake-toggle=usb-fixture]').click();return true;")
+    wait_for(lambda: run("return document.querySelector('[data-wake-toggle=usb-fixture]').checked") == 'true')
+    assert run("return !document.querySelector('[data-wake-session=usb-fixture]').checked") == 'true'
     run("document.querySelector('[data-wake-test]').click();return true;")
     wait_for(lambda: 'Test ready' in run("return document.querySelector('#wakeDevices').textContent"))
-    assert run("return wakeRequests[1].action") == 'test'
+    assert run("return document.querySelector('#wakeOtherDevices').open") == 'true'
+    assert run("return wakeRequests[3].action") == 'test'
     run("wakeTest='verified';document.querySelector('#wakeRefresh').click();return true;")
     wait_for(lambda: 'Game Mode confirmed' in run("return document.querySelector('#wakeDevices').textContent"))
+    run("wakeGameModeResult='returned';document.querySelector('#wakeRefresh').click();return true;")
+    wait_for(lambda: 'Returned to Desktop Mode during startup' in run(
+        "return document.querySelector('#wakeDevices').textContent"))
+    run("""
+      window.prompt = () => 'Living Room DS4';
+      document.querySelector('[data-wake-rename="bt-fixture"]').click();
+      return true;
+    """)
+    wait_for(lambda: 'Living Room DS4' in run("return document.querySelector('#wakeDevices').textContent"))
+    assert run("return !!document.querySelector('[data-wake-reconnect]')") == 'false'
+    run("document.querySelector('#operationClose').click();return true;")
+    assert run("return document.querySelector('#operationResult').hidden") == 'true'
     run("""
       document.querySelector('#overviewReset').click();
       document.querySelector('#completeCleanupPreview').click();

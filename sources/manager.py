@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bazzite Shortcuts Manager: local-only user interface to the bundled installers.
+"""Bazzite Companion Manager: local-only user interface to the bundled installers.
 Localhost-only desktop API; explicit installation runs in a visible Konsole window.
 """
 from __future__ import annotations
@@ -16,6 +16,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
+import bcm_paths
 import re
 import secrets
 import shlex
@@ -38,11 +40,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 APP_VERSION = release_manager.VERSION
+APP_VERSION_LABEL = release_manager.VERSION_LABEL
 HOME = Path.home()
-BIN = HOME / '.local/share/bazzite-shortcuts-manager/bin'
-CUSTOM_BIN = HOME / '.local/share/bazzite-shortcuts-manager/actions'
-CONF = HOME / '.config/bazzite-shortcuts-manager'
-UNIVERSAL_CONF = HOME / '.config/bazzite-shortcuts-manager/controllers'
+BIN = bcm_paths.data_dir(HOME)/'bin'
+CUSTOM_BIN = bcm_paths.data_dir(HOME)/'actions'
+CONF = bcm_paths.config_dir(HOME)
+UNIVERSAL_CONF = bcm_paths.config_dir(HOME)/'controllers'
 CONFIG_KEYS = set('ABCDEFGHIJKLMNOPQRSTUVWXYZ') | {f'F{i}' for i in range(1, 13)}
 CONFIG_MODS = {'CTRL', 'ALT', 'SHIFT'}
 HOTKEY_DEFAULT = {'version':2, 'bindings':[
@@ -61,7 +64,7 @@ HOST_USER_UNITS = (
     'plasma-kwin_wayland.service', 'plasma-kwin_x11.service',
 )
 SYSTEM_UNITS = frozenset((*HOST_SYSTEM_UNITS, *MANAGED_SYSTEM_UNITS))
-BASE = Path(__file__).resolve().parent / 'Bazzite-Complete'
+BASE = Path(__file__).resolve().parent / 'BCM-Components'
 
 
 def script_check(args, timeout=12):
@@ -139,23 +142,23 @@ def installed_core_version():
 
 def installed_universal():
     return ((BIN/'steam_hid.py').is_file() and
-            (BIN/'bazzite-controller-gamepads.py').is_file() and
+            (BIN/'bcm-controller-gamepads.py').is_file() and
             (UNIVERSAL_CONF/'generic.json').is_file())
 
 
-COMPONENTS = ('ssh','clipboard','audio','displays','session','steam','power','system','bsm-remote','remote-desktop','keyboard','display-manager','decky')
+COMPONENTS = ('ssh','clipboard','audio','displays','session','steam','power','system','bcm-remote','remote-desktop','keyboard','display-manager','decky')
 AUDIO_ACTIONS = ('cycle-output','volume-up','volume-down','volume-mute','microphone-cycle','microphone-mute','media-play-pause','media-next','media-previous')
 OPTIONAL_ACTIONS = tuple('audio:'+a for a in AUDIO_ACTIONS)
-CORE_INSTALLER = BASE/'Bazzite-Toolkit/install-components.py'
+CORE_INSTALLER = BASE/'BCM-Toolkit/install-components.py'
 DECKY_INSTALLER = Path(__file__).resolve().parent/'decky_installer.py'
 SELECTIVE_UNINSTALLER = Path(__file__).resolve().parent/'selective_uninstall.py'
 SERVICE_MAINTENANCE = Path(__file__).resolve().parent/'service_maintenance.py'
 WAKE_HELPER = Path(__file__).resolve().with_name('wake_on_controller.py')
 LAN_WAKE_HELPER = WAKE_HELPER.with_name('wake_on_lan.py')
-DECKY_PATH = HOME/'homebrew/plugins/BazziteShortcutsManager'
+DECKY_PATH = HOME/'homebrew/plugins/BazziteCompanionManager'
 
 def display_manager_installed():
-    # The sudo privileges of this account can come from outside BSM.
+    # The sudo privileges of this account can come from outside BCM.
     marker=CONF/'display-manager-installed.json'
     return marker.is_file() and not marker.is_symlink()
 
@@ -166,19 +169,25 @@ def _detect_lan_ip():
     return network['address'] if network else ''
 
 
-def connections_backend_ready():
-    metadata = HOME/'.local/share/bazzite-shortcuts-manager/backend/release.json'
+def installed_backend_at_least(minimum):
+    metadata = bcm_paths.data_dir(HOME)/'backend/release.json'
     try:
-        version = json.loads(metadata.read_text(encoding='utf-8'))['version']
-        return release_manager.version_tuple(version) >= (1, 8, 0)
+        info = json.loads(metadata.read_text(encoding='utf-8'))
+        release_manager.release_channel(info)
+        return release_manager.version_tuple(info['version']) >= minimum
     except (OSError,ValueError,TypeError,KeyError):
         return False
+
+
+def connections_backend_ready():
+    return installed_backend_at_least((1, 0, 0))
+
 
 
 def require_connections_backend():
     import remote_access as access
     if not access.addon_installed():
-        raise ValueError('Install BSM Remote under Optional interfaces first.')
+        raise ValueError('Install BCM Remote under Optional interfaces first.')
     if not connections_backend_ready():
         raise ValueError('Update the installed Manager from Install & updates to manage connections.')
 
@@ -204,7 +213,7 @@ def connection_statuses(entries=None, tailscale=None):
         if kind == 'tailscale':
             tailscale = remote_tailscale.status(config) if tailscale is None else tailscale
             message = tailscale['message']
-            if endpoint and not access.direct_tailscale(config) and tailscale['serving']:
+            if endpoint and tailscale['serving']:
                 certificate = 'Managed by Tailscale Serve'
         if kind == 'https' and endpoint:
             renewal = 'Automatic renewal' if config.get('acmeProvider') else 'Provided certificate'
@@ -217,7 +226,7 @@ def connection_statuses(entries=None, tailscale=None):
                 state = 'Stopping'
             elif backend != 'active' or not endpoint:
                 state, message = 'Unavailable', 'The shared backend or configured network is unavailable.'
-            elif kind == 'tailscale' and not access.direct_tailscale(config) and not (
+            elif kind == 'tailscale' and not (
                     tailscale['ready'] and tailscale['serving'] and
                     urlparse(endpoint).hostname == tailscale['domain']):
                 state = 'Unavailable'
@@ -234,26 +243,23 @@ def connection_statuses(entries=None, tailscale=None):
                     certificate = 'Certificate verification failed'
                 except (OSError,ValueError,TypeError,KeyError,HTTPException):
                     state, message = 'Unavailable', 'The configured address did not respond on this PC.'
-        legacy = kind == 'tailscale' and access.direct_tailscale(config)
-        if legacy:
-            message = 'This connection uses a previous certificate. Switch to Tailscale Serve to complete migration.'
         routes[kind] = {'enabled':enabled,'configured':bool(endpoint),'state':state,
                         'address':config.get('app',''),'interface':config.get('interface',''),'certificate':certificate,
-                        'message':message,'legacy':legacy}
+                        'message':message}
     return {'status':routes,'backend':backend,'installed':installed,'compatible':compatible,'tailscale':tailscale}
 
 
 def interface_states(tailscale=None):
     import remote_access as access
     if not access.addon_installed():
-        return {'bsm-remote':'Not installed'}
+        return {'bcm-remote':'Not installed'}
     try:
         enabled = any(config.get('enabled') for config in access.connections().values())
         backend = _fresh_status(access.UNIT,user=True)
-        return {'bsm-remote':('Disabled' if not enabled else 'Running' if backend == 'active'
+        return {'bcm-remote':('Disabled' if not enabled else 'Running' if backend == 'active'
                               else 'Starting' if backend == 'activating' else 'Unavailable')}
     except (OSError,ValueError,TypeError,KeyError):
-        return {'bsm-remote':'Error'}
+        return {'bcm-remote':'Error'}
 
 
 def apply_remote_config(config, *, verify_https=False):
@@ -264,17 +270,23 @@ def apply_remote_config(config, *, verify_https=False):
     if config.get('enabled'):
         for other, saved in entries.items():
             if other != kind and saved.get('enabled') and saved.get('endpoint') and access.listener(saved) == access.listener(config):
-                raise ValueError('Two BSM Remote connections cannot listen on the same address and port.')
+                raise ValueError('Two BCM Remote connections cannot listen on the same address and port.')
     access.save_connections({**entries,kind:config})
     try:
         if _fresh_status(access.UNIT,user=True) != 'active':
             result = script_check(['systemctl','--user','enable','--now',access.UNIT],12)
             if result['code']:
-                raise ValueError('Could not start the shared BSM Remote backend.')
+                raise ValueError('Could not start the shared BCM Remote backend.')
         if verify_https:
             verify_remote_https(config)
     except Exception:
-        access.save_connections(entries)
+        current = access.connections()
+        if current.get(kind) == config:
+            if kind in entries:
+                current[kind] = entries[kind]
+            else:
+                current.pop(kind,None)
+            access.save_connections(current)
         raise
     old = entries.get(kind,{})
     if old.get('endpoint') != config.get('endpoint') or not config.get('enabled'):
@@ -298,11 +310,10 @@ def change_remote_https(data, *, enabled, acme_provider=None):
     return apply_remote_config(config,verify_https=True)
 
 
-def apply_tailscale_connection(*, interactive=False, reconfigure=False):
+def apply_tailscale_connection(*, interactive=False):
     import remote_access as access
     import remote_tailscale
     old = access.connection('tailscale')
-    removed = reconfigure and remote_tailscale.remove(old,interactive=interactive)
     created = False
     try:
         config, created = remote_tailscale.configuration(old,interactive=interactive)
@@ -310,37 +321,23 @@ def apply_tailscale_connection(*, interactive=False, reconfigure=False):
     except Exception:
         if created:
             remote_tailscale.remove(config,interactive=interactive)
-        if removed and old.get('enabled'):
-            remote_tailscale.configuration(old,interactive=interactive)
         raise
-    if access.direct_tailscale(old):
-        # The previous Manager copied its native certificate to this exact private path.
-        host = urlparse(old.get('endpoint','')).hostname
-        if remote_tailscale.ts_hostname(host):
-            saved = access.ROOT/'remote-tailscale'/host/'server.pem'
-            if (old.get('certificate') == str(saved) == old.get('key')
-                    and not any(parent.is_symlink() for parent in (saved,saved.parent,saved.parent.parent))):
-                try:
-                    saved.unlink(missing_ok=True)
-                except OSError:
-                    print('Could not remove the previous BSM certificate copy.',flush=True)
     return config
 
 
-def configure_tailscale(*, migrate=False, reconfigure=False):
+def configure_tailscale(*, reconfigure=False):
     import remote_access as access
     import remote_tailscale
     require_connections_backend()
-    if migrate:
-        saved = access.connection('tailscale')
-        if not saved.get('enabled') or not access.direct_tailscale(saved):
-            return
-    else:
-        remote_tailscale.enable_service()
-        remote_tailscale.enable_https()
+    if reconfigure:
+        with release_manager.installation_lock():
+            saved = access.connection('tailscale')
+            remote_tailscale.prepare_reauthentication(saved,lambda: apply_remote_config({**saved,'enabled':False}))
+    remote_tailscale.enable_service(sign_in=reconfigure)
+    remote_tailscale.enable_https()
     with release_manager.installation_lock():
-        config = apply_tailscale_connection(interactive=True,reconfigure=reconfigure)
-    print('BSM Remote is available at '+config['app'],flush=True)
+        config = apply_tailscale_connection(interactive=True)
+    print('BCM Remote is available at '+config['app'],flush=True)
 
 
 def select_remote_connection(operation, interface='', *, interactive=False):
@@ -357,7 +354,7 @@ def select_remote_connection(operation, interface='', *, interactive=False):
                 try:
                     remote_tailscale.remove(old,interactive=interactive)
                 except ValueError as error:
-                    raise ValueError(f'Tailscale access is disabled in BSM Remote. Its Serve route could not be removed: {error}') from None
+                    raise ValueError(f'Tailscale access is disabled in BCM Remote. Its Serve route could not be removed: {error}') from None
             return disabled
         if operation == 'connection-http':
             old = access.connection('http')
@@ -371,7 +368,7 @@ def select_remote_connection(operation, interface='', *, interactive=False):
                 raise ValueError('Configure Local HTTPS first.')
             access.tls_context(saved)
             return apply_remote_config({**saved,'enabled':True},verify_https=True)
-        raise ValueError('Choose a BSM Remote connection.')
+        raise ValueError('Choose a BCM Remote connection.')
 
 
 def verify_remote_https(config):
@@ -387,7 +384,7 @@ def verify_remote_https(config):
             pass
         time.sleep(.25)
     if tail:
-        raise ValueError('Tailscale Serve did not deliver the BSM Remote listener over trusted HTTPS.')
+        raise ValueError('Tailscale Serve did not deliver the BCM Remote listener over trusted HTTPS.')
     raise ValueError('The Local HTTPS listener did not respond with a trusted certificate. Check the address and port.')
 
 
@@ -438,12 +435,16 @@ def start_remote_setup(data):
     with _REMOTE_SETUP_LOCK:
         if _REMOTE_SETUP.get('running'):
             raise ValueError('HTTPS setup is already running.')
-        _REMOTE_SETUP.update(running=True,success=False,message='Checking the local DNS address…')
+        first = 'Checking the local DNS address…'
+        _REMOTE_SETUP.update(running=True,success=False,message=first,output=first,
+                             operation=secrets.token_urlsafe(12),timeout=remote_acme.SETUP_STATUS_TIMEOUT)
 
     def complete():
         def progress(message):
             with _REMOTE_SETUP_LOCK:
-                _REMOTE_SETUP['message']=message
+                if _REMOTE_SETUP['message'] != message:
+                    _REMOTE_SETUP['message']=message
+                    _REMOTE_SETUP['output']+='\n'+message
         try:
             with release_manager.installation_lock():
                 network = None
@@ -453,9 +454,9 @@ def start_remote_setup(data):
                         raise ValueError('Choose an active Ethernet or Wi-Fi interface with a private IPv4 address.')
                     bind = network['address']
                     progress('Publishing this PC’s private IPv4 address through the DNS provider…')
-                    remote_acme.publish_lan_address(provider,hostname,bind,token)
+                    remote_acme.configure_dns(provider,hostname,bind,token,progress)
                 else:
-                    bind=remote_acme.local_address(hostname)
+                    bind=remote_acme.resolve_address(hostname)
                 pem=remote_acme.provision(provider,hostname,token,progress=progress)
                 progress('Enabling HTTPS and checking the connection…')
                 enable_remote_certificate(provider,hostname,bind,pem,network)
@@ -466,6 +467,7 @@ def start_remote_setup(data):
         except Exception:
             result={'success':False,'message':'HTTPS setup could not finish. Check the local certificate files and LAN service, then retry.'}
         with _REMOTE_SETUP_LOCK:
+            _REMOTE_SETUP['output']+='\n'+result['message']
             _REMOTE_SETUP.update(running=False,**result)
 
     threading.Thread(target=complete,daemon=True).start()
@@ -481,7 +483,7 @@ def decky_plugin_installed():
         return False
     try:
         info=json.loads(path.read_text(encoding='utf-8'))
-        return isinstance(info,dict) and info.get('name')=='BazziteShortcutsManager'
+        return isinstance(info,dict) and info.get('name')==bcm_paths.NAME
     except (ValueError, OSError):
         return False
 
@@ -502,7 +504,7 @@ def installed_components():
       'display-manager': display_manager_installed(),
       'system': (BIN/'system-control').is_file(),
       'decky': decky_plugin_installed(),
-      'bsm-remote': remote_access.addon_installed(),
+      'bcm-remote': remote_access.addon_installed(),
       'remote-desktop': remote_desktop.selected(),
     }
 
@@ -531,16 +533,16 @@ def selectable_actions():
                   if t.get('aliases') and visible_target(t['target'],t.get('category'),available))
 
 def response_state():
-    path=Path('/usr/local/libexec/bazzite-shortcuts-manager/keyboard_hotkeys.py')
+    path=Path('/usr/local/libexec/bazzite-companion-manager/keyboard_hotkeys.py')
     hotkey_ready = path.exists() and 'CONFIGURABLE_HOTKEYS' in path.read_text(errors='replace')
     app_state=release_manager.launcher_state()
     core_ver=installed_core_version()
-    source_pyz=os.environ.get('BSM_SOURCE_PYZ','')
+    source_pyz=os.environ.get('BCM_SOURCE_PYZ','')
     can_self_update=bool(source_pyz and Path(source_pyz).is_file())
     has_install=bool(installed_core() or app_state.get('installed'))
     needs_self_update=bool(can_self_update and has_install and (
         app_state.get('version')!=APP_VERSION or (installed_core() and core_ver!=APP_VERSION)))
-    return {'version':APP_VERSION,'application':app_state,
+    return {'version':APP_VERSION,'versionLabel':APP_VERSION_LABEL,'application':app_state,
             'installedCoreVersion':core_ver,
             'canSelfUpdate':can_self_update,
             'needsSelfUpdate':needs_self_update,
@@ -557,7 +559,7 @@ def response_state():
 
 
 def load_py(name, location):
-    src=BASE/'Bazzite-Toolkit/bin'/location
+    src=BASE/'BCM-Toolkit/bin'/location
     spec=importlib.util.spec_from_file_location(name,str(src))
     mod=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -567,7 +569,7 @@ def load_py(name, location):
 
 SCREENS = load_py('bazzite_screen_profiles', 'display_profiles.py')
 DISPLAY_AUDIO = load_py('bazzite_display_audio', 'display_audio.py')
-ALIASES = load_py('bazzite_action_registry', 'bsm_action_registry.py')
+ALIASES = load_py('bazzite_action_registry', 'bcm_action_registry.py')
 CONTROLLER = load_py('bazzite_controller_configurator','controller_configurator.py')
 STEAM_ACTIONS = load_py('bazzite_steam_actions', 'steam-actions.py')
 
@@ -635,7 +637,7 @@ def controller_config_lock():
             yield
             return
         runtime=release_manager.runtime_dir()
-        with (runtime/'bsm-controller.lock').open('a') as lock:
+        with (runtime/'bcm-controller.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
             _CONTROLLER_LOCK_STATE.held=True
             try:
@@ -656,7 +658,7 @@ def get_screens():
     f=CONF/'displays.json'
     from_default=not f.exists()
     if from_default:
-        f=BASE/'Bazzite-Toolkit/config/displays.json'
+        f=BASE/'BCM-Toolkit/config/displays.json'
     data=json.loads(f.read_text(encoding='utf-8'))
     SCREENS.validate(data)
     changes=[]
@@ -708,13 +710,13 @@ def save_screens(data, baseline=None):
 
 # Desktop configuration archives contain only settings, never executable paths,
 # LAN credentials, passwords, session tokens or arbitrary commands.
-PROFILE_FORMAT = 'bazzite-shortcuts-manager-profile'
+PROFILE_FORMAT = 'bazzite-companion-manager-profile'
 PROFILE_SCHEMA = 1
 PROFILE_KINDS = ('displays', 'controllers', 'keyboard')
 CONTROLLER_KINDS = ('steam', 'dualsense', 'dualshock4', 'xbox')
 
 # Presentation preference only. Never reorder saved bindings or alter reader
-# configuration; one setting is shared by KDE, BSM Remote, Decky and PDF.
+# configuration; one setting is shared by KDE, BCM Remote, Decky and PDF.
 PREFERRED_CONTROLLER_FILE = CONF/'preferences.json'
 CONTROLLER_LABELS = {'steam':'Steam Controller','dualsense':'DualSense',
                      'dualshock4':'DualShock 4','xbox':'Xbox'}
@@ -729,76 +731,6 @@ def preferred_controller():
         return kind if kind in CONTROLLER_KINDS else 'steam'
     except (OSError,ValueError,TypeError):
         return 'steam'
-
-
-def connected_controller_kinds(host=None, udev=Path('/run/udev/data')):
-    """Probe the same HID and evdev families as the installed shortcut readers."""
-    host = host or wake_on_controller.Host()
-    def reader(kind):
-        path = controller_path(kind)[3]
-        if path.is_symlink() or not path.is_file():
-            return None
-        spec = importlib.util.spec_from_file_location('bsm_'+kind+'_reader',path)
-        module = importlib.util.module_from_spec(spec)
-        directory = str(path.parent)
-        sys.path.insert(0,directory)
-        try:
-            spec.loader.exec_module(module)
-        finally:
-            sys.path.remove(directory)
-        return module
-
-    def initialized(nodes):
-        times = []
-        for node in nodes:
-            try:
-                identifier = (node/'dev').read_text().strip()
-                if not re.fullmatch(r'\d+:\d+',identifier):
-                    continue
-                text = (udev/('c'+identifier)).read_text()
-                if match := re.search(r'^I:([0-9]+)$',text,re.M):
-                    times.append(int(match[1]))
-            except (OSError,ValueError):
-                continue
-        return min(times,default=float('inf'))
-
-    detected = []
-    try:
-        steam = reader('steam')
-        if steam:
-            for item in steam.device_info():
-                link = host.sysfs/'class/hidraw'/Path(item['node']).name
-                if host.resolved_device(link):
-                    detected.append((initialized([link]),'steam'))
-        gamepads = reader('xbox')
-        if gamepads:
-            for path in host.gamepad_inputs():
-                if 'virtual' in path.parts:
-                    continue
-                try:
-                    name = (path/'name').read_text().strip()
-                except OSError:
-                    continue
-                vendor = gamepads._read_hex(path/'id/vendor')
-                product = gamepads._read_hex(path/'id/product')
-                try:
-                    driver = (path/'device/driver').resolve(strict=True).name
-                except OSError:
-                    driver = None
-                kind = gamepads.identify(name,vendor,product,driver)
-                if kind and not gamepads.is_steam_input_virtual_xbox(
-                        {'profile':kind,'vendor':vendor,'product':product}):
-                    detected.append((initialized(path.glob('event*')),kind))
-    except (OSError,ValueError,ImportError):
-        pass
-    return list(dict.fromkeys(kind for _,kind in sorted(
-        detected,key=lambda entry:(entry[0],CONTROLLER_KINDS.index(entry[1])))))
-
-
-def initial_controller():
-    connected = connected_controller_kinds()
-    return connected[0] if connected else preferred_controller()
-
 
 
 def controller_order():
@@ -1018,11 +950,11 @@ def apply_screen(name, confirmed):
 
 def controller_path(which):
     if which=='steam':
-        return (UNIVERSAL_CONF/'steam.json', BASE/'Bazzite-Controller-Shortcuts/src/steam.json',
-                'bazzite-controller-steam.service', BIN/'steam_hid.py')
+        return (UNIVERSAL_CONF/'steam.json', BASE/'BCM-Controller-Shortcuts/src/steam.json',
+                bcm_paths.STEAM_UNIT, BIN/'steam_hid.py')
     if which in ('dualsense','dualshock4','xbox'):
-        return (UNIVERSAL_CONF/'generic.json', BASE/'Bazzite-Controller-Shortcuts/src/generic.json',
-                'bazzite-controller-gamepads.service', BIN/'bazzite-controller-gamepads.py')
+        return (UNIVERSAL_CONF/'generic.json', BASE/'BCM-Controller-Shortcuts/src/generic.json',
+                bcm_paths.GAMEPAD_UNIT, BIN/'bcm-controller-gamepads.py')
     raise ValueError('Unknown controller')
 
 
@@ -1144,7 +1076,7 @@ def import_custom_action(slug,filename,content_b64,args=None,category='custom'):
     if len(data['actions'])>=64:raise ValueError('Maximum 64 custom actions')
     ALIASES.validate_aliases(actions={'actions':{**data['actions'],'user-'+slug:{'script':filename,'args':args,'category':category}}})
     new_alias=ALIASES.short_name(slug)
-    if filename in ALIASES.validate_aliases(actions={'actions':{**data['actions'],'user-'+slug:{'script':filename,'args':args,'category':category}}}) or filename in ('bsm-action','bsm_action_registry.py'):
+    if filename in ALIASES.validate_aliases(actions={'actions':{**data['actions'],'user-'+slug:{'script':filename,'args':args,'category':category}}}) or filename in ('bcm-action','bcm_action_registry.py'):
         raise ValueError('Script filename conflicts with an internal SSH command; choose a different filename')
     if CUSTOM_BIN.is_symlink():raise ValueError('Custom actions directory must not be a symlink')
     CUSTOM_BIN.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -1264,7 +1196,7 @@ def action_command(name):
     if name.startswith('target:'):
         if name not in aliased_target_ids():raise ValueError('Action has no assigned alias')
         ALIASES.target_descriptor(name[7:])
-        return [str(BIN/'bsm-action'),'--target',name[7:]]
+        return [str(BIN/'bcm-action'),'--target',name[7:]]
     if name.startswith('user-'):
         return custom_script_command(name)
     if name in OPTIONAL_ACTIONS:
@@ -1635,7 +1567,7 @@ def refresh_changed_controller_readers(kinds, strict=True):
     """
     services=[]
     for kind in kinds:
-        unit='bazzite-controller-steam.service' if kind=='steam' else 'bazzite-controller-gamepads.service'
+        unit=bcm_paths.STEAM_UNIT if kind=='steam' else bcm_paths.GAMEPAD_UNIT
         if unit not in services:services.append(unit)
     for unit in services:
         # Always use fresh status; a recent cache entry could obscure a crash.
@@ -1685,8 +1617,8 @@ def restore_default_controllers(confirmed=False):
     """
     if confirmed is not True:
         raise ValueError('Confirm restoration of default controller mappings')
-    steam_doc=json.loads((BASE/'Bazzite-Controller-Shortcuts/src/steam.json').read_text(encoding='utf-8'))
-    generic_doc=json.loads((BASE/'Bazzite-Controller-Shortcuts/src/generic.json').read_text(encoding='utf-8'))
+    steam_doc=json.loads((BASE/'BCM-Controller-Shortcuts/src/steam.json').read_text(encoding='utf-8'))
+    generic_doc=json.loads((BASE/'BCM-Controller-Shortcuts/src/generic.json').read_text(encoding='utf-8'))
     defaults={'steam':copy.deepcopy(steam_doc['bindings'])}
     defaults.update({kind:copy.deepcopy(generic_doc['profiles'][kind])
                      for kind in ('dualsense','dualshock4','xbox')})
@@ -1791,8 +1723,8 @@ def save_hotkeys(h):
     if any(b.get('action') not in aliases for b in h['bindings']):
         raise ValueError('Keyboard shortcuts require an action with an assigned alias')
     backup=backup_atomic(CONF/'hotkeys.json',h)
-    ready=(Path('/usr/local/libexec/bazzite-shortcuts-manager/keyboard_hotkeys.py').exists() and
-           'CONFIGURABLE_HOTKEYS' in Path('/usr/local/libexec/bazzite-shortcuts-manager/keyboard_hotkeys.py').read_text(errors='replace'))
+    ready=(Path('/usr/local/libexec/bazzite-companion-manager/keyboard_hotkeys.py').exists() and
+           'CONFIGURABLE_HOTKEYS' in Path('/usr/local/libexec/bazzite-companion-manager/keyboard_hotkeys.py').read_text(errors='replace'))
     return {'message':('Shortcuts saved; the running listener reloads the configuration automatically.' if ready
                        else 'Shortcuts saved. Install or update the core Toolkit to activate them.'),
             'backup':backup,'listenerReady':ready,'conflicts':keyboard_conflicts(h)}
@@ -1815,8 +1747,8 @@ def keyboard_conflicts(h):
 
 
 def selected_installer(which):
-    return {'core':BASE/'Bazzite-Toolkit/install.sh',
-            'universal':BASE/'Bazzite-Controller-Shortcuts/install.sh'}[which]
+    return {'core':BASE/'BCM-Toolkit/install.sh',
+            'universal':BASE/'BCM-Controller-Shortcuts/install.sh'}[which]
 
 
 def module_for_action(action):
@@ -1919,7 +1851,7 @@ def terminal(script, title, *, track_completion=False, on_completion=None):
     command=['bash',str(script)]
     if track_completion or on_completion is not None:
         token=secrets.token_hex(16)
-        jobdir=Path(tempfile.mkdtemp(prefix='bsm-component-job-'))
+        jobdir=Path(tempfile.mkdtemp(prefix='bcm-component-job-'))
         jobdir.chmod(0o700)
         status_path=jobdir/'exit-status'
         options=['--separate'] if on_completion is not None else []
@@ -2032,7 +1964,7 @@ def install_all(confirmed=False):
     return plan
 
 def install_kde_launcher():
-    source=os.environ.get('BSM_SOURCE_PYZ','')
+    source=os.environ.get('BCM_SOURCE_PYZ','')
     if not source or not Path(source).is_file():
         raise ValueError('Cannot locate the running application. Open the extracted Manager application in KDE and try again.')
     meta=release_manager.inspect_pyz(source)
@@ -2052,7 +1984,7 @@ def manager_update_status(http):
                 progress = component_job_status(http.update_job_token, peek=True)
             except ValueError:
                 progress = {}
-            return {'running': True, 'output': progress.get('output', '')}
+            return {'running': True, 'operation': http.update_job_token, 'output': progress.get('output', '')}
         report = http.update_report
         if report and report['expires'] > time.time():
             return {**report, 'restarting':http.restart_after_shutdown}
@@ -2062,8 +1994,9 @@ def manager_update_status(http):
 
 def finish_manager_update(http, status):
     with http.update_lock:
+        operation = http.update_job_token
         http.update_job_token = None
-        http.update_report = {**status, 'expires': time.time() + UPDATE_LOG_LIFETIME}
+        http.update_report = {**status, 'operation':operation, 'expires': time.time() + UPDATE_LOG_LIFETIME}
         restart = status['success'] and release_manager.APP_FILE.is_file() and not http.stop_requested
         if restart:
             http.restart_after_shutdown = True
@@ -2075,12 +2008,12 @@ def finish_manager_update(http, status):
 def launch_manager_update(http, package, plan):
     if http.update_job_token:
         raise ValueError('A Manager update is already running')
-    jobdir = Path(tempfile.mkdtemp(prefix='bsm-update-job-'))
+    jobdir = Path(tempfile.mkdtemp(prefix='bcm-update-job-'))
     jobdir.chmod(0o700)
     try:
         staged = jobdir / ('release.pyz' if plan['kind'] == 'pyz' else 'release.zip')
         shutil.copyfile(package, staged)
-        for script in ('update_install.py','release_manager.py','install_selected.py','decky_installer.py'):
+        for script in ('update_install.py','release_manager.py','bcm_paths.py','install_selected.py','decky_installer.py'):
             shutil.copy2(Path(__file__).parent / script, jobdir / script)
         launcher = jobdir / 'run-update.sh'
         command = shlex.join([sys.executable,str(jobdir / 'update_install.py'),
@@ -2089,7 +2022,7 @@ def launch_manager_update(http, package, plan):
             + 'trap ' + shlex.quote('rm -rf -- ' + shlex.quote(str(jobdir))) + ' EXIT\n'
             + command + '\n', encoding='utf-8')
         launcher.chmod(0o700)
-        result = terminal(launcher, 'Bazzite Shortcuts Manager — update',
+        result = terminal(launcher, 'Bazzite Companion Manager — update',
                           on_completion=lambda status: finish_manager_update(http,status))
     except Exception:
         shutil.rmtree(jobdir,ignore_errors=True)
@@ -2103,7 +2036,7 @@ def start_self_update(http,confirmed):
     """One-click full update directly from the currently running Manager PYZ."""
     if confirmed is not True:
         raise ValueError('Confirm the Manager update')
-    source=os.environ.get('BSM_SOURCE_PYZ','')
+    source=os.environ.get('BCM_SOURCE_PYZ','')
     if not source or not Path(source).is_file():
         raise ValueError('Cannot locate the running Manager package (.pyz). Use Choose Manager Update ZIP instead.')
     package=Path(source).resolve()
@@ -2136,7 +2069,7 @@ def restart_all_managed_services():
     helper=SERVICE_MAINTENANCE
     if not helper.is_file():raise ValueError('Service maintenance helper missing')
     return terminal_action([sys.executable,str(helper),'--restart-managed'],
-                           'Restart Bazzite Shortcuts services')
+                           'Restart Bazzite Companion services')
 
 
 def selective_remove_preview(components,choice):
@@ -2154,16 +2087,16 @@ def selective_remove_preview(components,choice):
 
 def stage_cleanup_modules(directory):
     source = Path(__file__).parent
-    for name in ('release_manager.py','remote_access.py','remote_tailscale.py','remote_desktop.py',
+    for name in ('release_manager.py','bcm_paths.py','remote_access.py','remote_tailscale.py','remote_desktop.py',
                  'remote_layout.py','display_discovery.py','host_dependencies.py','wake_on_controller.py','wake_on_lan.py',
-                 'remote_acme.py','remote_dns.py','selective_uninstall.py'):
+                 'remote_acme.py','remote_dns.py','selective_uninstall.py','decky_installer.py'):
         shutil.copy2(source/name,directory/name)
 
 
 def selective_remove_start(components,choice,confirmed):
     if confirmed is not True:raise ValueError('Confirm selective removal before continuing')
     plan=selective_remove_preview(components,choice)
-    tmp=Path(tempfile.mkdtemp(prefix='bsm-remove-selected-'))
+    tmp=Path(tempfile.mkdtemp(prefix='bcm-remove-selected-'))
     tmp.chmod(0o700)
     helper=tmp/'selective_uninstall.py'
     shutil.copy2(SELECTIVE_UNINSTALLER,helper)
@@ -2195,7 +2128,7 @@ def reset_start(mode,confirmed,remove_dependencies=False):
     # The helper is copied outside the installation directories: it must keep
     # running even when a complete uninstall deletes the permanent KDE app.
     helper=Path(__file__).parent/'reset_tool.py'
-    tmp=Path(tempfile.mkdtemp(prefix='bazzite-shortcuts-reset-'))
+    tmp=Path(tempfile.mkdtemp(prefix='bcm-reset-'))
     tmp.chmod(0o700)
     script=tmp/'reset_tool.py'
     shutil.copy2(helper,script)
@@ -2224,7 +2157,8 @@ def wake_inventory():
         except OSError:
             pass
     inventory['sessionSwitch'] = {'enabled':path.is_file(), 'available':wake_switch_available(),
-                                  'canTest':wake_reader_available(), 'last':last}
+                                  'canTest':wake_reader_available(),
+                                  'last':last}
     return inventory
 
 
@@ -2244,7 +2178,7 @@ def set_wake_switch(enabled, confirmed):
         raise ValueError('Confirm switching to Game Mode after a controller wake.')
     if enabled and not wake_switch_available():
         raise ValueError('Install Controller support and Desktop / Game Mode Switch and check kernel support.')
-    unit = 'bazzite-controller-gamepads.service'
+    unit = bcm_paths.GAMEPAD_UNIT
     path = wake_on_controller.switch_on_wake_path(HOME)
     with release_manager.installation_lock():
         before = path.is_file()
@@ -2263,28 +2197,50 @@ def set_wake_switch(enabled, confirmed):
     return {'enabled':enabled}
 
 
-def wake_device_action(key, action, enabled=None):
-    row = next((row for row in wake_inventory()['devices'] if row['id'] == key and row['present']), None)
+def wake_device_action(key, action, enabled=None, name=None):
+    row = next((row for row in wake_inventory()['devices'] if row['id'] == key), None)
     if row is None:
         raise ValueError('Choose a detected controller or receiver.')
-    if action == 'session':
-        if type(enabled) is not bool or not wake_switch_available():
-            raise ValueError('Game Mode switching is unavailable for this controller.')
+    if action == 'rename':
+        if not isinstance(name,str):
+            raise ValueError('Enter a controller name.')
+        name = name.strip()
+        if len(name) > 64 or (name and not name.isprintable()):
+            raise ValueError('Use up to 64 printable characters for the controller name.')
         with wake_on_controller.edit_wake_monitor(HOME) as state:
-            excluded = set(state.get('excluded', []))
-            if enabled:
-                excluded.discard(key)
+            aliases = state.setdefault('aliases',{})
+            if name:
+                aliases[key] = name
             else:
-                excluded.add(key)
-            state['excluded'] = sorted(excluded)
+                aliases.pop(key,None)
+        return {'message':'Controller name saved.' if name else 'Original controller name restored.'}
+    if action == 'classify':
+        if not row['canClassify'] or name not in (*wake_on_controller.DEVICE_CLASSES,'Automatic'):
+            raise ValueError('Choose a classification for this device.')
+        with wake_on_controller.edit_wake_monitor(HOME) as state:
+            saved = state.setdefault('classifications', {})
+            if name == 'Automatic':
+                saved.pop(key,None)
+            else:
+                saved[key] = {'classification':name,'device':{
+                    'name':row['originalName'],'connection':row['connection'],'names':row['names'],
+                    'automatic':row['automaticClassification'],'usbModel':row['usbModel'],
+                    'usbReceiver':row.get('usbReceiver')}}
+        return {'message':'Device classification saved.'}
+    if action == 'session':
+        if row['classification'] != wake_on_controller.CONTROLLER or type(enabled) is not bool or not wake_switch_available():
+            raise ValueError('Game Mode switching is unavailable for this controller.')
+        wake_on_controller.set_game_mode_permission(HOME,key,row.get('usbReceiver'),enabled,
+                                                     hub_receiver=row if row.get('hubWake') else None)
         return {'message':'Game Mode preference saved for this controller.'}
     if action != 'test' or not row['canTest'] or not wake_reader_available():
-        raise ValueError('Enable a supported wake path and install controller support to verify this device.')
-    unit = 'bazzite-controller-gamepads.service'
+        raise ValueError('Enable a supported wake path and install controller support to test this device.')
+    unit = bcm_paths.GAMEPAD_UNIT
     if _fresh_status(unit,user=True) != 'active':
         raise ValueError('Start the controller reader before verifying wake.')
     test = {'id':key, 'status':'pending', 'started':time.time_ns(),
-            'device':{field:row[field] for field in ('name','connection','names')}}
+            'device':{'name':row.get('originalName',row['name']), 'connection':row['connection'],
+                      'names':row['names']}}
     with release_manager.installation_lock():
         with wake_on_controller.edit_wake_monitor(HOME) as settings:
             previous = settings.get('test')
@@ -2302,7 +2258,7 @@ def wake_change(key, action, confirmed=False):
         raise ValueError('Choose a detected controller or receiver.')
     if action not in ('enable', 'disable', 'restore'):
         raise ValueError('Choose a valid wake operation.')
-    adapter = key.startswith(('adapter-', 'hub-'))
+    adapter = key.startswith('adapter-')
     if adapter and (action == 'disable' or (action == 'enable' and confirmed is not True)):
         raise ValueError('Confirm enabling wake on the selected shared device, or restore its previous setting.')
     inventory = wake_inventory()
@@ -2313,6 +2269,14 @@ def wake_change(key, action, confirmed=False):
             raise ValueError('No saved wake setting to restore for this device.')
     elif not row or not row['canEnable' if adapter else 'canToggle']:
         raise ValueError('This wake setting is unavailable. Refresh the devices and check the diagnostic.')
+    if row.get('hubWake'):
+        try:
+            with release_manager.installation_lock():
+                message = wake_on_controller.change_controller_hub_wake(HOME,row,action,confirmed=confirmed is True)
+            return {'message':message}
+        except wake_on_controller.PermissionNeeded:
+            return wake_terminal([sys.executable,str(WAKE_HELPER),'--desktop-hub',key,action,
+                                  *(['--confirm-shared'] if confirmed is True else [])])
     if adapter or key.startswith('usb-'):
         mode = '--desktop-usb'
     else:
@@ -2342,7 +2306,7 @@ def test_controller(which,sec):
     if which not in ('steam','universal'):raise ValueError('Unknown controller test')
     sec=int(sec)
     if not 10<=sec<=120:raise ValueError('Test duration must be 10–120 seconds')
-    path=HOME/'.local/share/bazzite-shortcuts-manager/controllers/controller-dry-run.sh'
+    path=bcm_paths.data_dir(HOME)/'controllers/controller-dry-run.sh'
     if not path.is_file():raise ValueError('Controller reader not installed yet')
     return terminal_action(['bash',str(path),str(sec)],'Controller dry-run test')
 
@@ -2351,7 +2315,7 @@ def terminal_action(args, title, track_completion=False):
     """Run verified argv in Konsole; optionally observe its exit status."""
     if track_completion:
         # No shell interpolation of user-provided arguments.
-        tmp=Path(tempfile.mkdtemp(prefix='bsm-action-launch-'))
+        tmp=Path(tempfile.mkdtemp(prefix='bcm-action-launch-'))
         tmp.chmod(0o700)
         runner=tmp/'run.sh'
         runner.write_text('#!/usr/bin/env bash\nset -euo pipefail\n'
@@ -2407,10 +2371,10 @@ def diagnose():
 
 
 def open_document(key):
-    allowed={'iphone':BASE/'Bazzite-Toolkit/docs/IOS_SSH_GUIDE.txt',
-             'android':BASE/'Bazzite-Toolkit/docs/ANDROID_SSH_GUIDE.txt',
-             'controllers':BASE/'Bazzite-Controller-Shortcuts/docs/CONTROLLER_GUIDE.txt',
-             'remote':BASE/'Bazzite-Toolkit/docs/BSM_REMOTE_GUIDE.txt',
+    allowed={'iphone':BASE/'BCM-Toolkit/docs/IOS_SSH_GUIDE.txt',
+             'android':BASE/'BCM-Toolkit/docs/ANDROID_SSH_GUIDE.txt',
+             'controllers':BASE/'BCM-Controller-Shortcuts/docs/CONTROLLER_GUIDE.txt',
+             'remote':BASE/'BCM-Toolkit/docs/BCM_REMOTE_GUIDE.txt',
              'start':BASE/'QUICK_START.txt'}
     if key not in allowed:raise ValueError('Unknown guide')
     return {'text':allowed[key].read_text(encoding='utf-8')}
@@ -2438,73 +2402,73 @@ def ssh_command_catalog():
     def item(name,cmd,note,component,stdin='',risk=''):
         return (name,cmd,note,component,stdin,risk)
     add('audio','Audio actions',[
-        item('Cycle audio output','~/.local/share/bazzite-shortcuts-manager/bin/audio-control cycle-output','Select the next audio sink.','audio'),
-        item('Volume +5%','~/.local/share/bazzite-shortcuts-manager/bin/audio-control volume-up','Raise default output volume by 5%.','audio'),
-        item('Volume -5%','~/.local/share/bazzite-shortcuts-manager/bin/audio-control volume-down','Lower default output volume by 5%.','audio'),
-        item('Mute/unmute speakers','~/.local/share/bazzite-shortcuts-manager/bin/audio-control volume-mute','Toggle mute for the default output.','audio'),
-        item('Cycle microphone','~/.local/share/bazzite-shortcuts-manager/bin/audio-control microphone-cycle','Cycle only available microphone inputs; skip unplugged analog ports and verify the actual change.','audio'),
-        item('Mute/unmute microphone','~/.local/share/bazzite-shortcuts-manager/bin/audio-control microphone-mute','Toggle mute for the default microphone.','audio'),
-        item('Play/pause media','~/.local/share/bazzite-shortcuts-manager/bin/audio-control media-play-pause','Requires an MPRIS-compatible player and playerctl.','audio'),
-        item('Next media track','~/.local/share/bazzite-shortcuts-manager/bin/audio-control media-next','Requires an MPRIS-compatible player and playerctl.','audio'),
-        item('Previous media track','~/.local/share/bazzite-shortcuts-manager/bin/audio-control media-previous','Requires an MPRIS-compatible player and playerctl.','audio'),
+        item('Cycle audio output','~/.local/share/bazzite-companion-manager/bin/audio-control cycle-output','Select the next audio sink.','audio'),
+        item('Volume +5%','~/.local/share/bazzite-companion-manager/bin/audio-control volume-up','Raise default output volume by 5%.','audio'),
+        item('Volume -5%','~/.local/share/bazzite-companion-manager/bin/audio-control volume-down','Lower default output volume by 5%.','audio'),
+        item('Mute/unmute speakers','~/.local/share/bazzite-companion-manager/bin/audio-control volume-mute','Toggle mute for the default output.','audio'),
+        item('Cycle microphone','~/.local/share/bazzite-companion-manager/bin/audio-control microphone-cycle','Cycle only available microphone inputs; skip unplugged analog ports and verify the actual change.','audio'),
+        item('Mute/unmute microphone','~/.local/share/bazzite-companion-manager/bin/audio-control microphone-mute','Toggle mute for the default microphone.','audio'),
+        item('Play/pause media','~/.local/share/bazzite-companion-manager/bin/audio-control media-play-pause','Requires an MPRIS-compatible player and playerctl.','audio'),
+        item('Next media track','~/.local/share/bazzite-companion-manager/bin/audio-control media-next','Requires an MPRIS-compatible player and playerctl.','audio'),
+        item('Previous media track','~/.local/share/bazzite-companion-manager/bin/audio-control media-previous','Requires an MPRIS-compatible player and playerctl.','audio'),
     ])
     display=[
-        item('Display status','~/.local/share/bazzite-shortcuts-manager/bin/display-profiles status','Read the current KDE output status. Desktop Mode is required.','displays'),
-        item('List saved layouts','~/.local/share/bazzite-shortcuts-manager/bin/display-profiles list','Show all saved layout names.','displays'),
-        item('Audio outputs','~/.local/share/bazzite-shortcuts-manager/bin/display-profiles audio-list','List active and available PipeWire/PulseAudio outputs with matched displays.','displays'),
-        item('Edit layouts on PC','~/.local/share/bazzite-shortcuts-manager/bin/display-profiles configure','Interactive editor in the local terminal (or use display-profiles capture NAME over SSH to capture layout + audio automatically).','displays'),
+        item('Display status','~/.local/share/bazzite-companion-manager/bin/display-profiles status','Read the current KDE output status. Desktop Mode is required.','displays'),
+        item('List saved layouts','~/.local/share/bazzite-companion-manager/bin/display-profiles list','Show all saved layout names.','displays'),
+        item('Audio outputs','~/.local/share/bazzite-companion-manager/bin/display-profiles audio-list','List active and available PipeWire/PulseAudio outputs with matched displays.','displays'),
+        item('Edit layouts on PC','~/.local/share/bazzite-companion-manager/bin/display-profiles configure','Interactive editor in the local terminal (or use display-profiles capture NAME over SSH to capture layout + audio automatically).','displays'),
     ]
     for name,desc in sorted(get_screens()['doc']['profiles'].items()):
         display.extend([
-            item('Apply: '+name,'~/.local/share/bazzite-shortcuts-manager/bin/display-profiles apply '+shlex.quote(name),'Activate saved display layout. '+str(desc.get('description','')).strip()+' Requires KDE Plasma and connected outputs.','displays','', 'Changes monitor configuration'),
-            item('Preview: '+name,'~/.local/share/bazzite-shortcuts-manager/bin/display-profiles preview '+shlex.quote(name),'Dry run: show the KScreen operation without changing outputs.','displays'),
-            item('Show: '+name,'~/.local/share/bazzite-shortcuts-manager/bin/display-profiles show '+shlex.quote(name),'Read this layout configuration.','displays'),
+            item('Apply: '+name,'~/.local/share/bazzite-companion-manager/bin/display-profiles apply '+shlex.quote(name),'Activate saved display layout. '+str(desc.get('description','')).strip()+' Requires KDE Plasma and connected outputs.','displays','', 'Changes monitor configuration'),
+            item('Preview: '+name,'~/.local/share/bazzite-companion-manager/bin/display-profiles preview '+shlex.quote(name),'Dry run: show the KScreen operation without changing outputs.','displays'),
+            item('Show: '+name,'~/.local/share/bazzite-companion-manager/bin/display-profiles show '+shlex.quote(name),'Read this layout configuration.','displays'),
         ])
     for output in installed_display_names():
         for operation in ('enable','disable'):
             display.append(item('HDR '+operation.title()+': '+output,
-                '~/.local/share/bazzite-shortcuts-manager/bin/display-profiles hdr '+output+' '+operation,
+                '~/.local/share/bazzite-companion-manager/bin/display-profiles hdr '+output+' '+operation,
                 'Set HDR on this detected display when supported by KDE.','displays','',
                 'Changes HDR configuration'))
     add('displays','Display profiles and HDR',display)
     add('steam','Steam management',[
-        item('Refresh Steam UI','~/.local/share/bazzite-shortcuts-manager/bin/steam-ssh refresh-ui','Refresh the Steam interface.','steam'),
-        item('Quit active game','~/.local/share/bazzite-shortcuts-manager/bin/steam-ssh force-quit-game','Terminate the detected active game.','steam','', 'May lose unsaved game data'),
-        item('Restart Steam','~/.local/share/bazzite-shortcuts-manager/bin/steam-ssh restart-steam','Restart the Steam client.','steam','', 'May close running Steam games'),
-        item('Restart Gamescope','~/.local/share/bazzite-shortcuts-manager/bin/steam-ssh restart-gamescope','Restart the Gamescope session.','steam','', 'May terminate active session'),
-        item('Dry-run Steam action','~/.local/share/bazzite-shortcuts-manager/bin/steam-ssh restart-steam --dry-run','Example preview; replace restart-steam with a supported operation.','steam'),
+        item('Refresh Steam UI','~/.local/share/bazzite-companion-manager/bin/steam-ssh refresh-ui','Refresh the Steam interface.','steam'),
+        item('Quit active game','~/.local/share/bazzite-companion-manager/bin/steam-ssh force-quit-game','Terminate the detected active game.','steam','', 'May lose unsaved game data'),
+        item('Restart Steam','~/.local/share/bazzite-companion-manager/bin/steam-ssh restart-steam','Restart the Steam client.','steam','', 'May close running Steam games'),
+        item('Restart Gamescope','~/.local/share/bazzite-companion-manager/bin/steam-ssh restart-gamescope','Restart the Gamescope session.','steam','', 'May terminate active session'),
+        item('Dry-run Steam action','~/.local/share/bazzite-companion-manager/bin/steam-ssh restart-steam --dry-run','Example preview; replace restart-steam with a supported operation.','steam'),
     ])
     add('system','System actions',[
-        item('Screen Lock','~/.local/share/bazzite-shortcuts-manager/bin/steam-ssh screen-lock','Lock the KDE desktop session when supported. Game Mode may not show a lock screen.','steam'),
-        item('Bluetooth on','~/.local/share/bazzite-shortcuts-manager/bin/system-control bluetooth on','Enable Bluetooth.','system'),
-        item('Bluetooth off','~/.local/share/bazzite-shortcuts-manager/bin/system-control bluetooth off','Disable Bluetooth and disconnect Bluetooth devices.','system','', 'Disconnects Bluetooth devices'),
-        item('Bluetooth toggle','~/.local/share/bazzite-shortcuts-manager/bin/system-control bluetooth toggle','Toggle Bluetooth power.','system','', 'May disconnect Bluetooth devices'),
-        item('Wi-Fi on','~/.local/share/bazzite-shortcuts-manager/bin/system-control wifi on','Enable Wi-Fi networking.','system'),
-        item('Wi-Fi off','~/.local/share/bazzite-shortcuts-manager/bin/system-control wifi off','Disable Wi-Fi networking.','system','', 'Disconnects Wi-Fi connections'),
-        item('Wi-Fi toggle','~/.local/share/bazzite-shortcuts-manager/bin/system-control wifi toggle','Toggle Wi-Fi networking.','system','', 'May disconnect Wi-Fi connections'),
-        item('Restart Display Manager','~/.local/share/bazzite-shortcuts-manager/bin/system-control display-manager restart',
+        item('Screen Lock','~/.local/share/bazzite-companion-manager/bin/steam-ssh screen-lock','Lock the KDE desktop session when supported. Game Mode may not show a lock screen.','steam'),
+        item('Bluetooth on','~/.local/share/bazzite-companion-manager/bin/system-control bluetooth on','Enable Bluetooth.','system'),
+        item('Bluetooth off','~/.local/share/bazzite-companion-manager/bin/system-control bluetooth off','Disable Bluetooth and disconnect Bluetooth devices.','system','', 'Disconnects Bluetooth devices'),
+        item('Bluetooth toggle','~/.local/share/bazzite-companion-manager/bin/system-control bluetooth toggle','Toggle Bluetooth power.','system','', 'May disconnect Bluetooth devices'),
+        item('Wi-Fi on','~/.local/share/bazzite-companion-manager/bin/system-control wifi on','Enable Wi-Fi networking.','system'),
+        item('Wi-Fi off','~/.local/share/bazzite-companion-manager/bin/system-control wifi off','Disable Wi-Fi networking.','system','', 'Disconnects Wi-Fi connections'),
+        item('Wi-Fi toggle','~/.local/share/bazzite-companion-manager/bin/system-control wifi toggle','Toggle Wi-Fi networking.','system','', 'May disconnect Wi-Fi connections'),
+        item('Restart Display Manager','~/.local/share/bazzite-companion-manager/bin/system-control display-manager restart',
              'Optional advanced system recovery action. Requires administrator authorization.',
              'display-manager','', 'Immediately ends the graphical session'),
     ])
     add('power','Power management',[
-        item('Power off PC','~/.local/share/bazzite-shortcuts-manager/bin/power-ssh off','Turn off the computer.','power','', 'Powers off immediately'),
-        item('Reboot PC','~/.local/share/bazzite-shortcuts-manager/bin/power-ssh reboot','Restart the computer.','power','', 'Reboots immediately'),
-        item('Suspend PC','~/.local/share/bazzite-shortcuts-manager/bin/power-ssh suspend','Suspend the computer.','power','', 'Suspends immediately'),
+        item('Power off PC','~/.local/share/bazzite-companion-manager/bin/power-ssh off','Turn off the computer.','power','', 'Powers off immediately'),
+        item('Reboot PC','~/.local/share/bazzite-companion-manager/bin/power-ssh reboot','Restart the computer.','power','', 'Reboots immediately'),
+        item('Suspend PC','~/.local/share/bazzite-companion-manager/bin/power-ssh suspend','Suspend the computer.','power','', 'Suspends immediately'),
     ])
     add('sessions','Sessions',[
-        item('Check session','~/.local/share/bazzite-shortcuts-manager/bin/session-switch status','Report whether Plasma and/or Game Mode is active.','session'),
-        item('Switch to KDE Plasma','~/.local/share/bazzite-shortcuts-manager/bin/session-switch plasma','Go from Game Mode to KDE Plasma without restarting Display Manager.','session','', 'Ends the Game Mode session'),
-        item('Switch to Game Mode','~/.local/share/bazzite-shortcuts-manager/bin/session-switch game','Go from KDE Plasma to Game Mode without restarting Display Manager.','session','', 'Ends the desktop session'),
-        item('Session dry-run','~/.local/share/bazzite-shortcuts-manager/bin/session-switch --dry-run','Explain supported transitions; no session change.','session'),
+        item('Check session','~/.local/share/bazzite-companion-manager/bin/session-switch status','Report whether Plasma and/or Game Mode is active.','session'),
+        item('Switch to KDE Plasma','~/.local/share/bazzite-companion-manager/bin/session-switch plasma','Go from Game Mode to KDE Plasma without restarting Display Manager.','session','', 'Ends the Game Mode session'),
+        item('Switch to Game Mode','~/.local/share/bazzite-companion-manager/bin/session-switch game','Go from KDE Plasma to Game Mode without restarting Display Manager.','session','', 'Ends the desktop session'),
+        item('Session dry-run','~/.local/share/bazzite-companion-manager/bin/session-switch --dry-run','Explain supported transitions; no session change.','session'),
     ])
     add('clipboard','Clipboard / mobile text',[
-        item('Send phone clipboard text','~/.local/share/bazzite-shortcuts-manager/bin/clipboard-ssh','iPhone/iPad: Run Script over SSH. Script: ClipboardSend. Input: Clipboard. Pass Input: stdin.','clipboard','iOS/iPadOS: clipboard text sent to SSH stdin (arguments also supported)'),
-        item('Send Android clipboard (stdin)','~/.local/share/bazzite-shortcuts-manager/bin/clipboard-ssh','Android Termux: termux-clipboard-get | ssh USER@PC ~/.local/share/bazzite-shortcuts-manager/bin/clipboard-ssh. SSH stdin contains the clipboard text.','clipboard','Android: pipe phone clipboard to SSH stdin'),
-        item('Send phone text (--text)','~/.local/share/bazzite-shortcuts-manager/bin/clipboard-ssh --text TEXT','Optional explicit text argument; TEXT is a placeholder. If using a shell, quote literal text safely. Never interpolate untrusted clipboard text into shell code.','clipboard','Text passed as the single --text argument'),
-        item('Copy PC selection','~/.local/share/bazzite-shortcuts-manager/bin/clipboard-ssh --copy','Send Ctrl+C to the focused PC application. This does NOT transfer the PC clipboard to the phone.','clipboard'),
-        item('Paste PC clipboard','~/.local/share/bazzite-shortcuts-manager/bin/clipboard-ssh --paste','Paste the PC clipboard into the focused field: direct typing in Game Mode, clipboard + keyboard in Plasma.','clipboard'),
-        item('Read PC clipboard over SSH','~/.local/share/bazzite-shortcuts-manager/bin/clipboard-ssh --read','Print current PC text clipboard to SSH stdout. Avoid reading sensitive clipboard contents in untrusted terminals.','clipboard'),
-        item('Safe clipboard probe','~/.local/share/bazzite-shortcuts-manager/bin/clipboard-ssh --probe','Check tools/session and whether clipboard text exists; does not print the text.','clipboard'),
+        item('Send phone clipboard text','~/.local/share/bazzite-companion-manager/bin/clipboard-ssh','iPhone/iPad: Run Script over SSH. Script: ClipboardSend. Input: Clipboard. Pass Input: stdin.','clipboard','iOS/iPadOS: clipboard text sent to SSH stdin (arguments also supported)'),
+        item('Send Android clipboard (stdin)','~/.local/share/bazzite-companion-manager/bin/clipboard-ssh','Android Termux: termux-clipboard-get | ssh USER@PC ~/.local/share/bazzite-companion-manager/bin/clipboard-ssh. SSH stdin contains the clipboard text.','clipboard','Android: pipe phone clipboard to SSH stdin'),
+        item('Send phone text (--text)','~/.local/share/bazzite-companion-manager/bin/clipboard-ssh --text TEXT','Optional explicit text argument; TEXT is a placeholder. If using a shell, quote literal text safely. Never interpolate untrusted clipboard text into shell code.','clipboard','Text passed as the single --text argument'),
+        item('Copy PC selection','~/.local/share/bazzite-companion-manager/bin/clipboard-ssh --copy','Send Ctrl+C to the focused PC application. This does NOT transfer the PC clipboard to the phone.','clipboard'),
+        item('Paste PC clipboard','~/.local/share/bazzite-companion-manager/bin/clipboard-ssh --paste','Paste the PC clipboard into the focused field: direct typing in Game Mode, clipboard + keyboard in Plasma.','clipboard'),
+        item('Read PC clipboard over SSH','~/.local/share/bazzite-companion-manager/bin/clipboard-ssh --read','Print current PC text clipboard to SSH stdout. Avoid reading sensitive clipboard contents in untrusted terminals.','clipboard'),
+        item('Safe clipboard probe','~/.local/share/bazzite-companion-manager/bin/clipboard-ssh --probe','Check tools/session and whether clipboard text exists; does not print the text.','clipboard'),
     ])
     custom=[]
     for action,value in sorted(load_custom_actions()['actions'].items()):
@@ -2518,7 +2482,7 @@ def ssh_command_catalog():
         alias=entry['name'];target=entry['target']
         desc=next((t for t in known['targets'] if t['target']==target),None)
         if not visible_target(target,desc['category'] if desc else 'custom',state):continue
-        alias_commands.append(item(alias,'~/.local/share/bazzite-shortcuts-manager/bin/'+alias,
+        alias_commands.append(item(alias,'~/.local/share/bazzite-companion-manager/bin/'+alias,
             desc['label'] if desc else target,
             desc['category'] if desc else 'custom','',
             'May change system state' if desc and desc['risk'] else ''))
@@ -2528,11 +2492,11 @@ def ssh_command_catalog():
     # one-word SSH aliases where configured.
     def full_for_target(target):
         desc=ALIASES.target_descriptor(target)
-        if desc[0]=='builtin':return ['~/.local/share/bazzite-shortcuts-manager/bin/'+desc[1],*desc[2:]]
-        if desc[0]=='profile':return ['~/.local/share/bazzite-shortcuts-manager/bin/display-profiles','apply',desc[1]]
-        if desc[0]=='profile-preview':return ['~/.local/share/bazzite-shortcuts-manager/bin/display-profiles','preview',desc[1]]
-        if desc[0]=='profile-show':return ['~/.local/share/bazzite-shortcuts-manager/bin/display-profiles','show',desc[1]]
-        if desc[0]=='hdr':return ['~/.local/share/bazzite-shortcuts-manager/bin/display-profiles','hdr',desc[1],desc[2]]
+        if desc[0]=='builtin':return ['~/.local/share/bazzite-companion-manager/bin/'+desc[1],*desc[2:]]
+        if desc[0]=='profile':return ['~/.local/share/bazzite-companion-manager/bin/display-profiles','apply',desc[1]]
+        if desc[0]=='profile-preview':return ['~/.local/share/bazzite-companion-manager/bin/display-profiles','preview',desc[1]]
+        if desc[0]=='profile-show':return ['~/.local/share/bazzite-companion-manager/bin/display-profiles','show',desc[1]]
+        if desc[0]=='hdr':return ['~/.local/share/bazzite-companion-manager/bin/display-profiles','hdr',desc[1],desc[2]]
         if desc[0]=='custom':return [str(CUSTOM_BIN/desc[1]),*desc[2:]]
         return []
     by_command={shlex.join(full_for_target(x['target'])):x['name'] for x in known['aliases']}
@@ -2630,7 +2594,7 @@ def resolve_test_action(action_id, text_value=''):
         if not args:raise ValueError('Custom action no longer exists')
     else:
         raw=shlex.split(item['command'])
-        prefix='~/.local/share/bazzite-shortcuts-manager/bin/'
+        prefix='~/.local/share/bazzite-companion-manager/bin/'
         if (not raw or not raw[0].startswith(prefix) or
                 not re.fullmatch(r'[A-Za-z][A-Za-z0-9._-]{0,100}',raw[0][len(prefix):])):
             raise ValueError('Unsafe action catalog command')
@@ -2642,7 +2606,7 @@ def resolve_test_action(action_id, text_value=''):
             if group['id']=='aliases':args=[str(BIN/'clipboard-ssh')]
             args+=['--text',text_value]
     # Never evaluate a shell command received from the browser.
-    safe_names={'bsm-action','audio-control','clipboard-ssh','display-profiles','steam-ssh',
+    safe_names={'bcm-action','audio-control','clipboard-ssh','display-profiles','steam-ssh',
                 'power-ssh','session-switch','system-control'}
     if group['id']=='aliases':
         if action_name not in ALIASES.validate_aliases(check_files=False) or (str(BIN/action_name)!=args[0] and not is_text):
@@ -2732,8 +2696,8 @@ def _catalog_command_tokens(command):
     except ValueError as exc:raise ValueError('Invalid command quoting: '+str(exc)) from exc
     if not parts or len(parts)>20:raise ValueError('Invalid command')
     first=parts[0]
-    if first.startswith('~/.local/share/bazzite-shortcuts-manager/bin/'):
-        parts[0]=str(BIN/first[len('~/.local/share/bazzite-shortcuts-manager/bin/'):])
+    if first.startswith('~/.local/share/bazzite-companion-manager/bin/'):
+        parts[0]=str(BIN/first[len('~/.local/share/bazzite-companion-manager/bin/'):])
     elif first.startswith(str(BIN)+'/'):
         pass
     elif first.startswith('/') and len(parts)>0 and Path(first).resolve().parent==BIN.resolve():
@@ -2743,7 +2707,7 @@ def _catalog_command_tokens(command):
             raise ValueError('Unknown alias. Choose an available action alias.')
         parts[0]=str(BIN/first)
     else:
-        raise ValueError('Use ~/.local/share/bazzite-shortcuts-manager/bin/<registered-command> or a valid action alias')
+        raise ValueError('Use ~/.local/share/bazzite-companion-manager/bin/<registered-command> or a valid action alias')
     # Redirections and pipelines cannot match any registered command. Explicitly
     # reject them for clearer feedback (including cases embedded in an argument).
     if any(x in ('|','||','&&',';','>','>>','<','2>','&') for x in parts):
@@ -2759,8 +2723,8 @@ def resolve_typed_action(command):
             if entry['input'] and entry['command'].endswith(' --text TEXT'):
                 continue  # No pasted private text in logs or process list.
             tokens=shlex.split(entry['command'])
-            if tokens and tokens[0].startswith('~/.local/share/bazzite-shortcuts-manager/bin/'):
-                tokens[0]=str(BIN/tokens[0][len('~/.local/share/bazzite-shortcuts-manager/bin/'):])
+            if tokens and tokens[0].startswith('~/.local/share/bazzite-companion-manager/bin/'):
+                tokens[0]=str(BIN/tokens[0][len('~/.local/share/bazzite-companion-manager/bin/'):])
             if tokens==candidate:
                 matches.append(entry)
     if not matches:raise ValueError('Command is not registered. Use the catalog or create a Custom Action variant.')
@@ -2831,7 +2795,7 @@ def shortcut_reference():
                 'input':entry['input'], 'risk':entry['risk'],
                 'fallback': entry['command'] if entry.get('shortCommand') else ''})
     if state['ssh']:sections.append({'id':'ssh','title':'SSH Commands', 'entries':ssh_entries})
-    return {'title':'Bazzite Shortcuts — Current Configuration','sections':sections,
+    return {'title':'Bazzite Companion — Current Configuration','sections':sections,
             'generated':time.strftime('%Y-%m-%d %H:%M')}
 
 
@@ -2852,7 +2816,7 @@ def render_web_page(name):
     root=Path(__file__).parent
     template=(root/name).read_text(encoding='utf-8')
     if '__DISPLAY_LAYOUT__' in template:
-        layout=next(path for path in (root/'display-layout.js',root/'BSM-Remote/display-layout.js',
+        layout=next(path for path in (root/'display-layout.js',root/'BCM-Remote/display-layout.js',
                     root.parent/'remote/public/display-layout.js') if path.is_file())
         template=template.replace('__DISPLAY_LAYOUT__',layout.read_text(encoding='utf-8'))
     glyphs=json.dumps(controller_glyphs(),separators=(',',':')).replace('<',r'\u003c')
@@ -2898,7 +2862,7 @@ def reference_pdf(doc):
             f'{cx+c:.2f} {cy-r:.2f} {cx+r:.2f} {cy-c:.2f} {cx+r:.2f} {cy:.2f} c '+('f' if filled else 'S')))
 
     # Use the exact 32x32 vectors exported to both browser interfaces.
-    # PDF uses the same controller symbols as the KDE and BSM Remote previews.
+    # PDF uses the same controller symbols as the KDE and BCM Remote previews.
     glyph_catalog=controller_glyphs()
 
     def glyph(which,token,x,y):
@@ -2943,7 +2907,7 @@ def reference_pdf(doc):
         page_num+=1
         commands=[]
         rect(0,769,595,73,(0.10,0.17,0.28))
-        txt('BAZZITE SHORTCUTS',42,805,17,True,(1,1,1))
+        txt('BAZZITE COMPANION',42,805,17,True,(1,1,1))
         txt('Current saved configuration  |  '+doc['generated'],42,785,9,False,(0.73,0.85,0.99))
         txt('Page '+str(page_num),522,785,9,False,(0.73,0.85,0.99))
         y=743
@@ -3029,7 +2993,7 @@ def reference_pdf(doc):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version='BazziteManager/'+APP_VERSION
+    server_version='BCM/'+APP_VERSION
     timeout=30
     def log_message(self, format, *args):
         pass
@@ -3054,7 +3018,7 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def send_icon(self, path):
-        name = 'bsm-icon.png' if path == '/icon.png' else 'favicon.png'
+        name = 'bcm-icon.png' if path == '/icon.png' else 'favicon.png'
         data = (Path(__file__).parent/'assets'/name).read_bytes()
         self.send_response(200)
         self.send_header('Content-Type','image/png')
@@ -3114,6 +3078,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/screens/audio':data=screen_audio_outputs()
             elif path.path=='/api/controller/preference':data={'preferredController':preferred_controller(),'controllerOrder':controller_order()}
             elif path.path=='/api/controller/wake':data=wake_inventory()
+            elif path.path=='/api/controller/wake/changes':data={'changed':wake_on_controller.wait_device_change()}
             elif path.path=='/api/controllers':
                 from urllib.parse import parse_qs
                 which=parse_qs(path.query).get('which',['steam'])[0]
@@ -3194,18 +3159,20 @@ class Handler(BaseHTTPRequestHandler):
                     if operation == 'disable-tailscale':
                         out=terminal_action([sys.executable,str(Path(__file__).resolve()),
                                              '--remote-connection',operation,'--network-interface',interface],
-                                            'Change BSM Remote connection',track_completion=True)
+                                            'Change BCM Remote connection',track_completion=True)
                     else:
                         select_remote_connection(operation,interface)
                         out=remote_access.public_settings()
                 elif operation in ('connection-tailscale','reconfigure-tailscale'):
+                    if operation == 'reconfigure-tailscale' and data.get('confirmed') is not True:
+                        raise ValueError('Confirm signing this PC out of its current Tailscale account.')
                     require_connections_backend()
                     out=terminal_action([sys.executable,str(Path(__file__).resolve()),'--setup-tailscale',*(['--reconfigure-tailscale'] if operation=='reconfigure-tailscale' else [])],
-                                        'Set up BSM Remote on Tailscale',track_completion=True)
+                                        'Set up BCM Remote on Tailscale',track_completion=True)
                 elif operation=='certificate-support':
                     require_connections_backend()
                     out=terminal_action([sys.executable,str(CORE_INSTALLER),'--certificate-support'],
-                                        'Install BSM Remote certificate support',track_completion=True)
+                                        'Install BCM Remote certificate support',track_completion=True)
                 elif operation=='provision':
                     out=start_remote_setup(data)
                 elif operation=='invite':
@@ -3239,7 +3206,7 @@ class Handler(BaseHTTPRequestHandler):
                                 remote_desktop.stop()
                             out=remote_desktop.configure(data.get('username',''),data.get('password',''),
                                                          data.get('port',remote_desktop.SUNSHINE_PORT))
-                else: raise ValueError('Unknown BSM Remote operation')
+                else: raise ValueError('Unknown BCM Remote operation')
             elif path=='/api/lan/wake':out=lan_wake_change(data.get('id'),data.get('action'))
             elif path=='/api/profile/import':out=import_portable_profile(data.get('section'),data.get('document'))
             elif path=='/api/screens/save':out=save_screens(data['doc'], data.get('baseline'))
@@ -3258,7 +3225,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/controller/wake':out=wake_change(data.get('id'),data.get('action'),data.get('confirmed'))
             elif path=='/api/controller/wake/dependencies':out=wake_install_dependencies()
             elif path=='/api/controller/wake/session':out=set_wake_switch(data.get('enabled'),data.get('confirmed'))
-            elif path=='/api/controller/wake/device':out=wake_device_action(data.get('id'),data.get('action'),data.get('enabled'))
+            elif path=='/api/controller/wake/device':out=wake_device_action(data.get('id'),data.get('action'),data.get('enabled'),data.get('name'))
             elif path=='/api/controller/defaults':out=restore_default_controllers(data.get('confirmed'))
             elif path=='/api/controller/test':out=test_controller(data['which'],data.get('seconds',30))
             elif path=='/api/hotkeys/save':out=save_hotkeys(data['hotkeys'])
@@ -3273,7 +3240,7 @@ class Handler(BaseHTTPRequestHandler):
                 selected=select_reference_sections(shortcut_reference(),data.get('sections'))
                 slug='-'.join(s['id'] for s in selected['sections'])
                 out={'base64':base64.b64encode(reference_pdf(selected)).decode('ascii'),
-                     'filename':'bazzite-shortcuts-'+slug+'.pdf'}
+                     'filename':'bcm-'+slug+'.pdf'}
             elif path=='/api/services/restart':out=restart_all_managed_services()
             elif path=='/api/install/uninstall/preview':
                 out=selective_remove_preview(data.get('components'),data.get('choice'))
@@ -3395,7 +3362,7 @@ def _serve_desktop_window(http):
 
 
 def _run_qt_dedicated_window(http, url):
-    """Open BSM in a native Qt6 (PySide6 / PyQt6) desktop window."""
+    """Open BCM in a native Qt6 (PySide6 / PyQt6) desktop window."""
     try:
         from PySide6.QtCore import QTimer, QUrl
         from PySide6.QtGui import QColor, QIcon
@@ -3411,16 +3378,16 @@ def _run_qt_dedicated_window(http, url):
 
     qt_argv = [sys.argv[0]]
     app = QApplication.instance() or QApplication(qt_argv)
-    app.setApplicationName('Bazzite Shortcuts Manager')
-    app.setApplicationDisplayName('Bazzite Shortcuts Manager')
+    app.setApplicationName('Bazzite Companion Manager')
+    app.setApplicationDisplayName('Bazzite Companion Manager')
     if hasattr(app, 'setDesktopFileName'):
         app.setDesktopFileName(release_manager.WINDOW_CLASS)
-    icon_file = Path(__file__).resolve().parent / 'assets/bsm-icon.png'
+    icon_file = Path(__file__).resolve().parent / 'assets/bcm-icon.png'
     if icon_file.is_file():
         app.setWindowIcon(QIcon(str(icon_file)))
 
     win = QMainWindow()
-    win.setWindowTitle(f'Bazzite Shortcuts Manager {APP_VERSION}')
+    win.setWindowTitle(f'Bazzite Companion Manager {APP_VERSION_LABEL}')
     if icon_file.is_file():
         win.setWindowIcon(QIcon(str(icon_file)))
     win.setMinimumSize(860, 560)
@@ -3441,7 +3408,7 @@ def _run_qt_dedicated_window(http, url):
     settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanPaste, True)
 
     def on_download(download):
-        suggested = download.downloadFileName() or 'bazzite-shortcuts'
+        suggested = download.downloadFileName() or 'bcm'
         downloads_dir = HOME / 'Downloads'
         base_dir = downloads_dir if downloads_dir.is_dir() else HOME
         chosen, _ = QFileDialog.getSaveFileName(win, 'Save File', str(base_dir / suggested))
@@ -3483,7 +3450,7 @@ def _run_webkit_desktop_window(http, url):
     # GDK uses the program name as the Wayland app ID without a D-Bus ID.
     # Match the existing KDE desktop entry, including already pinned launchers.
     GLib.set_prgname(release_manager.WINDOW_CLASS)
-    GLib.set_application_name('Bazzite Shortcuts Manager')
+    GLib.set_application_name('Bazzite Companion Manager')
     from gi.repository import Gdk, Gio, Gtk, WebKit
 
     if not Gtk.init_check():
@@ -3527,8 +3494,8 @@ def _run_webkit_desktop_window(http, url):
 
     def activate(application):
         window = Gtk.ApplicationWindow(application=application,
-                                       title=f'Bazzite Shortcuts Manager {APP_VERSION}')
-        icon = Path(__file__).resolve().parent/'assets/bsm-icon.png'
+                                       title=f'Bazzite Companion Manager {APP_VERSION_LABEL}')
+        icon = Path(__file__).resolve().parent/'assets/bcm-icon.png'
         if icon.is_file():
             theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
             theme.add_search_path(str(icon.parent))
@@ -3555,7 +3522,7 @@ def _run_webkit_desktop_window(http, url):
 
 def _run_app_mode_browser_window(http, url):
     """Use a separate browser window when the embedded engines are unavailable."""
-    profile_dir = HOME / '.cache/bazzite-shortcuts-manager/window-profile'
+    profile_dir = bcm_paths.cache_dir(HOME)/'window-profile'
     profile_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     common_flags = [
         f'--app={url}',
@@ -3606,7 +3573,7 @@ def _launch_dedicated_window(http, url):
 
 
 def inherit_update_report():
-    descriptor = os.environ.pop('BSM_UPDATE_REPORT_FD', '')
+    descriptor = os.environ.pop('BCM_UPDATE_REPORT_FD', '')
     if not descriptor.isdecimal():
         return None
     try:
@@ -3628,7 +3595,7 @@ def restart_installed_manager(http,dedicated_window):
             report=stack.enter_context(tempfile.TemporaryFile())
             report.write(json.dumps(http.update_report,ensure_ascii=False).encode())
             report.seek(0)
-            environment['BSM_UPDATE_REPORT_FD']=str(report.fileno())
+            environment['BCM_UPDATE_REPORT_FD']=str(report.fileno())
             descriptors.append(report.fileno())
         if not dedicated_window:
             # Keep the existing browser tab connected to the same loopback origin.
@@ -3663,12 +3630,12 @@ def serve(no_browser=False, port=0, restart_fd=-1, force_browser=False):
     http.update_report=inherit_update_report()
     http.restart_after_shutdown=False
     http.stop_requested=False
-    cache=HOME/'.cache/bazzite-shortcuts-manager'
+    cache=bcm_paths.cache_dir(HOME)
     cache.mkdir(parents=True,exist_ok=True)
     http.update_dir=Path(tempfile.mkdtemp(prefix='staging-',dir=cache))
     http.update_dir.chmod(0o700)
     url=f'http://127.0.0.1:{http.server_port}/?token={http.secret}'
-    print('Bazzite Shortcuts Manager - local interface: '+url,flush=True)
+    print('Bazzite Companion Manager - local interface: '+url,flush=True)
     dedicated_window=False
     try:
         if not no_browser and not force_browser:
@@ -3694,7 +3661,7 @@ def serve(no_browser=False, port=0, restart_fd=-1, force_browser=False):
 
 
 if __name__=='__main__':
-    ap=argparse.ArgumentParser(description='Portable Bazzite Shortcuts Manager')
+    ap=argparse.ArgumentParser(description='Portable Bazzite Companion Manager')
     ap.add_argument('--set-preferred-controller',choices=CONTROLLER_KINDS,help=argparse.SUPPRESS)
     ap.add_argument('--no-browser',action='store_true')
     ap.add_argument('--browser',action='store_true',help='Open in the system web browser instead of the dedicated desktop window')
@@ -3703,13 +3670,12 @@ if __name__=='__main__':
     ap.add_argument('--restart-fd',type=int,default=-1,help=argparse.SUPPRESS)
     ap.add_argument('--setup-tailscale',action='store_true',help=argparse.SUPPRESS)
     ap.add_argument('--reconfigure-tailscale',action='store_true',help=argparse.SUPPRESS)
-    ap.add_argument('--migrate-tailscale',action='store_true',help=argparse.SUPPRESS)
     ap.add_argument('--remote-connection',choices=['disable-http','disable-https','disable-tailscale','connection-http','connection-https'],help=argparse.SUPPRESS)
     ap.add_argument('--network-interface',default='',help=argparse.SUPPRESS)
     args=ap.parse_args()
-    if args.setup_tailscale or args.migrate_tailscale:
+    if args.setup_tailscale:
         try:
-            configure_tailscale(migrate=args.migrate_tailscale,reconfigure=args.reconfigure_tailscale)
+            configure_tailscale(reconfigure=args.reconfigure_tailscale)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(str(error),file=sys.stderr)
             raise SystemExit(1)
@@ -3722,9 +3688,9 @@ if __name__=='__main__':
     elif args.set_preferred_controller:
         set_preferred_controller(args.set_preferred_controller)
     elif args.update:
-        source=os.environ.get('BSM_SOURCE_PYZ','')
+        source=os.environ.get('BCM_SOURCE_PYZ','')
         if not source or not Path(source).is_file():
-            raise SystemExit('Run --update from the Bazzite-Shortcuts-Manager .pyz package.')
+            raise SystemExit('Run --update from the Bazzite-Companion-Manager .pyz package.')
         raise SystemExit(update_install.apply(Path(source),'manager'))
     else:
         serve(no_browser=args.no_browser,port=args.port,restart_fd=args.restart_fd,force_browser=args.browser)

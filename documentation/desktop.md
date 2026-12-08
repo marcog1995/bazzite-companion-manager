@@ -23,3 +23,5 @@ Use **Export keyboard** to back up your shortcuts before restoring defaults.
 | Clipboard | Copy a selection, paste the PC clipboard or send remote text into the focused application. Focus the intended field first. |
 
 Open **Actions Test** to preview the command for a registered action. Running the action affects the current PC session. Review the confirmation shown for disruptive commands. The **SSH Commands** page lists full commands and assigned aliases for the installed modules.
+
+[Steam Game Mode compatibility](GAMEMODE.md)

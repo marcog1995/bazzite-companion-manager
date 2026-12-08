@@ -19,7 +19,7 @@ export function referencePDF(pc, sections) {
     commands = [];
     streams.push(commands);
     rect(0, 769, 595, 73, BLUE);
-    text('BAZZITE SHORTCUTS', 42, 805, 17, true, '1 1 1');
+    text('BAZZITE COMPANION', 42, 805, 17, true, '1 1 1');
     text(pc.name + '  |  Saved configuration', 42, 785, 9, false, '0.73 0.85 0.99');
     text('Page ' + streams.length, 515, 785, 9, false, '0.73 0.85 0.99');
     y = 743;

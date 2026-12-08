@@ -1,6 +1,6 @@
 {
-  "app_id": "org.bazzite.ShortcutsManager",
+  "app_id": "io.github.marcog1995.BazziteCompanionManager",
   "format": 2,
-  "version": "1.9.0",
+  "version": "1.0.0",
   "channel": "stable"
 }

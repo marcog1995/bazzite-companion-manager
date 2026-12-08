@@ -96,7 +96,7 @@ export async function scanInvitation(decode, signal) {
   function accept(code) {
     if (!code) return false;
     try {
-      if (!code.includes('#pair=')) throw Error('This QR code is not a BSM Remote pairing invitation.');
+      if (!code.includes('#pair=')) throw Error('This QR code is not a BCM Remote pairing invitation.');
       const invitation = decode(code);
       if (!invitation.code) throw Error('This link has no pairing code. Enter the code provided by the Manager.');
       finish(invitation);

@@ -1,29 +1,17 @@
-const DATABASE = 'bsm-remote';
-const VERSION = 3;
+const DATABASE = 'bcm-remote';
+const VERSION = 1;
 
 function connect() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE, VERSION);
     request.onupgradeneeded = ({oldVersion}) => {
       const db = request.result;
-      if (oldVersion < 1) {
+      if (oldVersion === 0) {
         db.createObjectStore('pcs', {keyPath:'id'});
         db.createObjectStore('settings');
       }
-      if (oldVersion > 0) {
-        const cursor = request.transaction.objectStore('pcs').openCursor();
-        cursor.onsuccess = () => {
-          const row = cursor.result;
-          if (!row) return;
-          const {mac, wake, ...legacy} = row.value;
-          const pc = {autoSync:true, favorites:[], scopes:[], ...legacy, serial:legacy.serial ?? 0};
-          pc.favorites = pc.favorites.filter(item => !['wake','wake-on-lan','wol'].includes(item?.id));
-          row.update(pc);
-          row.continue();
-        };
-      }
     };
-    request.onblocked = () => reject(Error('Close other BSM Remote windows to finish updating local storage.'));
+    request.onblocked = () => reject(Error('Close other BCM Remote windows to finish updating local storage.'));
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       request.result.onversionchange = () => request.result.close();

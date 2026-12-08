@@ -19,12 +19,14 @@ COMMANDS = {
 }
 PACKAGES = frozenset({'bluez','qrencode-libs','lego','tailscale'} |
                      {package for group in COMMANDS.values() for package in group.values()})
-EXTERNAL_SERVICES = {'tailscaled.service':'tailscale','ydotool.service':'ydotool'}
+EXTERNAL_SERVICES = {'tailscaled.service':'tailscale'}
+SHARED_HOST_PACKAGES = frozenset({'bluez','NetworkManager','ydotool'})
+SHARED_LEGACY_SERVICES = {'plugin_loader.service','ydotool.service'}
 ZONE = re.compile(r'[A-Za-z0-9_-]{1,63}')
 
 
 def ledger_path(home):
-    return home/'.local/state/bazzite-shortcuts-manager/host-dependencies.json'
+    return home/'.local/state/bazzite-companion-manager/host-dependencies.json'
 
 
 def read(home):
@@ -46,8 +48,12 @@ def read(home):
         raise ValueError('Invalid Manager dependency ledger.')
     services = data.get('services',{})
     if not isinstance(services,dict) or any(
-            unit not in EXTERNAL_SERVICES or not isinstance(state,dict) for unit,state in services.items()):
+            unit not in (EXTERNAL_SERVICES.keys() | SHARED_LEGACY_SERVICES) or not isinstance(state,dict)
+            for unit,state in services.items()):
         raise ValueError('Invalid Manager service ownership record.')
+    # Legacy records of starting a shared service cannot make it BCM-owned.
+    for unit in SHARED_LEGACY_SERVICES:
+        services.pop(unit,None)
     return data
 
 
@@ -136,11 +142,12 @@ def plan(home):
                 and isinstance(entry.get('zone'),str) and ZONE.fullmatch(entry['zone'])
                 and type(entry.get('permanent')) is bool]
     ssh = data.get('ssh',{})
-    return {'known':sorted((layers or set()) & owned),
-            'unknown':sorted((layers or set()) - owned - preexisting),
-            'preserved':sorted(package for package in PACKAGES
+    shared = SHARED_HOST_PACKAGES & (layers or set())
+    return {'known':sorted((layers or set()) & owned - shared),
+            'unknown':sorted((layers or set()) - owned - preexisting - shared),
+            'preserved':sorted(shared | {package for package in PACKAGES
                                if package in preexisting or (layers is not None and package not in layers
-                                                              and rpm_present(package) is True)),
+                                                              and rpm_present(package) is True)}),
             'firewall':firewall,'ssh':ssh,'services':data.get('services',{}),'layersAvailable':layers is not None}
 
 

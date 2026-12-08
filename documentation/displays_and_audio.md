@@ -2,7 +2,7 @@
 
 In **Display profiles**, select **New profile** or **Capture current layout**. Profile names can include capital letters and internal spaces. Review the displays and audio output, then select **Save profiles**. Use **Preview commands** to check the layout and **Apply this layout** to activate it.
 
-Each profile can switch the audio output together with the display layout. In BSM Remote, open **Audio output** within the profile to scan for and select a device. Use **Audio → Scan audio outputs** to switch live playback independently of a profile.
+Each profile can switch the audio output together with the display layout. In BCM Remote, open **Audio output** within the profile to scan for and select a device. Use **Audio → Scan audio outputs** to switch live playback independently of a profile.
 
 | Audio mode | Behavior |
 | --- | --- |

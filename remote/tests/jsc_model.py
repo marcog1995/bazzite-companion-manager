@@ -63,7 +63,7 @@ const URL = class {
   toString() { return this.href; }
 };
 let generated = '';
-const process = {env:{BSM_PDF_TEST_OUTPUT:true}};
+const process = {env:{BCM_PDF_TEST_OUTPUT:true}};
 const writeFileSync = (_, data) => { generated = data; };
 const readFileSync = file => file === 'storage source' ? STORAGE_SOURCE : WORKER_SOURCE;
 let results = [];

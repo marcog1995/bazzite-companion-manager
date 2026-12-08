@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Execute only the three installed power operations (poweroff, reboot, suspend).
+# Supports both administrator-approved passwordless sudoers rules AND active-session
+# systemd-logind/Polkit authorization, including calls from sandboxed services
+# (NoNewPrivileges=yes) and SSH sessions.
+set -euo pipefail
+
+UID_NUM="$(id -u)"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID_NUM}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
+SELF="$(realpath -e "${BASH_SOURCE[0]}" 2>/dev/null || readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "$HOME/.local/share/bazzite-companion-manager/bin/power-ssh")"
+
+in_no_new_privs() {
+  grep -Eq '^NoNewPrivs:[[:space:]]*1([[:space:]]|$)' /proc/self/status 2>/dev/null
+}
+
+sudo_nopasswd_for_verb() {
+  local target="/usr/bin/systemctl $1"
+  command -v sudo >/dev/null 2>&1 || return 1
+  in_no_new_privs && return 1
+  local listing
+  listing="$(LC_ALL=C sudo -n -l </dev/null 2>/dev/null)" || return 1
+  python3 - "$target" "$listing" <<'PY'
+import re, sys
+
+target = sys.argv[1]
+text = sys.argv[2]
+lines = text.splitlines()
+start = 0
+for i, line in enumerate(lines):
+    if 'may run the following commands' in line.lower():
+        start = i + 1
+        break
+
+rules = []
+for line in lines[start:]:
+    if not line.strip():
+        continue
+    if re.match(r'^\s+\(', line):
+        rules.append(line.strip())
+    elif rules and re.match(r'^\s+', line):
+        rules[-1] += ' ' + line.strip()
+
+for rule in rules:
+    m = re.match(r'^\(([^)]*)\)\s*(.*)$', rule)
+    if not m:
+        continue
+    runas = m.group(1).strip()
+    runas_user = runas.split(':', 1)[0].strip()
+    if runas_user not in ('root', 'ALL'):
+        continue
+    rest = m.group(2)
+    nopasswd = False
+    for raw_part in rest.split(','):
+        part = raw_part.strip()
+        while True:
+            tag = re.match(r'^(NOPASSWD|PASSWD|SETENV|NOSETENV|EXEC|NOEXEC|FOLLOW|NOFOLLOW|LOG_INPUT|NOLOG_INPUT|LOG_OUTPUT|NOLOG_OUTPUT|INTERCEPT|NOINTERCEPT):\s*(.*)$', part)
+            if not tag:
+                break
+            if tag.group(1) == 'NOPASSWD':
+                nopasswd = True
+            elif tag.group(1) == 'PASSWD':
+                nopasswd = False
+            part = tag.group(2).strip()
+        if nopasswd and part in ('ALL', target):
+            sys.exit(0)
+sys.exit(1)
+PY
+}
+
+logind_can_power() {
+  local method
+  case "$1" in
+    poweroff) method=CanPowerOff ;;
+    reboot) method=CanReboot ;;
+    suspend) method=CanSuspend ;;
+    *) return 1 ;;
+  esac
+  command -v busctl >/dev/null 2>&1 || return 1
+  local res
+  res="$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager "$method" 2>/dev/null || true)"
+  [[ "$res" == *'"yes"'* ]]
+}
+
+check_permissions() {
+  local sandbox=0
+  in_no_new_privs && sandbox=1
+  if (( sandbox )) && [[ "${BCM_POWER_RELAYED:-0}" != 1 ]] && command -v systemd-run >/dev/null 2>&1; then
+    exec systemd-run --user --collect --wait --pipe --quiet --service-type=exec \
+      --unit="bcm-power-check-${UID_NUM}-$$" \
+      /usr/bin/env BCM_POWER_RELAYED=1 \
+      XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
+      "$SELF" --check
+  fi
+  local ok=0
+  for v in poweroff reboot suspend; do
+    local s_ok=no l_ok=no
+    if sudo_nopasswd_for_verb "$v"; then s_ok=yes; fi
+    if logind_can_power "$v"; then l_ok=yes; fi
+    printf '%-8s: sudoers-nopasswd=%-3s | systemd-logind=%-3s\n' "$v" "$s_ok" "$l_ok"
+    if [[ "$s_ok" == yes || "$l_ok" == yes ]]; then ok=$((ok + 1)); fi
+  done
+  if (( ok == 3 )); then
+    echo 'Power commands ready (passwordless authorization available).'
+    return 0
+  fi
+  echo 'WARNING: One or more power commands lack passwordless authorization. Open Install -> Power Commands in Konsole.' >&2
+  return 1
+}
+
+case "${1:-}" in
+  --check)
+    check_permissions
+    exit $?
+    ;;
+  off|poweroff) verb=poweroff ;;
+  reboot) verb=reboot ;;
+  suspend) verb=suspend ;;
+  *) echo 'Usage: power-ssh {off|reboot|suspend|--check}' >&2; exit 2 ;;
+esac
+
+# 1. Preferred path when outside NoNewPrivileges and passwordless sudoers is configured.
+if ! in_no_new_privs && sudo_nopasswd_for_verb "$verb"; then
+  exec sudo -n /usr/bin/systemctl "$verb"
+fi
+
+# 2. Passwordless systemd-logind path (works in active Desktop/Game Mode sessions,
+#    including inside NoNewPrivileges=yes user services like BCM Remote and controllers).
+err_msg=""
+if err_msg="$(/usr/bin/systemctl --no-ask-password --no-block "$verb" 2>&1)"; then
+  exit 0
+fi
+
+# 3. Relay through systemd's user manager once to escape either a NoNewPrivileges
+#    sandbox (so sudoers can run) or an inactive SSH session (so user@UID inherits
+#    active-seat logind authorization).
+if [[ "${BCM_POWER_RELAYED:-0}" != 1 ]] && command -v systemd-run >/dev/null 2>&1; then
+  exec systemd-run --user --collect --wait --pipe --quiet --service-type=exec \
+    --unit="bcm-power-${UID_NUM}-$$" \
+    /usr/bin/env BCM_POWER_RELAYED=1 \
+    XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
+    "$SELF" "$verb"
+fi
+
+printf 'ERROR: Power action "%s" failed (%s). Open Bazzite Companion Manager -> Install -> Power Commands to install passwordless sudoers authorization.\n' \
+  "$verb" "${err_msg:-authorization denied}" >&2
+exit 1

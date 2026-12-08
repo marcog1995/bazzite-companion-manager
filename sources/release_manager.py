@@ -11,31 +11,42 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+
+import bcm_paths
 import re
+import shlex
 import shutil
 import subprocess
 import stat
 import tempfile
 import zipfile
 
-VERSION = '1.9.0'
+def _xdg_root(variable, default, home):
+    path = Path(os.environ.get(variable) or default)
+    return path if path.is_absolute() and path.is_relative_to(home) else default
+
+
+VERSION = '1.0.0'
 CHANNEL = 'stable'
-APP_ID = 'org.bazzite.ShortcutsManager'
-APP_DIR = Path.home()/'.local/opt/bazzite-shortcuts-manager'
-APP_FILE = APP_DIR/'Bazzite-Shortcuts-Manager.pyz'
-WINDOW_CLASS = 'bazzite-shortcuts-manager'
-DESKTOP_FILE = Path.home()/'.local/share/applications'/(WINDOW_CLASS+'.desktop')
-ICON_DIR = Path.home()/'.local/share/icons/hicolor/256x256/apps'
-LEGACY_ICON_FILE = ICON_DIR/'bazzite-shortcuts-manager.png'
-KEYBOARD_UNIT = 'bazzite-keyboard-hotkeys.service'
-LEGACY_KEYBOARD_UNITS = ('bazzite-audio-hotkey.service', 'bazzite-session-hotkey.service')
+VERSION_LABEL = VERSION.removesuffix('.0') if VERSION.count('.') == 2 else VERSION
+APP_ID = bcm_paths.APP_ID
+APP_DIR = bcm_paths.app_dir()
+APP_FILE = APP_DIR/bcm_paths.APP_FILE_NAME
+WINDOW_CLASS = bcm_paths.SLUG
+DESKTOP_MARKER = 'X-Bazzite-Companion-Manager=true'
+ICON_PATTERN = re.compile(r'bazzite-companion-manager(?:-[0-9a-f]{12})?\.png')
+DATA_HOME = _xdg_root('XDG_DATA_HOME',Path.home()/'.local/share',Path.home())
+DESKTOP_FILE = DATA_HOME/'applications'/(WINDOW_CLASS+'.desktop')
+ICON_DIR = DATA_HOME/'icons/hicolor/256x256/apps'
+LEGACY_ICON_FILE = ICON_DIR/'bazzite-companion-manager.png'
+KEYBOARD_UNIT = bcm_paths.KEYBOARD_UNIT
 REMOTE_DEVICES_FILE = 'remote-devices.json'
 REMOTE_INVITE_FILE = 'remote-invite.json'
-KEYBOARD_UNITS = (KEYBOARD_UNIT, *LEGACY_KEYBOARD_UNITS)
+KEYBOARD_UNITS = (KEYBOARD_UNIT,)
 
 
 def icon_identity(image: bytes):
-    icon_name = 'bazzite-shortcuts-manager-' + hashlib.sha256(image).hexdigest()[:12]
+    icon_name = 'bazzite-companion-manager-' + hashlib.sha256(image).hexdigest()[:12]
     return icon_name, ICON_DIR/(icon_name+'.png')
 
 
@@ -44,25 +55,18 @@ def installed_icon_identity():
         return None
     try:
         with zipfile.ZipFile(APP_FILE) as z:
-            return icon_identity(z.read('assets/bsm-icon.png'))
+            return icon_identity(z.read('assets/bcm-icon.png'))
     except (OSError,KeyError,zipfile.BadZipFile):
         return None
 
 
 def remove_obsolete_managed_icons(current):
     """Keep one Manager-owned icon. Do not touch unrelated icon files."""
-    if ICON_DIR.is_symlink() or not ICON_DIR.is_dir():
-        return []
-    candidates = list(ICON_DIR.glob('bazzite-shortcuts-manager-*.png')) + [LEGACY_ICON_FILE]
-    removed=[]
-    for item in candidates:
-        if item == current or item.is_symlink() or not item.is_file():
-            continue
-        if item != LEGACY_ICON_FILE and not re.fullmatch(
-                r'bazzite-shortcuts-manager-[0-9a-f]{12}\.png',item.name):
-            continue
-        item.unlink()
-        removed.append(item.name)
+    removed = []
+    for path in launcher_icons(Path.home()):
+        if path != current:
+            path.unlink()
+            removed.append(path.name)
     return removed
 MAX_ARCHIVE_BYTES = 24*1024*1024
 MAX_TOTAL_UNCOMPRESSED = 70*1024*1024
@@ -75,63 +79,42 @@ REMOTE_ASSETS = {
     'icons/icon-192.png': 'image/png', 'icons/icon-512.png': 'image/png',
     'icons/apple-touch-icon.png': 'image/png',
 }
-REMOTE_LEGACY_ASSETS = REMOTE_ASSETS.copy()
 REMOTE_ASSETS.update({
     'scanner.js':'text/javascript', 'vendor/jsQR-1.4.0.js':'text/javascript',
     'vendor/jsQR-LICENSE.txt':'text/plain; charset=utf-8', 'icons/favicon.png':'image/png',
 })
-REMOTE_12_ASSETS = REMOTE_ASSETS.copy()
 REMOTE_ASSETS['display-layout.js'] = 'text/javascript'
-REMOTE_13_ASSETS = REMOTE_ASSETS.copy()
 REMOTE_ASSETS['guide.txt'] = 'text/plain; charset=utf-8'
-REMOTE_14_ASSETS = REMOTE_ASSETS.copy()
 REMOTE_ASSETS['desktop-viewer.js'] = 'text/javascript'
-REMOTE_163_ASSETS = REMOTE_ASSETS.copy()
 REMOTE_ASSETS['desktop-keyboard.js'] = 'text/javascript'
-REMOTE_165_ASSETS = REMOTE_ASSETS.copy()
 REMOTE_ASSETS.update({'desktop-audio.js':'text/javascript','qr-worker.js':'text/javascript'})
 MINIMUM_CONTENT = {
     '__main__.py','manager.py','release_manager.py','update_install.py',
     'decky_installer.py','reset_tool.py','selective_uninstall.py','service_maintenance.py','ui.html','button_glyphs.json',
-    'assets/bsm-icon.png','Bazzite-Complete/Bazzite-Toolkit/install-components.py',
-    'Bazzite-Complete/Bazzite-Controller-Shortcuts/install.sh',
-    'Decky/BazziteShortcutsManager/plugin.json',
-    'Decky/BazziteShortcutsManager/package.json',
-    'Decky/BazziteShortcutsManager/dist/index.js', 'release.json',
+    'bcm_paths.py','assets/bcm-icon.png','assets/favicon.png','BCM-Components/BCM-Toolkit/install-components.py',
+    'BCM-Components/BCM-Controller-Shortcuts/install.sh',
+    'Decky/BazziteCompanionManager/plugin.json',
+    'Decky/BazziteCompanionManager/package.json',
+    'Decky/BazziteCompanionManager/dist/index.js', 'release.json',
+    'install_selected.py', 'host_dependencies.py', 'wake_on_controller.py', 'wake_on_lan.py',
+    'remote_access.py', 'remote_acme.py', 'remote_desktop.py', 'remote_dns.py', 'remote_layout.py',
+    'remote_server.py', 'remote_sync.py', 'remote_tailscale.py', 'display_discovery.py',
+    'BCM-Components/BCM-Toolkit/bin/display_audio.py',
 }
-
-
-def lan_http_marker(home=None):
-    return (home or Path.home()) / '.config/bazzite-shortcuts-manager/lan-http-component'
-
-
-def lan_http_allowed(home=None):
-    marker = lan_http_marker(home)
-    if marker.is_symlink():
-        return False
-    try:
-        return marker.read_text(encoding='ascii').strip() == 'installed'
-    except FileNotFoundError:
-        # Legacy releases had only the shared service unit and no separate marker.
-        return True
-    except (OSError,ValueError):
-        return False
 
 
 def lan_web_installed(home=None):
     home = home or Path.home()
-    return ((home / '.config/systemd/user/bazzite-shortcuts-lan.service').is_file()
-            and lan_http_allowed(home))
+    return (home / '.config/systemd/user' / bcm_paths.REMOTE_UNIT).is_file()
 
 
-def runtime_dir():
-    return Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
+runtime_dir = bcm_paths.runtime_dir
 
 
 @contextmanager
 def installation_lock():
     """Serialize Manager maintenance across terminals and application instances."""
-    with (runtime_dir() / 'bsm-install.lock').open('a') as lock:
+    with (runtime_dir() / 'bcm-install.lock').open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
@@ -149,8 +132,6 @@ def release_channel(info):
     if not isinstance(info,dict) or info.get('app_id') != APP_ID:
         raise ValueError('Unrecognized application release metadata')
     version_tuple(info.get('version'))
-    if info.get('format') == 1 and 'channel' not in info:
-        return 'experimental'
     if info.get('format') == 2 and info.get('channel') == CHANNEL:
         return CHANNEL
     raise ValueError('Unsupported release format or distribution channel')
@@ -191,53 +172,24 @@ def inspect_pyz(pyz):
             if not MINIMUM_CONTENT.issubset(names):
                 raise ValueError('The application payload is missing required Manager or Decky files')
             info=json.loads(z.read('release.json'))
-            plugin=json.loads(z.read('Decky/BazziteShortcutsManager/package.json'))
-            identity=json.loads(z.read('Decky/BazziteShortcutsManager/plugin.json'))
+            plugin=json.loads(z.read('Decky/BazziteCompanionManager/package.json'))
+            identity=json.loads(z.read('Decky/BazziteCompanionManager/plugin.json'))
             if not all(isinstance(data, dict) for data in (info, plugin, identity)):
                 raise ValueError('Invalid Manager or Decky release metadata')
             version=info.get('version')
             channel=release_channel(info)
-            if version_tuple(version)>=(1,6,0) and not {'remote_tailscale.py','remote_dns.py'} <= names:
-                raise ValueError('Missing BSM Remote connection support')
-            if channel==CHANNEL and not {
-                'install_selected.py','Bazzite-Complete/Bazzite-Toolkit/bin/display_audio.py'
-            }.issubset(names):
-                raise ValueError('Missing stable component installer or audio helper')
-            if channel==CHANNEL and version_tuple(version)>=(1,1,0) and 'wake_on_controller.py' not in names:
-                raise ValueError('Missing Wake-on-Controller helper')
-            if version_tuple(version)>=(1,1,4):
-                if not {'remote_access.py','remote_server.py','remote_sync.py'}.issubset(names):
-                    raise ValueError('Missing BSM Remote integration files')
-            if version_tuple(version)>=(1,7,0) and 'wake_on_lan.py' not in names:
-                raise ValueError('Missing Ethernet Wake-on-LAN helper')
-            if version_tuple(version)>=(1,5,0) and 'remote_desktop.py' not in names:
-                raise ValueError('Missing Remote Desktop Streaming integration')
-            if version_tuple(version)>=(1,6,4) and 'remote_layout.py' not in names:
-                raise ValueError('Missing Remote Desktop display recovery support')
-            if version_tuple(version)>=(1,1,4):
-                assets = (REMOTE_ASSETS if version_tuple(version)>=(1,6,6) else
-                          REMOTE_165_ASSETS if version_tuple(version)>=(1,6,5) else
-                          REMOTE_163_ASSETS if version_tuple(version)>=(1,6,3) else
-                          REMOTE_14_ASSETS if version_tuple(version)>=(1,4,3) else
-                          REMOTE_13_ASSETS if version_tuple(version)>=(1,3,0) else
-                          REMOTE_12_ASSETS if version_tuple(version)>=(1,2,0) else REMOTE_LEGACY_ASSETS)
-                remote = {'BSM-Remote/'+name for name in (*assets,'LICENSE')}
-                if not remote.issubset(names):
-                    raise ValueError('Missing BSM Remote component files')
-                worker = z.read('BSM-Remote/sw.js').decode('utf-8')
-                if f"const VERSION = '{version}-" not in worker:
-                    raise ValueError('BSM Remote version does not match the Manager release')
-                for asset in assets.keys() - {'sw.js'}:
-                    checksum = base64.b64encode(hashlib.sha256(z.read('BSM-Remote/'+asset)).digest()).decode('ascii')
-                    if json.dumps(asset)+':'+json.dumps('sha256-'+checksum) not in worker:
-                        raise ValueError('BSM Remote asset integrity mismatch: '+asset)
-            if version_tuple(version)>=(1,1,5) and 'remote_acme.py' not in names:
-                raise ValueError('Missing BSM Remote automatic HTTPS setup module')
-            if version_tuple(version)>=(1,2,0) and 'assets/favicon.png' not in names:
-                raise ValueError('Missing Manager favicon')
-            if version_tuple(version)>=(1,3,0) and 'host_dependencies.py' not in names:
-                raise ValueError('Missing Manager dependency ownership helper')
-            if (plugin.get('version')!=version or identity.get('name')!='BazziteShortcutsManager'):
+            remote = {'BCM-Remote/'+name for name in (*REMOTE_ASSETS,'LICENSE')}
+            if not remote.issubset(names):
+                raise ValueError('Missing BCM Remote component files')
+            worker = z.read('BCM-Remote/sw.js').decode('utf-8')
+            if f"const VERSION = '{version}-" not in worker:
+                raise ValueError('BCM Remote version does not match the Manager release')
+            for asset in REMOTE_ASSETS.keys() - {'sw.js'}:
+                checksum = base64.b64encode(hashlib.sha256(z.read('BCM-Remote/'+asset)).digest()).decode('ascii')
+                if json.dumps(asset)+':'+json.dumps('sha256-'+checksum) not in worker:
+                    raise ValueError('BCM Remote asset integrity mismatch: '+asset)
+            if (plugin.get('version')!=version or plugin.get('name')!=bcm_paths.DECKY_PACKAGE
+                    or identity.get('name')!=bcm_paths.NAME):
                 raise ValueError('Manager and Decky release identifiers do not match')
             source=z.read('release_manager.py').decode('utf-8')
             if not re.search(r"^VERSION\s*=\s*['\"]"+re.escape(version)+r"['\"]",source,re.M):
@@ -251,7 +203,7 @@ def inspect_pyz(pyz):
                 digest=hashlib.file_digest(stream,'sha256').hexdigest()
             return {'version':version,'channel':channel,'app_id':APP_ID,'sha256':digest}
     except (zipfile.BadZipFile,UnicodeError,KeyError,TypeError,RuntimeError) as e:
-        raise ValueError('Not a compatible Bazzite Shortcuts Manager payload') from e
+        raise ValueError('Not a compatible Bazzite Companion Manager payload') from e
 
 
 def inspect_archive(path):
@@ -274,15 +226,15 @@ def inspect_archive(path):
             elif len(parts)!=1:
                 raise ValueError('The ZIP must contain exactly one Manager .pyz at the top level')
             filename=parts[-1]
-            if not re.fullmatch(r'Bazzite-Shortcuts-Manager-\d+\.\d+\.\d+\.pyz',filename,re.I):
+            if not re.fullmatch(r'Bazzite-Companion-Manager-\d+\.\d+\.\d+\.pyz',filename,re.I):
                 raise ValueError('Unexpected Manager executable name in release ZIP')
             if z.getinfo(member).file_size>MAX_ARCHIVE_BYTES:
                 raise ValueError('Embedded application exceeds the size limit')
-            with tempfile.TemporaryDirectory(prefix='bsm-inspect-') as temp:
+            with tempfile.TemporaryDirectory(prefix='bcm-inspect-') as temp:
                 app=Path(temp)/'release.pyz'
                 with z.open(member) as inp, app.open('wb') as out:shutil.copyfileobj(inp,out,128*1024)
                 meta=inspect_pyz(app)
-            if filename.lower()!=f'bazzite-shortcuts-manager-{meta["version"]}.pyz'.lower():
+            if filename.lower()!=f'bazzite-companion-manager-{meta["version"]}.pyz'.lower():
                 raise ValueError('The package filename and embedded release version differ')
             return {**meta,'member':member,'size':path.stat().st_size}
     except (zipfile.BadZipFile,KeyError,OSError,RuntimeError) as e:
@@ -311,48 +263,49 @@ def extract_payload(pyz,folder):
 
 def check_update_version(candidate):
     """Compare production versions only within the stable distribution channel."""
-    if candidate.get('channel') != CHANNEL:
-        raise ValueError('Choose a release from the stable branch')
-    incoming=version_tuple(candidate['version'])
-    official=[VERSION]
-    installed=[]
+    if candidate.get('app_id') != APP_ID or candidate.get('channel') != CHANNEL:
+        raise ValueError('Choose a Bazzite Companion Manager release from the stable branch')
+    incoming = version_tuple(candidate['version'])
+    installed = []
     if APP_FILE.exists():
-        app=inspect_pyz(APP_FILE)
-        installed.append(app['version'])
-        if app['channel']==CHANNEL:
-            official.append(app['version'])
-    backend=Path.home()/'.local/share/bazzite-shortcuts-manager/backend/release.json'
+        installed.append(inspect_pyz(APP_FILE)['version'])
+    backend = bcm_paths.data_dir()/'backend/release.json'
     if backend.is_file():
-        info=json.loads(backend.read_text(encoding='utf-8'))
-        if release_channel(info)==CHANNEL:
-            official.append(info['version'])
+        info = json.loads(backend.read_text(encoding='utf-8'))
+        release_channel(info)
         installed.append(info['version'])
-    config=Path.home()/'.config/bazzite-shortcuts-manager'
-    stamp=config/'version'
+    stamp = bcm_paths.config_dir()/'version'
     if stamp.is_file():
-        recorded=stamp.read_text(encoding='utf-8').strip()
+        recorded = stamp.read_text(encoding='utf-8').strip()
         version_tuple(recorded)
         installed.append(recorded)
-        manifest=config/'components.json'
-        if manifest.is_file():
-            components=json.loads(manifest.read_text(encoding='utf-8'))
-            if not isinstance(components,dict):
-                raise ValueError('Invalid component manifest')
-            if components.get('channel')==CHANNEL:
-                official.append(recorded)
-    newest=max(official,key=version_tuple)
-    if incoming<version_tuple(newest):
-        raise ValueError(f'Choose stable {newest} or later to update this installation')
+    newest = max([VERSION,*installed], key=version_tuple)
+    if incoming < version_tuple(newest):
+        raise ValueError(f'Choose BCM {newest} or later to update this installation')
     return max(installed,key=version_tuple) if installed else VERSION
+
+
+def owned_sudoers_rule(path, username):
+    """Return None if absent, or check an exact BCM per-user rule under sudo."""
+    from_name = {f'bcm-{name}-{username}':name for name in ('power','display-manager')}
+    feature = from_name.get(path.name)
+    if path.parent != Path('/etc/sudoers.d') or not feature:
+        return False
+    if subprocess.run(['sudo','test','-L',str(path)],timeout=10).returncode == 0:
+        return False
+    if subprocess.run(['sudo','test','-e',str(path)],timeout=10).returncode == 1:
+        return None
+    result = subprocess.run(['sudo','cat','--',str(path)],capture_output=True,text=True,timeout=10)
+    return result.returncode == 0 and result.stdout.strip() == bcm_paths.sudoers_rule(username,feature)
 
 
 def managed_ssh_installed():
     home=Path.home()
-    dispatcher=home/'.local/share/bazzite-shortcuts-manager/bin/bsm-action'
+    dispatcher=bcm_paths.data_dir(home)/'bin/bcm-action'
     if not dispatcher.is_file() or dispatcher.is_symlink():
         return False
     try:
-        data=json.loads((home/'.config/bazzite-shortcuts-manager/components.json').read_text())
+        data=json.loads((bcm_paths.config_dir(home)/'components.json').read_text())
         if isinstance(data,dict) and isinstance(data.get('components'),list):
             return 'ssh' in data['components']
     except (OSError,ValueError):
@@ -360,7 +313,7 @@ def managed_ssh_installed():
     rc=home/'.bashrc'
     try:
         return (rc.is_file() and not rc.is_symlink() and
-                '# >>> BAZZITE SHORT SSH COMMANDS >>>' in rc.read_text(encoding='utf-8'))
+                '# >>> BCM SSH COMMANDS >>>' in rc.read_text(encoding='utf-8'))
     except OSError:
         return False
 
@@ -383,9 +336,9 @@ def launcher_state():
     valid=False
     if DESKTOP_FILE.is_file() and not DESKTOP_FILE.is_symlink():
         content=DESKTOP_FILE.read_text(encoding='utf-8',errors='replace')
-        valid=('X-Bazzite-Shortcuts-Manager=true' in content and
+        valid=('X-Bazzite-Companion-Manager=true' in content and
                'Exec=python3 "'+desktop_executable()+'"' in content.splitlines() and
-               'Name=Bazzite Shortcuts Manager' in content)
+               'Name=Bazzite Companion Manager' in content)
     version=installed_version()
     icon_info=installed_icon_identity()
     icon_name,icon_path = icon_info if icon_info else ('',LEGACY_ICON_FILE)
@@ -406,18 +359,18 @@ def refresh_kde_menu():
                   if shutil.which(name)), None)
     if command is None:
         return {'refreshed':False,
-                'message':'KDE menu refresh tool was not found. The launcher files are installed, but Plasma may need a new login to show the app.'}
+                'message':'KDE menu refresh tool was not found.'}
     try:
         result=subprocess.run([command,'--noincremental'],capture_output=True,
                               text=True,timeout=25,check=False)
     except (OSError,subprocess.TimeoutExpired) as exc:
-        return {'refreshed':False,'message':f'KDE menu refresh could not complete: {exc}. The launcher files remain installed.'}
+        return {'refreshed':False,'message':f'KDE menu refresh could not complete: {exc}'}
     if result.returncode:
         note=(result.stderr or result.stdout or '').strip()[:220]
         return {'refreshed':False,
                 'message':f'KDE menu refresh exited with code {result.returncode}. {note}'}
     return {'refreshed':True,
-            'message':'KDE application index refreshed. Search for Bazzite Shortcuts Manager in the application launcher.'}
+            'message':'KDE application index refreshed.'}
 
 
 def _safe_parent(path):
@@ -454,7 +407,7 @@ def _safe_parent(path):
 
 def _atomic_bytes(dest,data,mode=0o644):
     _safe_parent(dest)
-    fd,tmp=tempfile.mkstemp(prefix='.bsm-',dir=dest.parent)
+    fd,tmp=tempfile.mkstemp(prefix='.bcm-',dir=dest.parent)
     try:
         with os.fdopen(fd,'wb') as f:
             f.write(data);f.flush();os.fsync(f.fileno())
@@ -463,34 +416,111 @@ def _atomic_bytes(dest,data,mode=0o644):
     finally:Path(tmp).unlink(missing_ok=True)
 
 
-def _remove_obsolete_managed_entries():
-    """Retire duplicate *Manager-owned* desktop IDs from earlier installations.
+def launcher_roots(home, *, system=False):
+    if system:
+        return (Path('/usr/local/share/applications'), Path('/usr/share/applications'),
+                Path('/etc/xdg/autostart'))
+    data = home/'.local/share'
+    config = home/'.config'
+    return tuple(dict.fromkeys((data/'applications', _xdg_root('XDG_DATA_HOME', data, home)/'applications',
+                                config/'autostart', _xdg_root('XDG_CONFIG_HOME', config, home)/'autostart',
+                                home/'Desktop')))
 
-    The canonical entry is never removed. Do not touch unmarked user-created
-    shortcuts, unrelated applications, or symbolic links.
-    """
-    removed=[]
-    folder=DESKTOP_FILE.parent
-    if not folder.is_dir() or folder.is_symlink():
-        return removed
-    for old in folder.glob('*.desktop'):
-        if old==DESKTOP_FILE or old.is_symlink() or not old.is_file():
-            continue
-        # Restrict cleanup to the namespace used by this project, then verify
-        # the ownership marker before changing anything.
-        stem=old.stem.lower()
-        if not (stem.startswith('bazzite-shortcuts-manager') or
-                stem.startswith('org.bazzite.shortcutsmanager')):
-            continue
+
+def safe_launcher_parent(path, home):
+    anchor = home if path.is_relative_to(home) else Path('/')
+    return all(not p.is_symlink() for p in path.parents if p != anchor and p.is_relative_to(anchor))
+
+
+def manager_desktop_id(name):
+    return name.endswith('.desktop') and name.lower().startswith(
+        ('bazzite-companion-manager', 'io.github.marcog1995.bazzitecompanionmanager'))
+
+
+def _owned_executable(value, home):
+    if not value:
+        return False
+    path = Path(value.replace('%%', '%'))
+    if not path.is_absolute() or '..' in path.parts:
+        return False
+    # Compare both forms of the trusted home path on immutable distributions.
+    for root in (home, home.resolve()):
+        app = bcm_paths.app_dir(root)
+        data = bcm_paths.data_dir(root)
+        if path.parent == app and re.fullmatch(
+                r'Bazzite-Companion-Manager(?:-\d+\.\d+\.\d+)?\.pyz',path.name,re.I):
+            return True
+        if path.is_relative_to(data/'remote-desktop') and path.name == 'sunshine':
+            return True
+    return False
+
+
+def managed_desktop(path, home):
+    if path.is_symlink() or not path.is_file() or not safe_launcher_parent(path, home):
+        return False
+    lines = path.read_text(encoding='utf-8',errors='replace').splitlines()
+    fields = [line.partition('=')[2] for line in lines if line.startswith(('Exec=', 'TryExec='))]
+    if path.is_relative_to(home) and manager_desktop_id(path.name) and DESKTOP_MARKER in lines:
+        return True
+    for value in fields:
         try:
-            body=old.read_text(encoding='utf-8',errors='replace')
-            if not any(line.strip()=='X-Bazzite-Shortcuts-Manager=true'
-                       for line in body.splitlines()):
+            words = shlex.split(value)
+        except ValueError:
+            continue
+        if any(_owned_executable(word,home) for word in words):
+            return True
+    return False
+
+
+def launcher_artifacts(home, *, system=False):
+    desktop = []
+    links = []
+    for folder in launcher_roots(home,system=system):
+        if not folder.is_dir() or not safe_launcher_parent(folder/'entry',home):
+            continue
+        entries = folder.rglob('*.desktop') if folder.name == 'applications' else folder.glob('*.desktop')
+        for path in entries:
+            if not safe_launcher_parent(path,home):
                 continue
-            old.unlink()
-            removed.append(old.name)
-        except OSError as exc:
-            raise RuntimeError('Cannot remove a previous Manager-owned KDE shortcut: '+str(old)) from exc
+            if path.is_symlink():
+                links.append(path)
+            elif managed_desktop(path,home):
+                desktop.append(path)
+    binaries = (Path('/usr/local/bin'),) if system else (home/'.local/bin',)
+    for folder in binaries:
+        if safe_launcher_parent(folder/'entry',home):
+            links.extend(path for path in folder.glob('*') if path.is_symlink())
+    for path in links:
+        try:
+            target = Path(os.path.abspath(path.parent/os.readlink(path)))
+            if (_owned_executable(str(target),home) or target in desktop or
+                    managed_desktop(target,home) or
+                    not target.exists() and manager_desktop_id(target.name) and
+                    target.parent in launcher_roots(home)):
+                desktop.append(path)
+        except FileNotFoundError:
+            continue
+    return desktop
+
+
+def launcher_icons(home, *, system=False):
+    data = home/'.local/share'
+    roots = ((Path('/usr/local/share'),Path('/usr/share')) if system else
+             dict.fromkeys((data, _xdg_root('XDG_DATA_HOME',data,home))))
+    for root in roots:
+        for folder in ((root/'icons/hicolor/256x256/apps'), (root/'pixmaps')):
+            if safe_launcher_parent(folder/'icon',home):
+                yield from (path for path in folder.glob('bazzite-companion-manager*.png')
+                            if ICON_PATTERN.fullmatch(path.name) and (path.is_symlink() or path.is_file()))
+
+
+def _remove_obsolete_managed_entries():
+    removed = []
+    for path in launcher_artifacts(Path.home()):
+        if path == DESKTOP_FILE or path.parent.name != 'applications' or not manager_desktop_id(path.name):
+            continue
+        path.unlink()
+        removed.append(path.name)
     return removed
 
 
@@ -506,7 +536,7 @@ def _remove_obsolete_versioned_bundles():
     for old in APP_DIR.iterdir():
         if old==APP_FILE or old.is_symlink() or not old.is_file():
             continue
-        if not re.fullmatch(r'Bazzite-Shortcuts-Manager-\d+\.\d+\.\d+\.pyz', old.name, re.I):
+        if not re.fullmatch(r'Bazzite-Companion-Manager-\d+\.\d+\.\d+\.pyz', old.name, re.I):
             continue
         try:
             if inspect_pyz(old)['app_id']!=APP_ID:
@@ -525,26 +555,28 @@ def install_launcher(pyz):
     metadata=inspect_pyz(pyz)
     check_update_version(metadata)
     _safe_parent(APP_FILE)
+    if DESKTOP_FILE.is_symlink() and DESKTOP_FILE in launcher_artifacts(Path.home()):
+        DESKTOP_FILE.unlink()
     _safe_parent(DESKTOP_FILE)
-    if DESKTOP_FILE.is_file() and 'X-Bazzite-Shortcuts-Manager=true' not in DESKTOP_FILE.read_text(errors='replace'):
+    if DESKTOP_FILE.is_file() and 'X-Bazzite-Companion-Manager=true' not in DESKTOP_FILE.read_text(errors='replace'):
         raise ValueError('Existing KDE shortcut belongs to another application')
     # No dependency on the Downloads directory or extracted release archive.
     if pyz!=APP_FILE:
         _atomic_bytes(APP_FILE,pyz.read_bytes(),0o755)
     else:
         APP_FILE.chmod(0o755)
-    with zipfile.ZipFile(APP_FILE) as z:icon=z.read('assets/bsm-icon.png')
+    with zipfile.ZipFile(APP_FILE) as z:icon=z.read('assets/bcm-icon.png')
     icon_name,icon_path=icon_identity(icon)
     _atomic_bytes(icon_path,icon)
     # Escape field-code and shell-sensitive characters in desktop-entry arguments.
     executable=desktop_executable()
     desktop=(
-        '[Desktop Entry]\nType=Application\nName=Bazzite Shortcuts Manager\n'
-        'Comment=Configure Bazzite actions and shortcuts\n'
+        '[Desktop Entry]\nType=Application\nName=Bazzite Companion Manager\n'
+        'Comment=Manage, automate and remotely control your Bazzite PC\n'
         f'Exec=python3 "{executable}"\nIcon={icon_name}\n'
-        'Terminal=false\nCategories=Utility;Settings;\n'
+        'Terminal=false\nCategories=Utility;\n'
         f'StartupWMClass={WINDOW_CLASS}\n'
-        'X-Bazzite-Shortcuts-Manager=true\n')
+        'X-Bazzite-Companion-Manager=true\n')
     _atomic_bytes(DESKTOP_FILE,desktop.encode('utf-8'))
     # Check the actual installed application, desktop entry, and icon before
     # claiming success. The Plasma index is a separate best-effort step.

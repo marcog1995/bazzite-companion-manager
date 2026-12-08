@@ -75,16 +75,27 @@ class WakeLanTests(unittest.TestCase):
 
     def test_remote_inventory_is_read_only_without_elevation(self):
         with patch.object(wol,'command',return_value='Supports Wake-on: pg\nWake-on: g\n') as run:
-            report = wol.public_inventory(self.host)
+            report = wol.public_inventory(self.host,home=self.root)
         self.assertEqual(report,{'observed':True,'adapters':[{
-            'interface':'eno1','mac':'02:00:00:00:00:01','enabled':True,'supported':True}]})
+            'interface':'eno1','mac':'02:00:00:00:00:01','enabled':True,'supported':True,'source':'driver','profileMagic':False}]})
         run.assert_called_once_with('fixture','eno1')
         self.assertFalse(self.host.writes)
         with patch.object(wol,'command',side_effect=wol.PermissionNeeded('Privilege needed')) as run:
-            adapter, = wol.public_inventory(self.host)['adapters']
+            adapter, = wol.public_inventory(self.host,home=self.root)['adapters']
         self.assertIsNone(adapter['supported'])
         self.assertIsNone(adapter['enabled'])
         run.assert_called_once_with('fixture','eno1')
+
+    def test_saved_driver_result_is_labeled_and_requires_the_same_profile(self):
+        self.host.setting = 'magic'
+        self.host.flags = 'g'
+        wol.enable(self.root,self.host,self.uuid)
+        with patch.object(wol,'command',side_effect=wol.PermissionNeeded('Privilege needed')):
+            adapter, = wol.public_inventory(self.host,home=self.root)['adapters']
+            self.assertEqual((adapter['enabled'],adapter['source']),(True,'saved'))
+            self.host.setting = 'default'
+            adapter, = wol.public_inventory(self.host,home=self.root)['adapters']
+            self.assertEqual((adapter['enabled'],adapter['source']),(None,'unverified'))
 
     def test_enables_magic_live_and_in_profile_and_restores_both(self):
         adapter, = wol.inventory(self.root, self.host)['adapters']
