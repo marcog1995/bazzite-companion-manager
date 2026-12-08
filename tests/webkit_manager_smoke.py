@@ -60,7 +60,11 @@ window.fetch = async (path, opts = {}) => {
       gameModeEnabled:wakeGameMode,testStatus:wakeTest},
       {id:'bt-fixture',name:wakeAlias||'Wireless Controller',originalName:'Wireless Controller',alias:wakeAlias,
         state:'Enabled',connection:'Bluetooth',present:true,names:[],canTest:true,gameModeEnabled:true,
-        classification:'Controller'}]
+        classification:'Controller'},
+      {id:'generic-fixture',name:'Fixture keyboard',state:'Disabled',connection:'USB',present:true,names:[],
+        classification:'Generic Device',canClassify:true},
+      {id:'unknown-fixture',name:'Fixture receiver',state:'Disabled',connection:'USB',present:true,names:[],
+        classification:'Unclassified',canClassify:true}]
   });
   if (path === '/api/controller/wake/device') {
     const body = JSON.parse(opts.body);
@@ -274,11 +278,19 @@ def exercise(html, origin, width):
       return true;
     """)
     wait_for(lambda: 'Via USB hub' in run("return document.querySelector('#wakeDevices').textContent"))
+    assert 'USB hub · USB hub fixture · 1-2.4' in run("return document.querySelector('#wakeControllerRows').innerText")
+    assert run("return !document.querySelector('#wakeOtherDevices').open") == 'true'
+    assert 'Fixture keyboard' not in run("return document.querySelector('#wakeDevices').innerText")
+    run("document.querySelector('#wakeOtherDevices summary').click();return true;")
+    other = run("return document.querySelector('#wakeOtherDevices').innerText")
+    assert all(label in other for label in ('Fixture keyboard','Fixture receiver','Disabled'))
+    assert run("return document.querySelectorAll('#wakeOtherDevices [data-wake-toggle],#wakeOtherDevices [data-wake-session]').length") == '0'
     run("document.querySelector('[data-wake-session]').click();return true;")
     wait_for(lambda: run("return wakeRequests.length === 1 && !document.querySelector('[data-wake-session]').checked") == 'true')
     assert run("return wakeRequests[0].id === 'usb-fixture' && wakeRequests[0].enabled === false") == 'true'
     run("document.querySelector('[data-wake-test]').click();return true;")
     wait_for(lambda: 'Test ready' in run("return document.querySelector('#wakeDevices').textContent"))
+    assert run("return document.querySelector('#wakeOtherDevices').open") == 'true'
     assert run("return wakeRequests[1].action") == 'test'
     run("wakeTest='verified';document.querySelector('#wakeRefresh').click();return true;")
     wait_for(lambda: 'Game Mode confirmed' in run("return document.querySelector('#wakeDevices').textContent"))

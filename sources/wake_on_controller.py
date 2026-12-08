@@ -90,6 +90,10 @@ def classification(settings, key, automatic):
     return override if override in DEVICE_CLASSES else automatic
 
 
+def game_mode_enabled(settings, key, device_class):
+    return bool(key and device_class == CONTROLLER and key not in settings.get('excluded', []))
+
+
 def physical_input(node):
     """BlueZ uses UHID for real Bluetooth devices; Steam Input uses virtual evdev."""
     parts = node.parts
@@ -526,7 +530,7 @@ def run_wake_switch(home, log):
             record(source + '. Wake practice complete. Session left unchanged.')
             return
         enabled = switch_on_wake_path(home).is_file()
-        permitted = key and key not in settings.get('excluded', []) and classification(settings,key,CONTROLLER) == CONTROLLER
+        permitted = game_mode_enabled(settings, key, classification(settings, key, CONTROLLER))
         if not (enabled and permitted):
             observation(key, 'disabled', observed, reconnected=reconnected)
             reason = 'Wake on Controller is off' if not enabled else 'Game Mode switching is disabled for this controller'
@@ -1507,7 +1511,8 @@ def inventory(host, home, *, uid=None):
         targets = adapters if key.startswith(('adapter-', 'hub-')) else devices
         targets.setdefault(key, unavailable(key, summary))
     counters = wake_event_counters(host)
-    hubs = host.usb_hub_targets(devices.values())
+    classes = {key: classification(monitor, key, target.automatic) for key, target in devices.items()}
+    hubs = host.usb_hub_targets(target for key, target in devices.items() if classes[key] == CONTROLLER)
     adapters.update({target.key:target for target in hubs.values()})
     observations = monitor.get('observations', {})
     diagnostics.append(('Wake source evidence: ' + str(len(counters)) +
@@ -1535,18 +1540,21 @@ def inventory(host, home, *, uid=None):
     device_rows = []
     for target in sorted(devices.values(), key=lambda item: (not item.present, item.name.casefold(), item.key)):
         row = target.public(records.get(target.key), uid)
+        selected = classes[target.key]
+        if selected != CONTROLLER:
+            row.update(state='Disabled', enabled=False, canToggle=False)
+            row['diagnostic'] = 'Classify as Controller to allow Wake on Controller.'
         path = target.path
         if target.connection == 'Bluetooth' and path is not None:
             adapter = objects.get(str(path), {}).get(DEVICE, {}).get('Adapter', '')
             path = host.adapter_transport(adapter)[0] if adapter else None
         if path in counters:
             row['diagnostic'] += ' Kernel event counter readable.'
-        hub = hubs.get(path.parent) if target.key.startswith('usb-') and isinstance(path,Path) else None
+        hub = hubs.get(path.parent) if selected == CONTROLLER and isinstance(path, Path) and target.key.startswith('usb-') else None
         if hub and hub.value is not None and target.status == 'Unsupported' and sleep['supported']:
             row['state'] = 'Via USB hub' if hub.status == 'Enabled' else 'Requires Configuration'
             row['diagnostic'] = ('Wake is available through the shared USB hub.' if hub.status == 'Enabled'
                                  else 'Check the shared USB hub wake settings.')
-        selected = classification(monitor,target.key,target.automatic)
         observed = observations.get(target.key)
         alias = monitor.get('aliases',{}).get(target.key)
         row.update(name=alias or target.name, originalName=target.name, alias=alias or '',
@@ -1559,10 +1567,9 @@ def inventory(host, home, *, uid=None):
                    wakeVerified=bool(observed), lastWake=observed, hub=hub.key if hub else None,
                    canTest=bool(selected == CONTROLLER and sleep['supported'] and target.present and
                                 (target.status == 'Enabled' or (hub and hub.status == 'Enabled'))),
-                   gameModeEnabled=target.key not in monitor.get('excluded', []),
+                   gameModeEnabled=game_mode_enabled(monitor, target.key, selected),
                    testStatus=test.get('status') if test.get('id') == target.key else None,
                    testKind=test.get('kind') if test.get('id') == target.key else None)
-        row['canToggle'] &= selected == CONTROLLER
         device_rows.append(row)
     return {
         'devices': device_rows,

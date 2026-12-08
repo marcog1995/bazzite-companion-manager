@@ -1,5 +1,10 @@
 # Release notes
 
+## 1.10.1 — Experimental integration
+
+- Report generic and unclassified devices as disabled for Wake on Controller and place them under a collapsed Other devices panel.
+- Show the associated USB hub name and port path on controller rows that use hub wake.
+
 ## 1.10.0 — Experimental integration
 
 - Unified Wake on Controller detection across Bluetooth, USB and receivers. Added manual device classification and separated inferred wake from confirmed hardware signals.

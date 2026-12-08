@@ -47,6 +47,10 @@
 .wake-dependencies{justify-self:start}
 .wake-adapters h4{margin:4px 0 6px}
 .wake-devices{display:grid;gap:6px}
+.wake-devices h4{margin:4px 0}
+.wake-other-devices{border:1px solid var(--border);border-radius:9px}
+.wake-other-devices>summary{cursor:pointer;padding:9px 10px}
+.wake-other-devices>.wake-devices{padding:0 10px 10px}
 .wake-device{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;padding:9px 10px;border:1px solid var(--border);border-radius:9px;background:var(--panel2)}
 .wake-device p{margin-top:3px}
 .wake-device .controls{justify-content:flex-end;margin:0;gap:6px 10px}
@@ -328,7 +332,13 @@
   <p class="mini-note" id="wakeSleep"></p>
   <div id="wakeDiagnostics" role="status"></div>
   <button class="btn tiny wake-dependencies" type="button" id="wakeInstallDependencies" hidden>Install Missing Dependencies</button>
-  <div id="wakeDevices" class="wake-devices" aria-live="polite"><p class="mini-note">Looking for controllers…</p></div>
+  <div id="wakeDevices" class="wake-devices" aria-live="polite">
+   <div id="wakeControllerRows" class="wake-devices"><p class="mini-note">Looking for controllers…</p></div>
+   <details id="wakeOtherDevices" class="wake-other-devices" hidden>
+    <summary>Other devices</summary>
+    <div id="wakeOtherRows" class="wake-devices"></div>
+   </details>
+  </div>
   <div class="wake-adapters" id="wakeAdapters" hidden>
    <h4>Bluetooth adapters and USB hubs</h4>
    <div id="wakeAdapterRows" class="wake-devices"></div>
@@ -1824,6 +1834,7 @@ function renderWakeDevices(payload){
    esc(adapter.location||'Unavailable')+'</p><p class="mini-note">'+esc(adapter.diagnostic)+'</p></div>'+
    '<div class="controls"><span class="chip">'+esc(adapter.state)+'</span>'+enable+restore+'</div></article>';
  }).join('');
+ const adaptersById=new Map(payload.adapters.map(adapter=>[adapter.id,adapter]));
  const renderDevice=device=>{
   const details=[device.connection,device.location,!device.present?'Unavailable':device.connected===false?'Disconnected':'']
    .filter(Boolean).join(' · ');
@@ -1855,7 +1866,9 @@ function renderWakeDevices(payload){
   const lastReconnect=device.lastReconnection?'<p class="mini-note">Last inferred wake or early reconnection · '+
    esc(new Date(device.lastReconnection.observed*1000).toLocaleString())+' · '+
    esc(gameModeLabel(device.lastReconnection.gameMode))+'</p>':'';
-  const hub=payload.adapters.find(adapter=>adapter.id===device.hub);
+  const hub=adaptersById.get(device.hub);
+  const hubLabel=hub?'<p class="mini-note">'+
+   esc(['USB hub',hub.name==='USB hub'?'':hub.name,hub.location].filter(Boolean).join(' · '))+'</p>':'';
   const enableHub=device.classification==='Controller'&&hub?.canEnable?'<button class="btn tiny" type="button" data-wake-hub="'+esc(hub.id)+
    '">Enable wake via USB hub</button>':'';
   const toggle=device.canToggle?'<label><input type="checkbox" role="switch" aria-label="Enable wake for '+esc(device.name)+
@@ -1864,15 +1877,20 @@ function renderWakeDevices(payload){
    '">Restore Previous Setting</button>':'';
   return '<article class="wake-device"><div><strong>'+esc(device.name)+'</strong><p class="mini-note">'+esc(details+' · '+(device.manualClassification?'Manual':'Automatic')+' '+(device.classification||'Controller'))+
    '</p>'+(device.alias?'<p class="mini-note">Detected as '+esc(device.originalName)+'</p>':'')+names+
-   '<p class="mini-note">'+esc(device.diagnostic)+'</p>'+observed+lastReconnect+test+
+   hubLabel+'<p class="mini-note">'+esc(device.diagnostic)+'</p>'+observed+lastReconnect+test+
    '</div><div class="controls"><span class="chip">'+esc(device.state)+'</span>'+
    toggle+restore+enableHub+gameMode+verify+rename+classifier+'</div></article>';
  };
- $('wakeDevices').innerHTML=[['Controller','Recognized Controllers'],['Unclassified','Unclassified Devices'],['Generic Device','Generic Devices']]
-  .map(([type,title])=>{
-   const devices=payload.devices.filter(device=>(device.classification||'Controller')===type);
-   return devices.length?'<h4>'+title+'</h4>'+devices.map(renderDevice).join(''):'';
-  }).join('')||'<p class="mini-note">No controllers detected. Pair a Bluetooth controller or connect a USB device, then refresh.</p>';
+ const group=(type,title)=>{
+  const devices=payload.devices.filter(device=>device.classification===type);
+  return devices.length?'<h4>'+title+'</h4>'+devices.map(renderDevice).join(''):'';
+ };
+ $('wakeControllerRows').innerHTML=group('Controller','Recognized Controllers')||
+  '<p class="mini-note">No controllers detected. Pair a Bluetooth controller or connect a USB device, then refresh.</p>';
+ const otherDevices=group('Unclassified','Unclassified Devices')+group('Generic Device','Generic Devices');
+ $('wakeOtherRows').innerHTML=otherDevices;
+ $('wakeOtherDevices').hidden=!otherDevices;
+ if(!otherDevices)$('wakeOtherDevices').open=false;
 }
 async function loadWakeDevices(){
  if(wakeLoading||wakeBusy)return;
@@ -1880,7 +1898,9 @@ async function loadWakeDevices(){
  $('wakeRefresh').disabled=true;
  try{renderWakeDevices(await api('/api/controller/wake'));}
  catch(e){
-  $('wakeDevices').textContent='';
+  $('wakeControllerRows').textContent='';
+  $('wakeOtherRows').textContent='';
+  $('wakeOtherDevices').hidden=true;
   $('wakeAdapters').hidden=true;
   $('wakeDiagnostics').textContent=e.message;
  }

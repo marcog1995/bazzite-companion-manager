@@ -42,6 +42,8 @@ The adapter setting can let any paired device that BlueZ already allows wake the
 
 Some 2.4 GHz receivers, such as the GameSir Nova Lite receiver, change their USB product ID when the controller turns on. The Manager can identify this wake when the hub reports an event and Linux finds the gamepad on the same USB port. If the receiver has no individual wake setting, use **Enable wake via USB hub** when offered. This setting applies to the whole hub and can allow other devices on it to wake the PC.
 
+The controller's row shows the associated USB hub's name and Linux port path. Compare them with the entries under **Bluetooth adapters and USB hubs** when several hubs are connected.
+
 ### Switch to Game Mode after waking with a controller
 
 The optional **Wake on Controller** setting is off by default. It requires the controller reader, the **Desktop / Game Mode Switch** component and kernel wake reporting. Once enabled, use **Game Mode after wake** on each listed controller or receiver to choose which ones may switch sessions. A switch can close open desktop programs and discard unsaved work.
@@ -63,7 +65,7 @@ Some PCs keep the Bluetooth adapter or USB receiver powered during suspend and c
 
 ### Device classification
 
-**Recognized Controllers**, **Unclassified Devices** and **Generic Devices** group the relevant devices. The Manager uses BlueZ class and appearance, USB interface and driver information, and Linux joystick inputs. Open **Classification** on a row to choose **Controller**, **Generic Device** or **Unclassified**. Choose **Automatic** to remove the override. Only controllers can contribute evidence for Game Mode. A manual classification does not change BlueZ, udev or the hardware wake policy.
+**Recognized Controllers** shows the devices eligible for Wake on Controller. Expand **Other devices** to see **Unclassified Devices** and **Generic Devices**. Both groups show **Disabled** for Wake on Controller, regardless of the hardware wake policy. Open **Classification** on a row to choose **Controller**, **Generic Device** or **Unclassified**. Choose **Automatic** to remove the override. Automatic detection uses BlueZ class and appearance, USB interface and driver information, and Linux joystick inputs. Classification applies only to Wake on Controller.
 
 A USB receiver may be present while all its controllers are off. Classify the receiver as **Controller** if its identity is uncertain and it belongs to a gamepad. A shared receiver still needs controller-specific evidence when its USB wake report could describe another input function. If the receiver exposes only keyboard or mouse events, those events do not count as gamepad activity. Overrides are stored across updates. Bluetooth uses the paired device identity. USB uses the device and physical port, including the serial where available. Devices without a unique serial on a different port or in a different USB mode may appear separately.
 

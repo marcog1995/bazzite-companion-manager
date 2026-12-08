@@ -4,7 +4,7 @@
 >
 > **Integration baseline:** Alberto's `experimental` at `31251ca` and the local 1.6.8 checkpoint `519631d`.
 >
-> **Current milestone:** 1.10.0 Experimental Integration. Product integration and reproducible test coverage are in place. Live hardware and network acceptance remains open.
+> **Current milestone:** 1.10.1 Experimental Integration. Product integration and reproducible test coverage are in place. Live hardware and network acceptance remains open.
 
 ---
 
@@ -59,6 +59,7 @@ The local baseline `d188c74` and Alberto's baseline `3e5571f` have identical Git
 - [x] Keep Wake-on-Controller independent, including USB and Bluetooth diagnostics and the per-device Game Mode option.
 - [x] Keep per-device names and use one automatic wake decision across Bluetooth, wired USB and wireless receivers. Prefer strong evidence and allow a bounded fallback based on activity from one physical gamepad. A reconnect alone cannot trigger the switch.
 - [x] Store manual Controller, Generic Device and Unclassified overrides separately from hardware settings. Exclude generic functions and virtual devices from controller evidence. The open Manager panel refreshes on kernel device events.
+- [x] Report generic and unclassified devices as disabled for Wake on Controller. Keep them under **Other devices** and show the associated USB hub name and port path for controller rows that use hub wake.
 - [x] Confirm from the previous live journal that the DualShock 4 triggered the switch through the Bluetooth adapter counter and paired controller connection. An earlier reconnect without hardware evidence left Plasma active.
 - [ ] Verify the new unified decision on physical DualShock 4, Steam, Xbox, generic pads and receiver devices. Check mouse, keyboard, power and Ethernet wakes with a pad reconnecting. Some systems cannot expose definitive wake-source evidence.
 - [ ] Verify real Magic Packet wake with compatible adapter and firmware and verify rollback after a profile or hardware change. Recheck controller wake on supported hardware.
@@ -97,6 +98,7 @@ The local baseline `d188c74` and Alberto's baseline `3e5571f` have identical Git
 - [x] Pass 146 Python tests, 15 JavaScriptCore tests and both WebKitGTK smoke suites for 1.9.0. Use isolated paths and simulated command results for dependency and service removal, DNS recovery, rate limiting, Decky hotplug order and uninstall retries. Exercise HTTPS scanner capture and image import with a local fixture certificate, and verify HTTP external pairing links without the integrated scanner.
 - [x] Repeat live Sunshine audio and video playback through Local HTTP, fixture Local HTTPS and installed Tailscale Serve on the Bazzite host. Use a temporary X11 session, Brave, a synthetic audio source and the pinned bridge. Verify the input data channel opens and that disabling Local HTTP preserves Tailscale playback.
 - [x] Pass 151 Python tests, 16 JavaScriptCore tests and both WebKitGTK smoke suites for 1.10.0. Exercise confirmed wake, resume inference, missing and competing evidence, controller classification, an official Tailscale logout and login sequence with simulated commands, driver readback with restricted permissions, Clipboard search and clearing, and dismissal of an active operation log.
+- [x] Pass 152 Python tests, 16 JavaScriptCore tests and both WebKitGTK smoke suites for 1.10.1. Verify the disabled state independently of the hardware wake flag, the collapsed device groups and the associated hub name and port.
 - [ ] Verify 1.10.0 on physical controllers and Decky in Game Mode, reconnect with a different Tailscale account, send an actual Magic Packet and repeat viewer checks in mobile Safari and installed PWAs. The earlier live wake logs and current read-only Ethernet profile check do not exercise the new build on physical wake hardware.
 - [ ] Complete real-device and network acceptance before considering promotion. The current isolated runs used Tailscale 1.106.4 and did not update the existing Manager installation. The physical or isolated checks listed in the product guides apply to the releases in which they ran.
 
@@ -115,6 +117,7 @@ The local baseline `d188c74` and Alberto's baseline `3e5571f` have identical Git
 | Independent connections | Experimental Integration 1.8.0 | `74112d0` | Brought the three access methods into one shared runtime and exercised all three with isolated browser streaming. Real-device acceptance remains open. |
 | Manager and Remote refinements | Experimental Integration 1.9.0 | This milestone | Added owned-resource cleanup, connection controls, Decky detection, local view panning and dashboard preferences. Mobile and Game Mode acceptance remains open. |
 | Controller wake and Remote fixes | Experimental Integration 1.10.0 | This milestone | Unified controller detection, added device classification, fixed Bluetooth Decky discovery and refined Tailscale setup, Ethernet wake reporting and Remote controls. Physical acceptance remains open. |
+| Controller wake inventory | Experimental Integration 1.10.1 | This milestone | Clarified the disabled state for other devices and identified the physical hub associated with controller wake. |
 
 ## Promotion to Stable Checklist
 

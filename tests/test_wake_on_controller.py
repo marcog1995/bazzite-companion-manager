@@ -153,6 +153,26 @@ class WakeTests(unittest.TestCase):
         self.host.input(path, 3, 'USB gamepad')
         return path, self.row('USB')['id']
 
+    def test_generic_and_unclassified_devices_are_disabled_in_controller_wake(self):
+        unknown, key = self.bt_pair(appearance=0, allowed=True)
+        adapter = self.host.objects[unknown][wake.DEVICE]['Adapter']
+        keyboard = self.host.bluetooth(adapter, 2, appearance=0x03C1, allowed=True)
+        rows = {row['classification']: row for row in self.rows()}
+        for device_class in (wake.GENERIC, wake.UNCLASSIFIED):
+            row = rows[device_class]
+            self.assertEqual(row['state'], 'Disabled')
+            self.assertFalse(row['enabled'])
+            self.assertFalse(row['gameModeEnabled'])
+            self.assertFalse(row['canToggle'])
+        self.assertTrue(self.host.bluez_value(unknown))
+        self.assertTrue(self.host.bluez_value(keyboard))
+        with wake.edit_wake_monitor(self.home) as state:
+            state['classifications'] = {key: {'classification': wake.CONTROLLER}}
+        row = next(row for row in self.rows() if row['id'] == key)
+        self.assertEqual(row['state'], 'Enabled')
+        self.assertTrue(row['gameModeEnabled'])
+        self.assertTrue(row['canToggle'])
+
     def test_manual_usb_receiver_classification_gates_the_device_counter(self):
         receiver = self.host.usb(4,value='enabled',name='Wireless adapter')
         self.host.put(receiver/'bDeviceClass','00')
@@ -576,12 +596,13 @@ class WakeTests(unittest.TestCase):
         self.assertEqual([call.args[-1] for call in execute.call_args_list],['wake-game','status'])
 
     def test_shared_hub_wake_requires_a_verified_physical_port(self):
-        hub = self.host.usb(2)
+        hub = self.host.usb(2,name='Front-panel hub')
         self.host.put(hub/'bDeviceClass','09')
         receiver = self.host.usb('2.3',hub=hub,value=None)
         self.host.input(receiver,1,'Xbox-compatible controller')
         adapter, = self.adapter_rows()
         self.assertEqual(adapter['connection'],'USB hub')
+        self.assertEqual((adapter['name'],adapter['location']),('Front-panel hub','1-2'))
         self.assertTrue(adapter['canEnable'])
         self.assertEqual(self.row('USB')['hub'],adapter['id'])
         wake.change_usb(self.host,self.uid,adapter['id'],'enable')
