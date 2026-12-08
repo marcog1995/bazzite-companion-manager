@@ -242,6 +242,103 @@ export function trackDesktopTools(stage, signal) {
   return {toggle,close};
 }
 
+export function clampView(position, width, height, imageWidth, imageHeight, visibleTop, visibleHeight) {
+  const scale = Math.min(width/(imageWidth||width),height/(imageHeight||height));
+  const fittedWidth = (imageWidth||width)*scale;
+  const fittedHeight = (imageHeight||height)*scale;
+  const margin = Math.min(64,fittedWidth/2,fittedHeight/2,visibleHeight/2);
+  const x = (width-fittedWidth)/2, y = (height-fittedHeight)/2;
+  const clamp = (value,min,max) => Math.min(max,Math.max(min,value));
+  return {x:clamp(position.x,margin-x-fittedWidth,width-margin-x),
+    y:clamp(position.y,visibleTop+margin-y-fittedHeight,visibleTop+visibleHeight-margin-y)};
+}
+
+export function desktopPan(stage, signal, tools) {
+  const pad = stage.querySelector('#desktop-pan');
+  const button = stage.querySelector('#desktop-move');
+  const reset = stage.querySelector('#desktop-reset-view');
+  let frame, video, active = false, drag, x = 0, y = 0, whileKeyboard = false;
+  function fit() {
+    if (!frame?.contentDocument) return;
+    if (x || y) {
+      const area = frame.getBoundingClientRect();
+      if (!area.width || !area.height) return;
+      const visible = stage.querySelector('#desktop-tools-area').getBoundingClientRect();
+      const top = Math.max(0,visible.top-area.top);
+      const height = Math.min(area.height-top,visible.height);
+      if (height <= 0) return;
+      ({x,y} = clampView({x,y},area.width,area.height,video?.videoWidth,video?.videoHeight,top,height));
+    }
+    const root = frame.contentDocument.documentElement;
+    root.style.setProperty('--view-x',x+'px');
+    root.style.setProperty('--view-y',y+'px');
+    reset.hidden = !x && !y;
+  }
+  function toggle() {
+    active = !active;
+    pad.hidden = !active;
+    drag = undefined;
+    button.setAttribute('aria-pressed',String(active));
+    button.dataset.active = String(active);
+    if (active) tools.close();
+  }
+  function center() { x = y = 0; drag = undefined; whileKeyboard = false; fit(); }
+  pad.addEventListener('pointerdown',event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    drag = {id:event.pointerId,x:event.clientX-x,y:event.clientY-y};
+    pad.setPointerCapture(event.pointerId);
+  },{signal});
+  pad.addEventListener('pointermove',event => {
+    if (drag?.id !== event.pointerId) return;
+    x = event.clientX-drag.x; y = event.clientY-drag.y;
+    if (stage.classList.contains('desktop-keyboard-open')) whileKeyboard = true;
+    fit();
+  },{signal});
+  for (const type of ['pointerup','pointercancel','lostpointercapture']) {
+    pad.addEventListener(type,() => drag = undefined,{signal});
+  }
+  pad.addEventListener('contextmenu',event => event.preventDefault(),{signal});
+  stage.addEventListener('desktop-viewport',fit,{signal});
+  stage.addEventListener('keyboard-visibility',() => {
+    if (whileKeyboard && !stage.classList.contains('desktop-keyboard-open')) center();
+  },{signal});
+  signal.addEventListener('abort',() => {
+    if (active) toggle();
+    center();
+  },{once:true});
+  return {toggle,center,attach(viewer, viewerSignal) {
+    frame = viewer;
+    const doc = frame.contentDocument;
+    const readVideo = () => {
+      const next = doc.querySelector('video.video-stream');
+      if (next !== video) {
+        video?.removeEventListener('resize',fit);
+        video = next;
+        video?.addEventListener('resize',fit,{signal:viewerSignal});
+      }
+      fit();
+    };
+    const observer = new MutationObserver(readVideo);
+    observer.observe(doc.body,{subtree:true,childList:true});
+    viewerSignal.addEventListener('abort',() => observer.disconnect(),{once:true});
+    readVideo();
+  }};
+}
+
+function mirrorStatistics(doc, output, signal) {
+  const source = doc.querySelector('.video-stats');
+  if (!source || !output) return;
+  const update = () => {
+    output.hidden = source.hidden;
+    if (!source.hidden) output.textContent = source.textContent;
+  };
+  const observer = new MutationObserver(update);
+  observer.observe(source,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden']});
+  signal.addEventListener('abort',() => { observer.disconnect(); output.hidden = true; },{once:true});
+  update();
+}
+
 function bindViewerTools(frame, panel, signal) {
   const doc = frame.contentDocument;
   const source = doc.getElementById('sidebar-parent');
@@ -307,10 +404,10 @@ export function attachDesktopViewer(frame, handlers) {
   style.textContent = `
     html,body {overflow:hidden;overscroll-behavior:none;background:#000;touch-action:none}
     .video-stream,canvas.video-stream {
-      position:fixed;inset:0;transform:none;width:100%;height:100%;
+      position:fixed;inset:0;transform:translate(var(--view-x,0px),var(--view-y,0px));width:100%;height:100%;
       max-width:none;max-height:none;object-fit:contain;
     }
-    #sidebar-root {display:none!important}
+    #sidebar-root,.video-stats {display:none!important}
     .stream-keyboard-native button {display:none!important}
     .bsm-keyboard-proxy {
       position:fixed;top:8px;left:8px;width:2px;height:2px;margin:0;padding:0;
@@ -319,6 +416,14 @@ export function attachDesktopViewer(frame, handlers) {
   `;
   doc.head.append(style);
   bindViewerTools(frame,handlers.panel,handlers.signal);
+  const locateStats = new MutationObserver(() => {
+    if (!doc.querySelector('.video-stats')) return;
+    locateStats.disconnect();
+    mirrorStatistics(doc,handlers.statistics,handlers.signal);
+  });
+  if (doc.querySelector('.video-stats')) mirrorStatistics(doc,handlers.statistics,handlers.signal);
+  else locateStats.observe(doc.body,{subtree:true,childList:true});
+  handlers.signal.addEventListener('abort',() => locateStats.disconnect(),{once:true});
   const take = event => {
     event.preventDefault();
     event.stopImmediatePropagation();

@@ -153,7 +153,7 @@ def description(plan):
     lines.append('Manager-installed RPM layers: '+(', '.join(plan['known']) or 'none'))
     lines.append('Layered packages with unknown origin: '+(', '.join(plan['unknown']) or 'none'))
     if plan['unknown']:
-        lines.append('Unknown layers require separate confirmation in Konsole.')
+        lines.append('Layers with unknown ownership are preserved.')
     lines.append('System or pre-existing packages kept: '+(', '.join(plan['preserved']) or 'none detected'))
     if plan['ssh'].get('enabled') is True:
         lines.append('Restore the prior disabled state of sshd.service.')
@@ -171,15 +171,13 @@ def description(plan):
     return '\n'.join(lines)
 
 
-def remove(home, shown, *, include_unknown, keep_packages=(), runner=subprocess.run):
+def remove(home, shown, *, keep_packages=(), runner=subprocess.run):
     if shown.get('error'):
         raise ValueError(shown['error'])
     current = plan(home)
     if shown != current:
         raise ValueError('Dependency or service state changed. Review a new uninstall preview.')
     selected = set(current['known'])
-    if include_unknown:
-        selected.update(current['unknown'])
     data = read(home)
     errors = []
     selected.difference_update(keep_packages)
@@ -189,8 +187,8 @@ def remove(home, shown, *, include_unknown, keep_packages=(), runner=subprocess.
             'tailscale' in selected or 'tailscaled.service' in current['services']):
         import remote_tailscale
         try:
-            if remote_tailscale.other_uses():
-                print('Tailscale was kept because it has other network settings or routes.')
+            if 'tailscale' not in data.get('packages',[]) or remote_tailscale.other_uses():
+                print('Tailscale was kept because it is pre-existing or has other network settings or routes.')
                 keep_packages = {*keep_packages,'tailscale'}
         except ValueError as error:
             errors.append(str(error))

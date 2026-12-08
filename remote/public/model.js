@@ -173,10 +173,30 @@ export function backup(config, preferences) {
     ...(preferences ? {preferences:backupPreferences(preferences)} : {})};
 }
 
+export const QUICK_ROUTES = ['controllers','keyboard','clipboard','audio','displays','system','desktop'];
+
+export function quickAccess(values) {
+  const valid = Array.isArray(values) ? values.filter(key => QUICK_ROUTES.includes(key)) : QUICK_ROUTES;
+  return [...new Set(valid)];
+}
+
+export function searchActions(groups, query, scopes) {
+  if (!scopes.includes('control')) return [];
+  const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return [];
+  return groups.flatMap(group => group.entries.flatMap(action => {
+    if (!action.runnable || action.installed === false || (action.custom && !scopes.includes('custom'))) return [];
+    const text = [action.name, action.description, group.title, group.id, action.shortCommand]
+      .filter(Boolean).join(' ').toLowerCase();
+    return tokens.every(token => text.includes(token)) ? [{action,category:group.title}] : [];
+  })).slice(0,40);
+}
+
 export function backupPreferences(values) {
   if (!values) return {};
-  object(values,['theme','autoSync','favorites']);
+  object(values,['theme','autoSync','favorites','quickAccess']);
   const result = {};
+  if (Array.isArray(values.quickAccess)) result.quickAccess = quickAccess(values.quickAccess);
   if (values.theme !== undefined && ['auto','light','dark'].includes(values.theme)) result.theme = values.theme;
   if (typeof values.autoSync === 'boolean') result.autoSync = values.autoSync;
   if (Array.isArray(values.favorites) && values.favorites.length <= 256) {

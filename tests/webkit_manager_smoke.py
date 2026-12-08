@@ -23,6 +23,7 @@ const remoteStates = {
   tailscale:{enabled:false,configured:false,state:'Not Configured'},
 };
 let desktopConfigured = false;
+let managedSunshineRunning = true;
 let desktopFailure = false;
 let desktopAccess = false;
 let finishDesktopCheck;
@@ -35,7 +36,7 @@ window.fetch = async (path, opts = {}) => {
     cleanupRequest = JSON.parse(opts.body);
     return Response.json({message:'Cleanup started.',jobToken:'fixture-job'});
   }
-  if (operation === 'connection-tailscale')
+  if (operation === 'connection-tailscale' || operation === 'reconfigure-tailscale')
     return Response.json({jobToken:'tailnet-job'});
   if (path === '/api/install/job?token=tailnet-job')
     return Response.json({finished:true,success:false,exitCode:1,
@@ -76,7 +77,12 @@ window.fetch = async (path, opts = {}) => {
     return Response.json({code:'a'.repeat(43), link:'https://fixture.example.test/#pair=fixture', qr:[[1]]});
   }
   const streaming = {installed:true,managed:true,configured:desktopConfigured,
-    available:desktopConfigured,session:'wayland',sunshinePort:47989};
+    available:desktopConfigured,session:'wayland',sunshinePort:47989,
+    canStop:managedSunshineRunning,bridgeActive:false,managedSunshineActive:managedSunshineRunning};
+  if (operation === 'desktop-stop') {
+    managedSunshineRunning = false;
+    return Response.json({bridgeActive:false,managedSunshineActive:false,canStop:false});
+  }
   if (operation === 'desktop-configure') {
     await new Promise(resolve => {finishDesktopCheck = resolve;});
     if (desktopFailure) return Response.json({error:'Sunshine screen capture was denied.'}, {status:400});
@@ -87,7 +93,7 @@ window.fetch = async (path, opts = {}) => {
     desktopAccess = JSON.parse(opts.body).enabled;
     return Response.json({});
   }
-  if (path === '/api/lan/remote/status') return Response.json({installed:true,status:remoteStates,backend:'active'});
+  if (path.startsWith('/api/lan/remote/status')) return Response.json({installed:true,status:remoteStates,backend:'active'});
   if (path === '/api/lan/remote') return Response.json({
     connections:{http:{interface:'fixture'}},status:remoteStates,backend:'active',
     httpsConfig:{endpoint:'https://fixture.duckdns.org:8766',app:'https://fixture.duckdns.org:8766/'},
@@ -129,13 +135,13 @@ def exercise(html, origin, width):
         return result[0]
 
     wait_for(lambda: not view.is_loading())
-    wait_for(lambda: run("return document.querySelector('#overviewRemoteStatus')?.textContent") == 'Running')
+    wait_for(lambda: run("return document.querySelector('#overviewRemoteStatus')?.textContent") == 'Backend · active')
     assert run("return !document.querySelector('#overviewLanStatus')") == 'true'
     assert run("return !!document.querySelector('#installAll') && !document.querySelector('#uninstallDecky')") == 'true'
-    run("document.querySelector('[data-tab=install]').click();return true;")
     wait_for(lambda: 'Local HTTP · Active' in run(
-        "return document.querySelector('#installRemoteConnectionStates').textContent"))
-    assert run("return document.querySelectorAll('#installRemoteConnectionStates .chip').length") == '3'
+        "return document.querySelector('#overviewRemoteConnections').textContent"))
+    assert run("return document.querySelectorAll('#overviewRemoteConnections .chip').length") == '3'
+    assert run("return !document.querySelector('#installRemoteConnections') && !document.querySelector('#overview [data-goto=screens]')") == 'true'
     open_remote = "document.querySelector('[data-tab=bsm-remote]').click();return true;"
     leave = "document.querySelector('[data-tab=overview]').click();return true;"
     run(open_remote)
@@ -167,6 +173,12 @@ def exercise(html, origin, width):
     run("document.querySelector('#remoteTailnetDns').click();return true;")
     assert run("return requests.includes('/api/lan/remote/tailnet-dns')") == 'true'
 
+    run("document.querySelector('#remoteDesktopStop').click();return true;")
+    wait_for(lambda: run("return document.querySelector('#remoteDesktopStop').disabled") == 'true')
+    assert run("return requests.includes('desktop-stop')") == 'true'
+    assert run("return document.querySelector('#operationResult').parentElement.tagName") == 'MAIN'
+    assert run("return document.querySelector('#bsm-remote').classList.contains('visible')") == 'true'
+
     run("""
       await refreshRemote();
       desktopFailure=true;
@@ -185,6 +197,7 @@ def exercise(html, origin, width):
     wait_for(lambda: 'enable Desktop access for your paired device' in run(
         "return document.querySelector('#remoteDesktopStatus').textContent"))
     assert run("return document.querySelector('#remotePairDevice').open") == 'true'
+    assert run("return document.querySelector('#remoteQr').hidden && !document.querySelector('#remoteCode').value && !document.querySelector('#remoteLink').value && document.querySelector('#remoteCopyLink').disabled") == 'true'
     assert run("return document.querySelector('#toast').textContent") == 'Sunshine pairing verified.'
     assert run("return document.querySelector('#remoteDevices input').checked") == 'false'
     run("window.confirm=()=>true;document.querySelector('#remoteDevices input').click();return true;")
@@ -234,6 +247,7 @@ def exercise(html, origin, width):
     run("document.querySelector('#remoteAdvanced').open=true;document.querySelector('#remoteInvite').click();return true;")
     wait_for(lambda: run("return document.querySelector('#remoteCode').value.length") == '43')
     assert run("return document.querySelector('#remoteQr').hidden") == 'false'
+    assert run("const qr=document.querySelector('#remoteQr');return qr.getContext('2d').getImageData(25,25,1,1).data[0]") == '0'
     run('window.confirm=()=>true;' + leave)
     assert run("return document.querySelector('#remoteCode').value.length") == '0'
     assert run("return document.querySelector('#remoteQr').hidden") == 'true'
@@ -261,14 +275,13 @@ def exercise(html, origin, width):
     wait_for(lambda: 'Game Mode confirmed' in run("return document.querySelector('#wakeDevices').textContent"))
     run("""
       document.querySelector('#overviewReset').click();
-      document.querySelector('#removeDependencies').click();
-      document.querySelector('#uninstallPreview').click();
+      document.querySelector('#completeCleanupPreview').click();
       return true;
     """)
     wait_for(lambda: run("return !document.querySelector('#resetConfirmArea').hidden") == 'true')
     run("""
       const word = document.querySelector('#resetWord');
-      word.value = 'UNINSTALL';
+      word.value = 'CLEANUP';
       word.dispatchEvent(new Event('input'));
       document.querySelector('#resetCheck').click();
       document.querySelector('#resetNow').click();

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hashlib
 from collections import deque
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import json
 import os
 from pathlib import Path
@@ -71,7 +73,7 @@ def status():
     elif executable:
         state, message = 'update', 'Update the system to Lego 5 to use automatic HTTPS setup.'
     else:
-        state, message = 'missing', 'Install certificate support to use automatic HTTPS setup.'
+        state, message = 'missing', 'Set up HTTPS installs the missing certificate support.'
     return {'available': state == 'ready', 'state': state, 'message': message,'port':access.https_port(),
             'providers': {provider: name for provider, (name, _, _, _) in PROVIDERS.items()},
             'domains': {provider: {'suffixes': suffixes, 'custom': custom}
@@ -168,7 +170,17 @@ def publish_lan_address(provider, hostname, address, token):
             probe.bind((address,0))
     except OSError:
         raise SetupError('The selected LAN address is no longer active on this PC. Refresh and retry.') from None
-    remote_dns.publish(provider,hostname,address,token)
+    directory = profile_dir(provider,hostname)
+    ownership_path = directory/'lan-dns.json'
+    if provider == 'duckdns':
+        remote_dns.publish(provider,hostname,address,token)
+    else:
+        ownership = access.read(ownership_path,{})
+        record = remote_dns.publish(provider,hostname,address,token,ownership or None)
+        if record:
+            _private_directory(directory)
+            # Keep the working credential for recovery even if certificate issuance fails.
+            access.write(ownership_path,{**record,'token':token})
     deadline = time.monotonic() + 35
     while True:
         try:
@@ -200,6 +212,33 @@ def refresh_lan_dns(config, address):
     if not secret.is_file() or secret.is_symlink() or secret.stat().st_mode & 0o077:
         raise SetupError('The saved DNS token is unavailable.')
     publish_lan_address(provider,host,address,secret.read_text(encoding='ascii'))
+
+
+def cleanup_lan_dns(root):
+    retained = []
+    directory = root/'remote-acme'
+    if directory.is_symlink() or not directory.is_dir():
+        return retained
+    for provider in PROVIDERS:
+        parent = directory/provider
+        if parent.is_symlink():
+            continue
+        for path in parent.glob('*/lan-dns.json'):
+            hostname = path.parent.name
+            try:
+                if path.parent.is_symlink() or complete_hostname(provider,hostname) != hostname:
+                    raise SetupError('Unverified DNS profile')
+                ownership = access.read(path,{})
+                token = ownership.pop('token')
+                if not isinstance(token,str) or not re.fullmatch(r'[!-~]{8,512}',token):
+                    raise SetupError('Invalid ownership credential')
+                remote_dns.restore(provider,hostname,token,ownership)
+                path.unlink()
+                print('Restored the managed DNS record for '+hostname+'.',flush=True)
+            except (OSError,ValueError,TypeError,KeyError):
+                retained.append(path)
+    return retained
+
 
 
 def profile_dir(provider, hostname):
@@ -254,6 +293,37 @@ def _lego_failure(lines, phase):
     return 'Certificate issuance failed. Check the DNS name and Internet access, then try again.'
 
 
+def _retry_after(lines, now):
+    output = '\n'.join(lines)
+    limits = re.search(r'ratelimited|too many (?:certificates|failed authorizations|new orders)',output,re.I)
+    candidates = []
+    for value in re.findall(r'retry after (\d{4}-\d{2}-\d{2} \d\d:\d\d:\d\d UTC)',output,re.I):
+        try:
+            candidates.append(datetime.strptime(value.upper(),'%Y-%m-%d %H:%M:%S UTC').replace(tzinfo=timezone.utc).timestamp())
+        except ValueError:
+            continue
+    for value in re.findall(r'retry-after:\s*([^\r\n]+)',output,re.I):
+        try:
+            candidates.append(now+int(value) if value.isdecimal() else parsedate_to_datetime(value).timestamp())
+        except (ValueError,TypeError,OverflowError):
+            continue
+    return max(candidates,default=now+3600 if limits else 0)
+
+
+def _delay_error(until):
+    date = datetime.fromtimestamp(until,timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')
+    return SetupError(f'Let’s Encrypt reached a request limit. Retry after {date}.')
+
+
+def _acme_failure(lines, phase, directory):
+    until = _retry_after(lines,time.time())
+    if until > time.time():
+        access.write(directory/'retry-after.json',{'until':until})
+        return _delay_error(until)
+    return SetupError(_lego_failure(lines,phase))
+
+
+
 def _run_lego(args, env, directory, progress):
     deadline = time.monotonic() + REQUEST_TIMEOUT
     phase = CONTACTING
@@ -293,22 +363,27 @@ def _run_lego(args, env, directory, progress):
             code = process.wait(timeout=max(0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             process.kill()
-            raise SetupError(_lego_failure([*recent, 'request timed out'], phase)) from None
+            raise _acme_failure([*recent, 'request timed out'],phase,directory) from None
         except BaseException:
             process.kill()
             raise
     if code:
-        raise SetupError(_lego_failure(recent, phase))
+        raise _acme_failure(recent,phase,directory)
 
 
-def _lego_certificate(executable, provider, hostname, directory, token_file, *, progress=None):
+def _lego_certificate(executable, provider, hostname, directory, token_file, *, progress=None, renewal=False):
     if not _lego_supported(executable):
         raise SetupError('Update the system to Lego 5 to use automatic HTTPS setup.')
+    retry = directory/'retry-after.json'
+    until = access.read(retry,{}).get('until',0)
+    if type(until) in (int,float) and time.time() < until:
+        raise _delay_error(until)
     env = _environment(provider, token_file)
-    args = [executable,'run','--accept-tos','--server',DIRECTORY,'--path',str(directory),
+    args = [executable,'renew' if renewal else 'run','--accept-tos','--server',DIRECTORY,'--path',str(directory),
             '--http-timeout',str(HTTP_TIMEOUT),'--dns',provider,'--domains',hostname]
     try:
         _run_lego(args, env, directory, progress)
+        retry.unlink(missing_ok=True)
     except OSError:
         raise SetupError('The Manager could not run the certificate client. Check the installed certificate support.') from None
 
@@ -325,17 +400,40 @@ def _publish_certificate(hostname, directory):
         raise SetupError(str(error)) from None
 
 
+def _valid_certificate(path, hostname):
+    if not access.readable_file(path):
+        return False
+    try:
+        # Validate the hostname, expiration and production trust chain before
+        # treating an existing ACME certificate as reusable.
+        access.tls_context({'certificate':str(path),'key':str(path)})
+        result = subprocess.run(['openssl','verify','-verify_hostname',hostname,
+                                 '-untrusted',str(path),str(path)],capture_output=True,timeout=5)
+        return result.returncode == 0
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return False
+
+
+
 def provision(provider, hostname, token, *, progress=None):
+    directory = profile_dir(provider,hostname)
+    _private_directory(directory)
+    cached = directory/'server.pem'
+    if _valid_certificate(cached,hostname):
+        if progress:
+            progress('Using the existing trusted certificate…')
+        release_manager._atomic_bytes(directory/'dns-token',token.encode('ascii'),0o600)
+        return cached
     executable = shutil.which('lego')
     if not executable:
         raise SetupError('Install certificate support with the BSM Remote component first.')
-    directory = profile_dir(provider,hostname)
-    _private_directory(directory)
-    _private_directory(directory / 'lego')
+    work = directory/'lego'
+    _private_directory(work)
+    renewal = (work/'certificates'/(hostname+'.crt')).is_file()
     with tempfile.NamedTemporaryFile(dir=directory) as secret:
         secret.write(token.encode('ascii'))
         secret.flush()
-        _lego_certificate(executable,provider,hostname,directory/'lego',Path(secret.name),progress=progress)
+        _lego_certificate(executable,provider,hostname,work,Path(secret.name),progress=progress,renewal=renewal)
     path = _publish_certificate(hostname,directory)
     release_manager._atomic_bytes(directory/'dns-token',token.encode('ascii'),0o600)
     return path
@@ -370,6 +468,6 @@ def renew(config):
         if secret.is_symlink() or not secret.is_file() or secret.stat().st_mode & 0o077:
             raise SetupError('The stored DNS API token is unavailable.')
         before = hashlib.sha256((directory/'server.pem').read_bytes()).digest()
-        _lego_certificate(executable,provider,hostname,directory/'lego',secret)
+        _lego_certificate(executable,provider,hostname,directory/'lego',secret,renewal=True)
         pem = _publish_certificate(hostname,directory)
         return hashlib.sha256(pem.read_bytes()).digest() != before

@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Preview, reset, or fully uninstall resources managed by Bazzite Shortcuts Manager.
-
-RESET: remove managed services, runtimes, plugin and configurations while retaining
-       the permanently installed KDE application and its launcher.
-UNINSTALL: do all of RESET, then remove the permanent application and KDE launcher.
-
-External packages and service changes are removable only on explicit request.
-"""
+"""Preview and remove only resources managed by Bazzite Shortcuts Manager."""
 from __future__ import annotations
 import argparse
 import json
@@ -73,17 +66,42 @@ def safe_user_parent(home, path):
     return not any(home.joinpath(*parts[:depth]).is_symlink() for depth in range(1,len(parts)))
 
 
-def files_for_user(home: Path, *, uninstall: bool = False) -> list[Path]:
+def owned_unit(path):
+    from selective_uninstall import unit_identity
+    return unit_identity(path)
+
+
+def unit_link(path, unit):
+    try:
+        return path.is_symlink() and path.resolve(strict=False) == unit
+    except (OSError,ValueError,RuntimeError):
+        return False
+
+
+
+def files_for_user(home: Path, *, uninstall: bool = False, preserve: bool = False) -> list[Path]:
     # BSM Remote's installed assets, pairing records, and imported TLS copies
     # are kept under the same owned roots. The original certificate remains
     # at its provider's path outside the installation.
     paths = [home/'.config/bazzite-shortcuts-manager',
              home/'.local/share/bazzite-shortcuts-manager',
              home/'.cache/bazzite-shortcuts-manager']
+    if preserve:
+        data = home/'.local/share/bazzite-shortcuts-manager'
+        markers = [paths[0]/name for name in ('components.json','version','display-manager-installed.json')]
+        paths = [paths[2],*markers,*(data/name for name in ('backend','bin','remote-app','remote-desktop'))]
     units = home/'.config/systemd/user'
     for unit in USER_UNITS:
-        paths.extend((units/unit, units/'default.target.wants'/unit,
-                      units/(unit+'.d')/'zzzz-bazzite-shortcuts.conf'))
+        file = units/unit
+        link = units/'default.target.wants'/unit
+        override = units/(unit+'.d')/'zzzz-bazzite-shortcuts.conf'
+        if owned_unit(file):
+            paths.append(file)
+            if unit_link(link,file):
+                paths.append(link)
+        if override.is_file() and not override.is_symlink():
+            if 'bazzite-shortcuts-manager/' in override.read_text(errors='replace'):
+                paths.append(override)
     if uninstall:
         permanent = home/'.local/opt/bazzite-shortcuts-manager'
         owned_app = managed_app(home)
@@ -145,8 +163,30 @@ def admin_removals(username):
             # The exact per-user sudoers entry can be inaccessible until sudo.
             if path.parent!=Path('/etc/sudoers.d'):
                 raise
+        if path.name in SYSTEM_UNITS:
+            source = Path('/etc/systemd/system')/path.name
+            if (path == source and not owned_unit(path)) or (path != source and not (
+                    unit_link(path,source) and (owned_unit(source) or not source.exists()))):
+                continue
+        if path.name == 'zzzz-bazzite-shortcuts.conf':
+            if path.is_symlink() or 'keyboard_hotkeys.py' not in path.read_text(errors='replace'):
+                continue
         paths.append(path)
     return paths
+
+
+def safe_admin_remove(path, username):
+    if path.parent == Path('/etc/sudoers.d'):
+        commands = {
+            'bazzite-shortcuts-power-'+username:'/usr/bin/systemctl poweroff, /usr/bin/systemctl reboot, /usr/bin/systemctl suspend',
+            'bazzite-shortcuts-display-manager-'+username:'/usr/bin/systemctl restart display-manager.service',
+        }
+        if path.is_symlink() or path.name not in commands:
+            return False
+        result = subprocess.run(['sudo','cat','--',str(path)],capture_output=True,text=True,timeout=10)
+        if result.returncode or result.stdout.strip() != f'{username} ALL=(root) NOPASSWD: '+commands[path.name]:
+            return False
+    return execute('sudo','rm','-f','--',str(path))
 
 
 def execute(*args: str) -> bool:
@@ -233,14 +273,17 @@ def remove_shell_path(home: Path) -> None:
 
 def preview(mode: str, home: Path, username: str, dependencies=None) -> str:
     import remote_desktop
-    uninstall = mode == 'uninstall'
-    files = files_for_user(home,uninstall=uninstall)
+    uninstall = mode in ('uninstall','complete')
+    preserve = mode == 'uninstall'
+    files = files_for_user(home,uninstall=uninstall,preserve=preserve)
     admin = admin_removals(username)
     decky = owned_decky_plugin(home)
-    lines = [f'Bazzite Shortcuts Manager — {"FULL UNINSTALL" if uninstall else "COMPONENT RESET"} preview',
+    title = {'complete':'COMPLETE CLEANUP','uninstall':'UNINSTALL MANAGER','reset':'COMPONENT RESET'}[mode]
+    lines = [f'Bazzite Shortcuts Manager — {title} preview',
              'Managed user services: '+', '.join(USER_UNITS),
              'Managed system services: '+', '.join(SYSTEM_UNITS),
-             'The Manager may remove saved profiles, LAN credentials, custom actions and installed controller scripts.',
+             ('Saved settings, paired devices, certificates and copied custom actions will be retained.'
+              if preserve else 'Saved profiles, device authorizations, private certificate keys, and copied custom actions will be permanently removed.'),
              'Paths scheduled for removal:']
     lines += ['  '+str(path) for path in [*files,*admin,*remote_desktop.capture_permission_files(home)]]
     try:
@@ -267,18 +310,65 @@ def preview(mode: str, home: Path, username: str, dependencies=None) -> str:
         lines.append(host_dependencies.description(dependencies))
     else:
         lines.append('Existing system packages and SSH service and firewall settings will be kept.')
+    if mode == 'complete':
+        lines.append('Stop Remote Desktop and restore its temporary display and audio state if present.')
+        lines.append('Remove the saved BSM Serve route and restore positively identified provider DNS changes.')
+        lines.append('Provider DNS records and external certificates without confirmed Manager ownership are preserved.')
+        lines.append('A new certificate after cleanup is subject to Let’s Encrypt rate limits.')
     if uninstall and host_dependencies.ledger_path(home).exists():
-        lines.append('  '+str(host_dependencies.ledger_path(home))+' (dependency ownership record)')
+        lines.append('  '+str(host_dependencies.ledger_path(home))+' (dependency ownership record, kept if needed)')
     lines.append('Decky Loader, Steam, KDE Plasma and unrelated files will be kept.')
     lines.append('No change has been made. This operation cannot be undone after confirmation.')
     return '\n'.join(lines)
 
 
-def apply(mode: str, home: Path, username: str, *, dependencies=None, include_unknown=False) -> int:
-    uninstall = mode == 'uninstall'
-    if dependencies is not None and not uninstall:
-        raise ValueError('Dependency removal requires a full uninstall.')
-    user_paths = files_for_user(home,uninstall=uninstall)
+def saved_remote_connections(config):
+    import remote_access
+    if config.is_symlink() or not (config/'remote-settings.json').is_file():
+        return {}
+    return remote_access.connections(remote_access.read(config/'remote-settings.json',{}),include_saved=False)
+
+
+def remaining_remote_listeners(connections):
+    from http.client import HTTPException
+    import remote_access
+    active = []
+    for kind,setup in connections.items():
+        if not setup.get('enabled') or not setup.get('endpoint'):
+            continue
+        try:
+            if remote_access.probe(setup,timeout=.5):
+                active.append(f'The Manager {kind} listener still responds after cleanup.')
+        except (OSError,ValueError,TypeError,KeyError,HTTPException):
+            pass
+    return active
+
+
+
+def remaining_managed_units():
+    pending = []
+    import remote_desktop
+    if remote_desktop.service_status()['canStop']:
+        pending.append('Manager streaming units are still running.')
+    for unit in (*USER_UNITS,*SYSTEM_UNITS):
+        scope = ('--user',) if unit in USER_UNITS else ()
+        try:
+            status = subprocess.run(['systemctl',*scope,'is-active','--quiet',unit],
+                                    timeout=4,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if status.returncode == 0:
+                pending.append(f'{unit} is still running.')
+        except (OSError,subprocess.SubprocessError):
+            pending.append(f'Could not verify {unit}.')
+    return pending
+
+
+
+def apply(mode: str, home: Path, username: str, *, dependencies=None) -> int:
+    uninstall = mode in ('uninstall','complete')
+    preserve = mode == 'uninstall'
+    if dependencies is not None and mode != 'complete':
+        raise ValueError('Dependency removal requires Complete Cleanup.')
+    user_paths = files_for_user(home,uninstall=uninstall,preserve=preserve)
     admin_paths = admin_removals(username)
     decky = owned_decky_plugin(home)
     failed, retained = [], set()
@@ -336,6 +426,12 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None, include_un
         remote_tailscale.remove(remote_access.connection(
             'tailscale',remote_access.read(config/'remote-settings.json',{})),interactive=True)
 
+    remote_connections = {}
+    if mode == 'complete':
+        try:
+            remote_connections = saved_remote_connections(config)
+        except (OSError,ValueError,TypeError):
+            failed.append('The saved BSM Remote listeners could not be verified.')
     serve_ok = True
     if not config.is_symlink() and (config/'remote-settings.json').is_file():
         serve_ok = attempt('Remove the BSM Tailscale Serve route',remove_serve)
@@ -344,14 +440,13 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None, include_un
 
     def remove_streaming():
         import remote_desktop
-        import remote_layout
-        remote_desktop.stop()
-        if layout_journal.exists() and not remote_layout.Layout(None,remote_desktop.session_kind).restore():
-            raise ValueError('Return to KDE Wayland to restore the saved display layout.')
+        remote_desktop.stop_and_restore()
 
     layout_journal = config/'remote-stream-layout.json'
     streaming_ok = True
-    if (not config.is_symlink() and ((config/'remote-desktop').is_dir() or layout_journal.exists())
+    import remote_desktop
+    if (remote_desktop.service_status()['canStop']
+            or not config.is_symlink() and ((config/'remote-desktop').is_dir() or layout_journal.exists())
             or not data.is_symlink() and (data/'remote-desktop').is_dir()):
         streaming_ok = attempt('Stop Remote Desktop and restore its display layout',remove_streaming)
         if not streaming_ok:
@@ -363,6 +458,13 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None, include_un
         print('Removal stopped before deleting files: '+', '.join(failed),file=sys.stderr)
         return 1
 
+    if mode == 'complete':
+        import remote_acme
+        pending_dns = remote_acme.cleanup_lan_dns(config)
+        if pending_dns:
+            retained.update(pending_dns)
+            failed.append('Some Manager-owned DNS records could not be restored. Their private recovery records were kept.')
+
     ledger_ok = True
     if dependencies is not None:
         keep_packages = set()
@@ -371,14 +473,14 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None, include_un
         if not serve_ok:
             keep_packages.add('tailscale')
         ledger_ok = attempt('Remove optional dependencies and external services',lambda:
-            host_dependencies.remove(home,dependencies,include_unknown=include_unknown,keep_packages=keep_packages))
+            host_dependencies.remove(home,dependencies,keep_packages=keep_packages))
     attempt('Remove the Manager PATH entry',lambda: remove_shell_path(home))
     attempt('Remove the Manager Decky plugin',lambda: remove_decky_plugin(decky,home))
     for path in user_paths:
         attempt('Remove '+str(path),lambda: remove_except(path,retained))
         if path.parent.name.endswith('.service.d') and path.parent.is_dir() and not any(path.parent.iterdir()):
             attempt('Remove '+str(path.parent),path.parent.rmdir)
-    if uninstall and ledger_ok and not (dependencies is not None and keep_packages):
+    if mode == 'complete' and dependencies is not None and ledger_ok and not keep_packages:
         ledger = host_dependencies.ledger_path(home)
         if safe_user_parent(home,ledger):
             attempt('Remove dependency records',lambda: remove_path(ledger))
@@ -389,7 +491,7 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None, include_un
             is_listener = path == Path('/usr/local/libexec/bazzite-shortcuts-manager/keyboard_hotkeys.py')
             if not (is_listener and blocked_units.intersection(KEYBOARD_UNITS)) and not any(
                     unit in path.parts or unit+'.d' in path.parts for unit in blocked_units):
-                attempt('Remove '+str(path),lambda: execute('sudo','rm','-f','--',str(path)))
+                attempt('Remove verified resource '+str(path),lambda: safe_admin_remove(path,username))
         for parent in {path.parent for path in admin_paths if path.parent.name.endswith('.service.d') or
                        path.parent==Path('/usr/local/libexec/bazzite-shortcuts-manager')}:
             if parent.is_dir() and not parent.is_symlink() and not any(parent.iterdir()):
@@ -397,6 +499,9 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None, include_un
     execute('systemctl','--user','daemon-reload')
     if admin_paths and authorized:
         execute('sudo','systemctl','daemon-reload')
+    if mode == 'complete':
+        failed.extend(remaining_managed_units())
+        failed.extend(remaining_remote_listeners(remote_connections))
     if uninstall:
         # Plasma can retain removed applications in its menu cache until
         # the KDE service index is rebuilt. Never restart Plasma/SDDM here.
@@ -413,7 +518,9 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None, include_un
             if path.exists() or path.is_symlink():
                 print('  Kept for retry:',path,file=sys.stderr)
         return 1
-    if uninstall:
+    if preserve:
+        print('UNINSTALL COMPLETE. Saved settings, certificates, and copied custom actions are available for reinstallation.')
+    elif uninstall:
         print('FULL UNINSTALL COMPLETE. All detected Manager components, plugin, permanent KDE application, launcher and icon were removed.')
     else:
         print('COMPONENT RESET COMPLETE. The permanent KDE application and its launcher remain installed and can be used to reinstall components.')
@@ -427,7 +534,8 @@ def main() -> int:
     group.add_argument('--preview',action='store_true')
     group.add_argument('--reset',action='store_true')
     group.add_argument('--uninstall',action='store_true')
-    parser.add_argument('--mode',choices=['reset','uninstall'],default='reset',
+    group.add_argument('--complete-cleanup',action='store_true')
+    parser.add_argument('--mode',choices=['reset','uninstall','complete'],default='reset',
                         help='Preview scope; used only with --preview')
     parser.add_argument('--remove-dependencies',action='store_true')
     parser.add_argument('--confirmed',action='store_true',help=argparse.SUPPRESS)
@@ -436,8 +544,8 @@ def main() -> int:
         raise SystemExit('Run as the desktop user, without sudo.')
     if not args.preview and args.mode!='reset':
         parser.error('--mode is for --preview only')
-    mode = ('uninstall' if args.uninstall else 'reset') if not args.preview else args.mode
-    if args.remove_dependencies and mode != 'uninstall':
+    mode = ('complete' if args.complete_cleanup else 'uninstall' if args.uninstall else 'reset') if not args.preview else args.mode
+    if args.remove_dependencies and mode != 'complete':
         parser.error('Dependency removal requires a full uninstall.')
     home=Path.home()
     username=pwd.getpwuid(os.getuid()).pw_name
@@ -448,22 +556,16 @@ def main() -> int:
         except (OSError,ValueError) as error:
             dependencies = {'error':str(error)}
     print(preview(mode,home,username,dependencies),flush=True)
-    if args.preview or not (args.reset or args.uninstall):
+    if args.preview or not (args.reset or args.uninstall or args.complete_cleanup):
         return 0
-    required='UNINSTALL' if mode=='uninstall' else 'RESET'
+    required={'uninstall':'UNINSTALL','complete':'CLEANUP','reset':'RESET'}[mode]
     if not args.confirmed and input(f'Type {required} to confirm: ').strip()!=required:
         print('Cancelled; no changes made.')
         return 1
-    include_unknown = False
-    if dependencies and dependencies.get('unknown'):
-        try:
-            include_unknown = input('To also unlayer the packages marked unknown above, type REMOVE UNKNOWN. Press Enter to keep them: ').strip()=='REMOVE UNKNOWN'
-        except EOFError:
-            pass
     from release_manager import installation_lock
     try:
         with installation_lock():
-            return apply(mode,home,username,dependencies=dependencies,include_unknown=include_unknown)
+            return apply(mode,home,username,dependencies=dependencies)
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         print('ERROR:',exc,file=sys.stderr)
         return 1

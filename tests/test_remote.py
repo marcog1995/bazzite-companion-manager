@@ -484,6 +484,25 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(access.connection('https'),local)
         self.assertTrue(native.is_file())
 
+    def test_reconfigure_only_replaces_the_owned_tailnet_route(self):
+        manager, access = self.manager, self.access
+        tailscale = importlib.import_module('remote_tailscale')
+        old = {'mode':'tailscale','enabled':True,'tailscaleOwned':True,
+               'endpoint':'https://pc.fixture.ts.net:8443','bind':'100.100.10.2'}
+        local = {**self.config,'mode':'https'}
+        candidate = {**old,'bind':'100.100.10.9'}
+        access.save_connections({'https':local,'tailscale':old})
+        self.status.return_value = 'active'
+        with patch.object(access,'addon_installed',return_value=True), \
+                patch.object(tailscale,'remove',return_value=True) as remove, \
+                patch.object(tailscale,'configuration',side_effect=[(candidate,True),(old,True)]) as setup, \
+                patch.object(manager,'verify_remote_https',side_effect=ValueError('Fixture proxy failed')):
+            with self.assertRaisesRegex(ValueError,'Fixture proxy failed'):
+                manager.apply_tailscale_connection(reconfigure=True)
+        self.assertEqual([entry.args[0] for entry in remove.call_args_list],[old,candidate])
+        self.assertEqual([entry.args[0] for entry in setup.call_args_list],[old,old])
+        self.assertEqual(access.connections(),{'https':local,'tailscale':old})
+
     def test_tailscale_prelogin_null_fields_and_missing_prerequisites(self):
         ts = importlib.import_module('remote_tailscale')
         info = {'BackendState':'NeedsLogin','TailscaleIPs':None,'CertDomains':None,'CurrentTailnet':None,
@@ -696,7 +715,7 @@ class RemoteTests(unittest.TestCase):
         with patch.object(dns,'_json',side_effect=[
                 {'success':True,'result':[]}, {'success':True,'result':[{'id':'zone'}]},
                 {'success':True,'result':[{'id':'record','type':'A','content':'192.168.10.1'}]},
-                {'success':True,'result':{}}]) as api:
+                {'success':True,'result':{'id':'record','content':'192.168.10.2','proxied':False}}]) as api:
             dns.publish('cloudflare','pc.example.net','192.168.10.2','fixture-dns-token')
             self.assertEqual(api.call_args.kwargs['method'],'PATCH')
             self.assertEqual(api.call_args.kwargs['data']['content'],'192.168.10.2')
@@ -1035,10 +1054,10 @@ class RemoteTests(unittest.TestCase):
 
     def test_desktop_setup_guide_is_in_the_packaged_docs(self):
         guide = self.manager.open_document('remote')['text']
-        self.assertIn('Install and configure', guide)
+        self.assertIn('Install BSM Remote and enable access', guide)
         self.assertIn('Tailscale HTTPS', guide)
-        self.assertIn('getent ahostsv4', guide)
-        self.assertIn('Send Phone Clipboard', guide)
+        self.assertIn('Let’s Encrypt limits and renewals', guide)
+        self.assertIn('Search Actions', guide)
         bundle = Path(self.access.__file__).parent/'BSM-Remote'
         self.assertEqual((bundle/'guide.txt').read_text(encoding='utf-8'),guide)
 
@@ -1293,7 +1312,7 @@ class RemoteTests(unittest.TestCase):
             return subprocess.CompletedProcess(args,0,stdout='lego version v5.5.1 linux/amd64')
 
         def fake_issue(args, env, _directory, _progress):
-            self.assertEqual(args[1],'run')
+            self.assertEqual(args[1],'renew' if calls else 'run')
             self.assertIn(host,args)
             self.assertEqual(args[args.index('--http-timeout')+1],str(acme.HTTP_TIMEOUT))
             secret = Path(env['CF_DNS_API_TOKEN_FILE'])
@@ -1372,6 +1391,7 @@ class RemoteTests(unittest.TestCase):
                      home/'.cache/bazzite-shortcuts-manager/payload/web',unit,permanent):
             path.parent.mkdir(parents=True,exist_ok=True)
             path.touch()
+        unit.write_text('[Unit]\nDescription=Bazzite Shortcuts Manager - BSM Remote\n')
         with ZipFile(permanent, 'w') as archive:
             archive.writestr('release.json',json.dumps({'app_id':reset.APP_ID}))
         original = home/'untouched-original-key.pem'
@@ -1381,13 +1401,95 @@ class RemoteTests(unittest.TestCase):
              patch.object(reset,'execute',return_value=True) as command, \
              patch.object(reset.wake_on_controller,'cleanup'), \
              patch.object(reset.host_dependencies,'remove') as external:
-            self.assertEqual(reset.apply('uninstall',home,'example'),0)
+            with patch.object(reset,'remaining_managed_units',return_value=[]):
+                self.assertEqual(reset.apply('complete',home,'example'),0)
+                self.assertEqual(reset.apply('complete',home,'example'),0)
         external.assert_not_called()
         command.assert_any_call('systemctl','--user','disable','--now',unit.name)
         for path in (data_dir,user_config,permanent,unit,home/'.cache/bazzite-shortcuts-manager'):
             self.assertFalse(path.exists(),path)
         self.assertTrue(original.is_file())
-        self.assertFalse(reset.host_dependencies.ledger_path(home).exists())
+        self.assertTrue(reset.host_dependencies.ledger_path(home).exists())
+
+    def test_standard_uninstall_keeps_user_configuration_and_certificate(self):
+        reset = importlib.import_module('reset_tool')
+        home = Path.home()
+        config = home/'.config/bazzite-shortcuts-manager'
+        data = home/'.local/share/bazzite-shortcuts-manager'
+        saved = (config/'remote-acme/certificate.pem',data/'actions/imported.sh')
+        runtime = data/'remote-app/index.html'
+        for path in (*saved,runtime):
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_text('fixture')
+        with patch.object(reset,'admin_removals',return_value=[]), \
+             patch.object(reset,'execute',return_value=True), \
+             patch.object(reset.wake_on_controller,'cleanup'):
+            self.assertEqual(reset.apply('uninstall',home,'example'),0)
+            self.assertEqual(reset.apply('uninstall',home,'example'),0)
+        self.assertTrue(all(path.is_file() for path in saved))
+        self.assertFalse(runtime.exists())
+
+    def test_controller_choice_by_udev_age_ignores_virtual_hid_and_preserves_preferred(self):
+        manager = self.manager
+        root = Path.home()/'sys'
+        udev = Path.home()/'udev'
+        udev.mkdir()
+        def node(name,vendor,product,number,age,*,virtual=False):
+            path = root/'devices'/('virtual' if virtual else 'usb')/str(number)
+            (path/'id').mkdir(parents=True)
+            (path/'name').write_text(name)
+            (path/'id/vendor').write_text(vendor)
+            (path/'id/product').write_text(product)
+            event = path/f'event{number}'
+            event.mkdir()
+            (event/'dev').write_text(f'13:{number}')
+            (udev/f'c13:{number}').write_text(f'I:{age}\n')
+            return path
+        xbox = node('Xbox Controller','045e','0300',7,200)
+        sony = node('DualSense Controller','054c','0ce6',8,100)
+        mirror = node('Xbox Controller','28de','11ff',9,1,virtual=True)
+        nodes = [xbox,sony,mirror]
+        host = SimpleNamespace(sysfs=root,gamepad_inputs=lambda: nodes)
+        generic_reader = SRC_DIR/'bazzite-complete/bazzite-controller-shortcuts/src/bazzite-controller-gamepads.py'
+        with patch.object(manager,'controller_path',side_effect=lambda kind:
+                [None,None,None,root/'missing' if kind=='steam' else generic_reader]):
+            self.assertEqual(manager.connected_controller_kinds(host,udev),['dualsense','xbox'])
+            nodes.remove(sony)
+            self.assertEqual(manager.connected_controller_kinds(host,udev),['xbox'])
+            nodes.append(node('DualSense Controller','054c','0ce6',10,300))
+            self.assertEqual(manager.connected_controller_kinds(host,udev),['xbox','dualsense'])
+        with patch.object(manager,'connected_controller_kinds',return_value=[]), \
+             patch.object(manager,'preferred_controller',return_value='dualshock4'):
+            self.assertEqual(manager.initial_controller(),'dualshock4')
+
+    def test_rate_limit_retry_after_and_certificate_reuse(self):
+        acme = self.acme
+        now = 1760000000
+        self.assertEqual(acme._retry_after(['rateLimited','Retry-After: 500'],now),now+500)
+        self.assertGreater(acme._retry_after(['rateLimited, retry after 2030-01-02 12:00:00 UTC.'],now),now)
+        with patch.object(acme,'_valid_certificate',return_value=True), \
+             patch.object(acme,'_lego_certificate') as issue:
+            self.assertEqual(acme.provision('cloudflare','pc.example.net','fixture-token'),
+                             acme.profile_dir('cloudflare','pc.example.net')/'server.pem')
+            issue.assert_not_called()
+
+    def test_dns_cleanup_restores_only_an_unchanged_owned_record(self):
+        dns = self.acme.remote_dns
+        prior = {'id':'fixture','address':'192.168.10.1','proxied':True}
+        current = {'id':'fixture','address':'192.168.10.2','proxied':False}
+        with patch.object(dns,'_json'), patch('builtins.print'):
+            writes, deletes = [], []
+            def write(value,existing):
+                writes.append((value,existing))
+                return {**value,'id':'fixture'}
+            record = dns._reconcile_record(prior,current['address'],None,write=write,delete=deletes.append)
+            self.assertEqual(record,{'previous':prior,'applied':current})
+            dns._reconcile_record({**current,'address':'192.168.10.3'},None,record,write=write,delete=deletes.append)
+            self.assertEqual(len(writes),1)
+            dns._reconcile_record(current,None,record,write=write,delete=deletes.append)
+            self.assertEqual(writes[-1],(prior,current))
+            dns._reconcile_record(current,None,{'previous':None,'applied':current},write=write,delete=deletes.append)
+            self.assertEqual(deletes,[current])
 
     def test_staged_uninstaller_contains_the_streaming_import_chain(self):
         with tempfile.TemporaryDirectory() as work:
@@ -1412,7 +1514,8 @@ class RemoteTests(unittest.TestCase):
               patch.object(reset,'execute',return_value=True),
               patch.object(reset.wake_on_controller,'cleanup'),
               patch.object(reset.host_dependencies,'remove',side_effect=ValueError('External removal failed')) as external):
-            self.assertEqual(reset.apply('uninstall',home,'example',dependencies={}),1)
+            with patch.object(reset,'remaining_managed_units',return_value=[]):
+                self.assertEqual(reset.apply('complete',home,'example',dependencies={}),1)
         external.assert_called_once()
         self.assertFalse(data.exists())
         self.assertTrue(reset.host_dependencies.ledger_path(home).is_file())

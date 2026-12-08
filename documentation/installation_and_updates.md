@@ -4,7 +4,7 @@
 
 1. Extract the release ZIP and open its `.pyz` file in KDE Plasma.
 2. Open **Install & updates**. Choose the features, input methods and optional interfaces you want.
-3. Select **Install selected components** and respond to any prompts in Konsole. After it closes, check the **Operation log** in **Install & updates**.
+3. Select **Install selected components** and respond to any prompts in Konsole. Follow progress in the **Operation log** above the current page.
 4. Select **Install KDE Application** to create a permanent application and menu entry. Downloaded files may then be deleted.
 
 Use **Install All** to install compatible missing components in one operation. The preview reports prerequisites that are unavailable, such as a missing Decky Loader. Use **Select All** or **Clear Selection** within a component group to build an individual selection. If a system package is staged with `rpm-ostree`, restart Bazzite when instructed.
@@ -23,7 +23,7 @@ In **Install & updates → Update the complete Manager**, select the release ZIP
 
 If the installed Manager fails before updating the components, extract the new release and open its PYZ directly. Choose **Update Installed Manager** from that window to use the updater bundled with the new release.
 
-The update refreshes the KDE app and installed components and keeps your settings. You can reapply the current release or install a newer one from the same channel. Follow any prompts in Konsole. For updates started in the Manager, the terminal closes when the update finishes and **Install & updates → Operation log** displays the result for five minutes. If an update is interrupted, correct the reported error and retry.
+The update refreshes the KDE app and installed components and keeps your settings. You can reapply the current release or install a newer one from the same channel. Follow any prompts in Konsole. For updates started in the Manager, the terminal closes when the update finishes and the global **Operation log** displays the result for five minutes. If an update is interrupted, correct the reported error and retry.
 
 After updating an installed BSM Remote, reopen the phone app and select **Settings → Install update** when offered. Your pairings and saved local edits remain available. [BSM Remote guide](bsm_remote.md)
 
@@ -33,12 +33,8 @@ The update replaces the earlier browser editor with BSM Remote. An existing HTTP
 
 Select component checkboxes and choose **Uninstall selected components**. Use **Preview selected removal** to review the changes and **Operation log** to see the result. Shortcuts for removed features become available when you reinstall the feature.
 
-Under **Cleanup & Restore**, choose **Reset Components** to remove managed components and settings but keep the KDE application, or **Uninstall Everything** to remove the application and managed files as well. These operations require confirmation and do not remove unrelated applications, Steam, KDE or Decky Loader.
+Under **Cleanup & Restore**, choose **Uninstall Manager** to remove installed components and keep profiles, pairings, certificates and copied custom actions. Use **Complete Cleanup** to also erase those files. **Preview Component Reset** keeps the KDE application available and removes its installed components and settings.
 
-Removing **Controllers**, resetting components or uninstalling the Manager restores managed controller wake settings and removes its USB wake rules. Removing **BSM Remote**, resetting components or uninstalling the Manager also restores the Ethernet wake settings it changed. A full uninstall continues with independent cleanup if a controller, service or package cannot be removed. The operation log lists anything kept for retry. Reopen the release package to retry after resolving the reported issue.
+Review the preview and type the confirmation shown for the selected operation. **Remove Manager-installed dependencies with Complete Cleanup** uses the existing package and service ownership records. It can restore tracked SSH firewall and external service changes and stage removal of Manager-installed RPM layers. Packages with unknown origins, base image packages and shared services are retained. Reboot Bazzite to complete any staged RPM changes.
 
-### Remove Installed Dependencies and External Services
-
-**Uninstall Everything** normally keeps system packages and external services. To undo changes made by the Manager, select **Remove Installed Dependencies and External Services** before previewing the full uninstall. Review the files, services and RPM layers, then confirm. Konsole handles any administrator prompts. Native Bazzite packages and known pre-existing layers are kept. For older packages of unknown origin, Konsole offers a separate confirmation. Press Enter to keep them. Reboot after RPM changes are staged.
-
-The cleanup removes the app’s local certificate and DNS files, its BSM Serve route and its own services. The optional external cleanup can restore recorded SSH, firewall, ydotool and Tailscale service changes. Tailscale used for other detected routes or network features is kept. Existing certificates, external ACME accounts and unrelated firewall rules stay in place. Selective component removal keeps system dependencies available to other components.
+Cleanup stops the shared Remote backend, removes its Serve route, restores temporary display and audio state, and reverts Ethernet and controller wake changes where recorded. It restores a verified Manager DNS record if it has not changed elsewhere. DuckDNS subdomains and externally managed DNS records remain with their owner. Failed restoration keeps the record needed for another attempt. Reopen the release package to retry and consult the global **Operation log**. Decky Loader, Steam, KDE, external Sunshine runtimes and original imported scripts remain in place.

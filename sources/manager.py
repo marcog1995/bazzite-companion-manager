@@ -298,16 +298,20 @@ def change_remote_https(data, *, enabled, acme_provider=None):
     return apply_remote_config(config,verify_https=True)
 
 
-def apply_tailscale_connection(*, interactive=False):
+def apply_tailscale_connection(*, interactive=False, reconfigure=False):
     import remote_access as access
     import remote_tailscale
     old = access.connection('tailscale')
-    config, created = remote_tailscale.configuration(old,interactive=interactive)
+    removed = reconfigure and remote_tailscale.remove(old,interactive=interactive)
+    created = False
     try:
+        config, created = remote_tailscale.configuration(old,interactive=interactive)
         apply_remote_config(config,verify_https=True)
     except Exception:
         if created:
             remote_tailscale.remove(config,interactive=interactive)
+        if removed and old.get('enabled'):
+            remote_tailscale.configuration(old,interactive=interactive)
         raise
     if access.direct_tailscale(old):
         # The previous Manager copied its native certificate to this exact private path.
@@ -323,7 +327,7 @@ def apply_tailscale_connection(*, interactive=False):
     return config
 
 
-def configure_tailscale(*, migrate=False):
+def configure_tailscale(*, migrate=False, reconfigure=False):
     import remote_access as access
     import remote_tailscale
     require_connections_backend()
@@ -335,7 +339,7 @@ def configure_tailscale(*, migrate=False):
         remote_tailscale.enable_service()
         remote_tailscale.enable_https()
     with release_manager.installation_lock():
-        config = apply_tailscale_connection(interactive=True)
+        config = apply_tailscale_connection(interactive=True,reconfigure=reconfigure)
     print('BSM Remote is available at '+config['app'],flush=True)
 
 
@@ -725,6 +729,76 @@ def preferred_controller():
         return kind if kind in CONTROLLER_KINDS else 'steam'
     except (OSError,ValueError,TypeError):
         return 'steam'
+
+
+def connected_controller_kinds(host=None, udev=Path('/run/udev/data')):
+    """Probe the same HID and evdev families as the installed shortcut readers."""
+    host = host or wake_on_controller.Host()
+    def reader(kind):
+        path = controller_path(kind)[3]
+        if path.is_symlink() or not path.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location('bsm_'+kind+'_reader',path)
+        module = importlib.util.module_from_spec(spec)
+        directory = str(path.parent)
+        sys.path.insert(0,directory)
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.path.remove(directory)
+        return module
+
+    def initialized(nodes):
+        times = []
+        for node in nodes:
+            try:
+                identifier = (node/'dev').read_text().strip()
+                if not re.fullmatch(r'\d+:\d+',identifier):
+                    continue
+                text = (udev/('c'+identifier)).read_text()
+                if match := re.search(r'^I:([0-9]+)$',text,re.M):
+                    times.append(int(match[1]))
+            except (OSError,ValueError):
+                continue
+        return min(times,default=float('inf'))
+
+    detected = []
+    try:
+        steam = reader('steam')
+        if steam:
+            for item in steam.device_info():
+                link = host.sysfs/'class/hidraw'/Path(item['node']).name
+                if host.resolved_device(link):
+                    detected.append((initialized([link]),'steam'))
+        gamepads = reader('xbox')
+        if gamepads:
+            for path in host.gamepad_inputs():
+                if 'virtual' in path.parts:
+                    continue
+                try:
+                    name = (path/'name').read_text().strip()
+                except OSError:
+                    continue
+                vendor = gamepads._read_hex(path/'id/vendor')
+                product = gamepads._read_hex(path/'id/product')
+                try:
+                    driver = (path/'device/driver').resolve(strict=True).name
+                except OSError:
+                    driver = None
+                kind = gamepads.identify(name,vendor,product,driver)
+                if kind and not gamepads.is_steam_input_virtual_xbox(
+                        {'profile':kind,'vendor':vendor,'product':product}):
+                    detected.append((initialized(path.glob('event*')),kind))
+    except (OSError,ValueError,ImportError):
+        pass
+    return list(dict.fromkeys(kind for _,kind in sorted(
+        detected,key=lambda entry:(entry[0],CONTROLLER_KINDS.index(entry[1])))))
+
+
+def initial_controller():
+    connected = connected_controller_kinds()
+    return connected[0] if connected else preferred_controller()
+
 
 
 def controller_order():
@@ -1792,11 +1866,18 @@ def _prune_component_jobs(now):
             shutil.rmtree(path.parent, ignore_errors=True)
 
 
+def safe_operation_output(output):
+    output = re.sub(r'-----BEGIN [^-]+-----.*?(?:-----END [^-]+-----|$)','[private data removed]',output,flags=re.S)
+    output = re.sub(r'https://login\.tailscale\.com/[^\s]+','[Tailscale authorization link]',output)
+    return re.sub(r'(?i)((?:token|password|secret|api[_-]?key|#pair)[=:]\s*)[^\s&]+',r'\1[redacted]',output)
+
+
+
 def _job_output(path):
     try:
         with path.with_name('output').open('rb') as log:
             log.seek(max(0, os.fstat(log.fileno()).st_size - 24000))
-            return log.read().decode('utf-8',errors='replace')
+            return safe_operation_output(log.read().decode('utf-8',errors='replace'))
     except OSError:
         return ''
 
@@ -1820,7 +1901,7 @@ def component_job_status(token, *, peek=False, process_exit=None):
         elif process_exit is not None:
             code=process_exit or 1
         else:
-            return {'finished':False}
+            return {'finished':False,'output':_job_output(path)}
         output=_job_output(path)
         _COMPONENT_JOBS.pop(token,None)
         shutil.rmtree(path.parent,ignore_errors=True)
@@ -2074,7 +2155,8 @@ def selective_remove_preview(components,choice):
 def stage_cleanup_modules(directory):
     source = Path(__file__).parent
     for name in ('release_manager.py','remote_access.py','remote_tailscale.py','remote_desktop.py',
-                 'remote_layout.py','display_discovery.py','host_dependencies.py','wake_on_controller.py','wake_on_lan.py'):
+                 'remote_layout.py','display_discovery.py','host_dependencies.py','wake_on_controller.py','wake_on_lan.py',
+                 'remote_acme.py','remote_dns.py','selective_uninstall.py'):
         shutil.copy2(source/name,directory/name)
 
 
@@ -2098,7 +2180,7 @@ def selective_remove_start(components,choice,confirmed):
 
 
 def reset_preview(mode,remove_dependencies=False):
-    if mode not in ('reset','uninstall') or (remove_dependencies and mode!='uninstall'):
+    if mode not in ('reset','uninstall','complete') or (remove_dependencies and mode!='complete'):
         raise ValueError('Choose a valid cleanup mode')
     helper=Path(__file__).parent/'reset_tool.py'
     result=script_check([sys.executable,str(helper),'--preview','--mode',mode,
@@ -2108,7 +2190,7 @@ def reset_preview(mode,remove_dependencies=False):
 
 
 def reset_start(mode,confirmed,remove_dependencies=False):
-    if confirmed is not True or mode not in ('reset','uninstall') or (remove_dependencies and mode!='uninstall'):
+    if confirmed is not True or mode not in ('reset','uninstall','complete') or (remove_dependencies and mode!='complete'):
         raise ValueError('Explicit confirmation and valid cleanup mode required')
     # The helper is copied outside the installation directories: it must keep
     # running even when a complete uninstall deletes the permanent KDE app.
@@ -2121,13 +2203,13 @@ def reset_start(mode,confirmed,remove_dependencies=False):
     launcher=tmp/'run-reset.sh'
     stage_cleanup_modules(tmp)
     cleanup='rm -rf -- '+shlex.quote(str(tmp))
-    operation='--uninstall' if mode=='uninstall' else '--reset'
+    operation={'uninstall':'--uninstall','complete':'--complete-cleanup','reset':'--reset'}[mode]
     launcher.write_text('#!/usr/bin/env bash\nset -euo pipefail\n' +
                         'trap '+shlex.quote(cleanup)+' EXIT\n' +
                         shlex.join([sys.executable,str(script),operation,'--confirmed',
                                     *(['--remove-dependencies'] if remove_dependencies else [])])+'\n',encoding='utf8')
     launcher.chmod(0o700)
-    return terminal(launcher, 'Bazzite Shortcuts — Full Uninstall' if mode=='uninstall' else 'Bazzite Shortcuts — Reset Components',track_completion=True)
+    return terminal(launcher, {'uninstall':'Uninstall Manager','complete':'Complete Cleanup','reset':'Reset Components'}[mode],track_completion=True)
 
 
 def wake_inventory():
@@ -3017,7 +3099,11 @@ class Handler(BaseHTTPRequestHandler):
                     audio=screen_audio_outputs()
                     data['streaming']['audioAvailable']=audio['available']
                     data['streaming']['audioOutputs']=len(audio['outputs'])
-            elif path.path=='/api/lan/remote/status':data=connection_statuses()
+            elif path.path=='/api/lan/remote/status':
+                data=connection_statuses()
+                if path.query == 'streaming=1':
+                    import remote_desktop
+                    data['streamingServices']=remote_desktop.service_status()
             elif path.path=='/api/lan/remote/setup':data=remote_setup_status()
             elif path.path=='/api/profile/export':
                 from urllib.parse import parse_qs
@@ -3112,9 +3198,9 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         select_remote_connection(operation,interface)
                         out=remote_access.public_settings()
-                elif operation=='connection-tailscale':
+                elif operation in ('connection-tailscale','reconfigure-tailscale'):
                     require_connections_backend()
-                    out=terminal_action([sys.executable,str(Path(__file__).resolve()),'--setup-tailscale'],
+                    out=terminal_action([sys.executable,str(Path(__file__).resolve()),'--setup-tailscale',*(['--reconfigure-tailscale'] if operation=='reconfigure-tailscale' else [])],
                                         'Set up BSM Remote on Tailscale',track_completion=True)
                 elif operation=='certificate-support':
                     require_connections_backend()
@@ -3146,8 +3232,8 @@ class Handler(BaseHTTPRequestHandler):
                     import remote_desktop
                     with release_manager.installation_lock():
                         if operation=='desktop-stop':
-                            remote_desktop.stop()
-                            out={}
+                            remote_desktop.stop_and_restore()
+                            out=remote_desktop.service_status()
                         else:
                             if operation=='desktop-restart':
                                 remote_desktop.stop()
@@ -3238,7 +3324,7 @@ class Handler(BaseHTTPRequestHandler):
                     remove_dependencies!=getattr(self.server,'reset_dependencies',False) or
                     time.monotonic()-getattr(self.server,'reset_created',0)>600):
                     raise ValueError('Start with a fresh preview for the selected cleanup mode')
-                required='UNINSTALL' if mode=='uninstall' else 'RESET'
+                required={'uninstall':'UNINSTALL','complete':'CLEANUP','reset':'RESET'}[mode]
                 if data.get('confirmation')!=required or data.get('confirmed') is not True:
                     raise ValueError('Type '+required+' and confirm irreversible cleanup')
                 self.server.reset_token=None
@@ -3616,13 +3702,14 @@ if __name__=='__main__':
     ap.add_argument('--port',type=int,default=0)
     ap.add_argument('--restart-fd',type=int,default=-1,help=argparse.SUPPRESS)
     ap.add_argument('--setup-tailscale',action='store_true',help=argparse.SUPPRESS)
+    ap.add_argument('--reconfigure-tailscale',action='store_true',help=argparse.SUPPRESS)
     ap.add_argument('--migrate-tailscale',action='store_true',help=argparse.SUPPRESS)
     ap.add_argument('--remote-connection',choices=['disable-http','disable-https','disable-tailscale','connection-http','connection-https'],help=argparse.SUPPRESS)
     ap.add_argument('--network-interface',default='',help=argparse.SUPPRESS)
     args=ap.parse_args()
     if args.setup_tailscale or args.migrate_tailscale:
         try:
-            configure_tailscale(migrate=args.migrate_tailscale)
+            configure_tailscale(migrate=args.migrate_tailscale,reconfigure=args.reconfigure_tailscale)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(str(error),file=sys.stderr)
             raise SystemExit(1)

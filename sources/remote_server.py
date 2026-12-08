@@ -28,7 +28,7 @@ PREFIX = '/remote/v1/'
 STATIC = access.STATIC
 ROUTES = {
     'GET': {'status', 'snapshot', 'audio', 'audio-outputs', 'displays', 'connected-displays', 'changes',
-            'desktop-displays', 'aliases', 'host-info'},
+            'desktop-displays', 'aliases', 'host-info', 'wake-on-lan'},
     'POST': {'pair', 'sync', 'action', 'clipboard', 'apply-display', 'custom-details', 'select-audio-output', 'select-display',
              'desktop-start', 'desktop-refresh', 'desktop-stop', 'desktop-text', 'aliases-update', 'profile-exchange',
              'diagnostics', 'action-preview', 'display-preview', 'display-audio-test','keyboard-defaults'},
@@ -494,6 +494,10 @@ class RemoteHandler(BaseHTTPRequestHandler):
             return bsm.connected_displays()
         if route == 'aliases':
             return self.aliases(scopes)
+        if route == 'wake-on-lan':
+            if 'configuration' not in scopes:
+                raise PermissionError
+            return bsm.wake_on_lan.public_inventory()
         if route == 'host-info':
             if 'configuration' not in scopes:
                 raise PermissionError

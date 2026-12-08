@@ -89,7 +89,33 @@ def _one(records):
     return records[0] if records else None
 
 
-def _cloudflare(host, address, token):
+def _reconcile_record(current, address, ownership, *, write, delete):
+    """Restore only the exact published record while it still matches BSM's last write."""
+    if ownership:
+        expected = ownership['applied']
+        if current != expected:
+            if address is None:
+                return None
+            raise ValueError('The DNS record was changed outside the Manager.')
+        previous = ownership['previous']
+        if address is None:
+            if previous is None:
+                delete(current)
+            else:
+                write(previous,current)
+            return None
+    else:
+        previous = current
+        if address is None:
+            return None
+    if current and current['address'] == address and not current.get('proxied'):
+        return ownership
+    desired = {'address':address,**({'proxied':False} if current and 'proxied' in current else {})}
+    return {'previous':previous,'applied':write(desired,current)}
+
+
+
+def _cloudflare(host, address, token, ownership=None):
     def api(path, **options):
         result = _json('https://api.cloudflare.com/client/v4','Bearer '+token,path,**options)
         if result is None:
@@ -103,35 +129,39 @@ def _cloudflare(host, address, token):
     named = api(path+'?'+urlencode({'name':host})) or []
     if any(row['type']=='CNAME' for row in named):
         raise ValueError('This hostname already points to a CNAME. Choose a dedicated BSM Remote hostname.')
+    def record(row):
+        return {'id':row['id'],'address':row['content'],'proxied':bool(row.get('proxied'))}
     old = _one([row for row in named if row['type']=='A'])
-    if old and old['content']==address and not old.get('proxied'):
-        return
-    record={'type':'A','name':host,'content':address,'proxied':False}
-    if old:
-        api(path+'/'+quote(old['id'],safe=''),method='PATCH',data=record)
-    else:
-        api(path,method='POST',data={**record,'ttl':120})
+    def write(value,current):
+        payload={'type':'A','name':host,'content':value['address'],'proxied':value.get('proxied',False)}
+        row = (api(path+'/'+quote(current['id'],safe=''),method='PATCH',data=payload) if current else
+               api(path,method='POST',data={**payload,'ttl':120}))
+        return record(row)
+    return _reconcile_record(record(old) if old else None,address,ownership,write=write,
+        delete=lambda current: api(path+'/'+quote(current['id'],safe=''),method='DELETE'))
 
 
-def _desec(host, address, token):
+def _desec(host, address, token, ownership=None):
     def api(path, **options):
         return _json('https://desec.io/api/v1','Token '+token,path,**options)
 
     zone, domain = _zone(host,lambda name:api('/domains/'+quote(name,safe='')+'/'))
     subname = host.removesuffix('.'+zone) if zone != host else ''
     base = '/domains/'+quote(zone,safe='')+'/rrsets/'
-    existing = api(base+quote(subname,safe='')+'/A/') if subname else api(base+'@/A/')
-    if existing is not None and _one(existing['records']) == address:
-        return
+    path = base+(quote(subname,safe='') if subname else '@')+'/A/'
+    existing = api(path)
+    old = {'address':_one(existing['records']),'ttl':existing['ttl']} if existing else None
     minimum = domain.get('minimum_ttl',60)
     if type(minimum) is not int or minimum < 0:
         raise ValueError('deSEC returned an invalid minimum TTL.')
-    # The bulk PATCH endpoint creates or updates this one RRset.
-    api(base,method='PATCH',data=[{'subname':subname,'type':'A','ttl':existing['ttl'] if existing else max(60,minimum),
-                                 'records':[address]}])
+    def write(value,current):
+        ttl = value.get('ttl',current['ttl'] if current else max(60,minimum))
+        api(base,method='PATCH',data=[{'subname':subname,'type':'A','ttl':ttl,'records':[value['address']]}])
+        return {'address':value['address'],'ttl':ttl}
+    return _reconcile_record(old,address,ownership,write=write,delete=lambda _current:api(path,method='DELETE'))
 
 
-def _digitalocean(host, address, token):
+def _digitalocean(host, address, token, ownership=None):
     def api(path, **options):
         return _json('https://api.digitalocean.com/v2','Bearer '+token,path,**options)
 
@@ -141,16 +171,20 @@ def _digitalocean(host, address, token):
     named = api(base+'?'+urlencode({'name':host}))['domain_records']
     if any(row['type']=='CNAME' for row in named):
         raise ValueError('This hostname already points to a CNAME. Choose a dedicated BSM Remote hostname.')
+    def record(row):
+        return {'id':int(row['id']),'address':row['data']}
     old = _one([row for row in named if row['type']=='A'])
-    if old and old['data']==address:
-        return
-    if old:
-        api(base+'/'+str(int(old['id'])),method='PUT',data={'data':address})
-    else:
-        api(base,method='POST',data={'name':relative,'type':'A','data':address,'ttl':600})
+    def write(value,current):
+        if current:
+            response = api(base+'/'+str(current['id']),method='PUT',data={'data':value['address']})
+        else:
+            response = api(base,method='POST',data={'name':relative,'type':'A','data':value['address'],'ttl':600})
+        return record(response['domain_record'])
+    return _reconcile_record(record(old) if old else None,address,ownership,write=write,
+        delete=lambda current:api(base+'/'+str(current['id']),method='DELETE'))
 
 
-def publish(provider, hostname, address, token):
+def publish(provider, hostname, address, token, ownership=None):
     if not access.private_ipv4(address) or not access.setup_hostname(hostname):
         raise ValueError('Choose a valid hostname and a private LAN IPv4 address.')
     if provider == 'duckdns':
@@ -165,4 +199,11 @@ def publish(provider, hostname, address, token):
     submit = {'cloudflare':_cloudflare,'desec':_desec,'digitalocean':_digitalocean}.get(provider)
     if not submit:
         raise ValueError('Choose a supported DNS provider.')
-    submit(hostname,address,token)
+    return submit(hostname,address,token,ownership)
+
+def restore(provider, hostname, token, ownership):
+    submit = {'cloudflare':_cloudflare,'desec':_desec,'digitalocean':_digitalocean}.get(provider)
+    applied = ownership.get('applied')
+    if not submit or not access.setup_hostname(hostname) or not isinstance(applied,dict) or not access.private_ipv4(applied.get('address')):
+        raise ValueError('The Manager DNS ownership record could not be verified.')
+    submit(hostname,None,token,ownership)

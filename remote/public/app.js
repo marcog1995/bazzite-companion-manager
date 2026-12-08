@@ -1,9 +1,9 @@
 import {KINDS, equal, merge, request, connectionAddress, localId, validateConfig, backup, backupPreferences, importBackup} from './model.js';
 import {pcs, putPC, removePC, getSetting, putSetting} from './storage.js';
 import {node, SECTIONS, chrome, dashboard, mappings, actionPage, clipboardPage, displaysPage, connectedDisplays, canApplyDisplay,
-  settingsPage, conflictPage, desktopPage, toolsPage} from './ui.js';
+  settingsPage, conflictPage, desktopPage, toolsPage, wakeInfo} from './ui.js';
 import {referencePDF} from './pdf.js';
-import {attachDesktopViewer, exitDesktopFullscreen, toggleDesktopFullscreen,
+import {attachDesktopViewer, desktopPan, exitDesktopFullscreen, toggleDesktopFullscreen,
   trackDesktopTools, trackDesktopViewport} from './desktop-viewer.js';
 import {DesktopAudio} from './desktop-audio.js';
 import {scanInvitation} from './scanner.js';
@@ -146,6 +146,7 @@ function updateDesktop() {
   if (qualityParent !== quality.parentElement) qualityParent.append(quality);
   page.querySelector('#desktop-display').disabled = pending;
   page.querySelector('#desktop-keyboard').disabled = pending;
+  page.querySelector('#desktop-move').disabled = pending;
   page.querySelector('#desktop-apply-quality').disabled = pending;
   page.querySelector('#desktop-apply-quality').hidden = !active;
   page.querySelector('#desktop-live-status').textContent = pending ? description : '';
@@ -324,8 +325,9 @@ async function openDesktop(stream, options) {
       canType:() => stream.ready && stream.textAvailable && !!inputId,
       send:edits => request(stream.pc,'desktop-text',{lease:stream.lease,inputId,edits},fetch,signal),
       keyboardError:notice => { if (stream === desktopStream) { stream.inputNotice = notice; updateDesktop(); } },
-      panel,signal,
+      statistics:document.getElementById('desktop-statistics'),panel,signal,
     });
+    stream.pan.attach(frame,signal);
     stream.audio.attach(frame,signal);
   });
   document.getElementById('desktop-viewer').append(frame);
@@ -362,6 +364,7 @@ async function startDesktop() {
   updateDesktop();
   stream.audio = new DesktopAudio(stage,stream.viewport.signal);
   stream.tools = trackDesktopTools(stage,stream.viewport.signal);
+  stream.pan = desktopPan(stage,stream.viewport.signal,stream.tools);
   trackDesktopViewport(stage,stream.viewport.signal,closeDesktopKeyboard);
   toggleDesktopFullscreen(stage);
   try {
@@ -459,9 +462,30 @@ function readRoute() {
   }
 }
 
+async function refreshWakeInfo(pc) {
+  if (!pc || !pc.scopes.includes('configuration')) return;
+  const runtime = state(pc.id);
+  if (runtime.connection !== 'Online' || runtime.wakePending || Date.now()-(runtime.wakeAttempt||0)<30000) return;
+  runtime.wakePending = true;
+  runtime.wakeAttempt = Date.now();
+  try {
+    const info = await request(pc,'wake-on-lan');
+    const latest = paired.find(entry => entry.id === pc.id);
+    if (!latest || latest.device !== pc.device || !info.observed || !Array.isArray(info.adapters)) return;
+    await save({...latest,wakeOnLan:{checked:new Date().toISOString(),adapters:info.adapters}});
+    runtime.wakeChecked = true;
+    if (selected === pc.id && route === 'settings') {
+      document.getElementById('wake-on-lan-info')?.replaceWith(wakeInfo(current(),runtime,handlers));
+    }
+  } catch {
+    runtime.wakeChecked = false;
+  } finally { runtime.wakePending = false; }
+}
+
 function draw(force = false) {
   const pc = current();
   const status = state();
+  if (route === 'settings') void refreshWakeInfo(pc);
   const local = {...status, invitation, pairing, theme, newMapping, newDisplay, offlineReady,
     update:!!workerUpdate, install:!!installPrompt};
   chrome(paired, selected, route, id => attempt(() => choose(id)), hasDesktop(pc));
@@ -471,9 +495,9 @@ function draw(force = false) {
         closeTools:() => desktopStream?.tools.close(),
         fullscreen:desktopFullscreen,configuration:selectDisplayConfiguration,display:() => void changeDesktop('display'),
         quality:() => void changeDesktop('quality'),qualityChanged:() => { if (!desktopStream) rememberDesktopQuality(); },
-        keyboard:desktopKeyboard}));
+        keyboard:desktopKeyboard,move:() => desktopStream?.pan.toggle(),center:() => desktopStream?.pan.center()}));
       document.getElementById('desktop-stage').addEventListener('pointerdown',event => {
-        if (desktopStream?.keyboard?.active && event.target.closest('#desktop-tools-tab,#desktop-keyboard,#desktop-tools-close'))
+        if (desktopStream?.keyboard?.active && event.target.closest('#desktop-tools-tab,#desktop-keyboard,#desktop-tools-close,#desktop-move,#desktop-reset-view'))
           event.preventDefault();
       });
       showDesktopQuality(state().qualityPreference);
@@ -859,6 +883,13 @@ const handlers = {
   sync: safe(() => synchronize(selected)),
   edit: safe(edit),
   hostInfo: safe(() => online('host-info')),
+  quick: safe(async quickAccess => {
+    const pc = current();
+    if (!pc) return;
+    await save({...pc,quickAccess});
+    draw(true);
+    return true;
+  }),
   diagnostics: safe(async () => showResult('Host diagnostics',(await online('diagnostics',{})).output)),
   aliases: safe(() => online('aliases')),
   saveAliases: safe(async (revision,changes) => {
@@ -1011,7 +1042,7 @@ const handlers = {
     draw(true);
   }),
   scan: safe(async () => {
-    if (scanner) return;
+    if (scanner || location.protocol !== 'https:' || !globalThis.isSecureContext) return;
     scanner = new AbortController();
     try {
       const scanned = await scanInvitation(decodeInvite,scanner.signal);
@@ -1055,8 +1086,8 @@ const handlers = {
     await putSetting('theme',theme);
   }),
   backup: safe(() => {
-    const {draft,autoSync,favorites} = current();
-    download('bsm-remote-backup.json',JSON.stringify(backup(draft,{theme,autoSync,favorites}),null,2),'application/json');
+    const {draft,autoSync,favorites,quickAccess} = current();
+    download('bsm-remote-backup.json',JSON.stringify(backup(draft,{theme,autoSync,favorites,quickAccess}),null,2),'application/json');
   }),
   restore: safe(async file => {
     const done = completionNotice({returnToTop:true});

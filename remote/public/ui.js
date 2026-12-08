@@ -1,4 +1,4 @@
-import {KINDS, LABELS, KEYS, MODIFIERS, equal, mergeDisplayEdit, localId} from './model.js';
+import {KINDS, LABELS, KEYS, MODIFIERS, equal, mergeDisplayEdit, localId, QUICK_ROUTES, quickAccess, searchActions} from './model.js';
 import './display-layout.js';
 
 export const SECTIONS = {
@@ -8,17 +8,20 @@ export const SECTIONS = {
 };
 const paths = {
   dashboard:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
-  controllers:'M7 7h10c3 0 4 2 5 7s-2 6-5 2H7c-3 4-6 3-5-2s2-7 5-7Z M6 11h4m-2-2v4m7-3h.01m3 2h.01',
-  keyboard:'M3 5h18v14H3z M6 9h1m3 0h1m3 0h1m3 0h1M6 13h1m3 0h1m3 0h1m3 0h1M8 16h8',
-  clipboard:'M9 5H5v16h14V5h-4 M9 3h6v5H9z M8 12h8m-8 4h6',
-  audio:'M3 9h4l5-4v14l-5-4H3z M16 9c2 2 2 4 0 6m3-9c4 4 4 8 0 12',
-  displays:'M3 4h18v13H3z M8 21h8m-4-4v4',
-  desktop:'M3 4h18v13H3z M8 21h8m-4-4v4 M9 8h6v5',
+  controllers:'M7.5 7h9c2.4 0 4 2.2 4.7 5.2l.6 2.7c.5 2.3-2.2 3.8-3.8 2.1l-2.3-2.3H8.3L6 17c-1.6 1.7-4.3.2-3.8-2.1l.6-2.7C3.5 9.2 5.1 7 7.5 7Z M6 11h4m-2-2v4m7-2h.01m3 2h.01',
+  keyboard:'M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z M6 9h1m3 0h1m3 0h1m3 0h1M6 13h1m3 0h1m3 0h1m3 0h1M8 16h8',
+  clipboard:'M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3 M10 3h4a1 1 0 0 1 1 1v3H9V4a1 1 0 0 1 1-1Z M8 12h8m-8 4h6',
+  audio:'M3 9h4l5-4v14l-5-4H3z M16 9a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10',
+  displays:'M4 4h16a1 1 0 0 1 1 1v11H3V5a1 1 0 0 1 1-1Z M8 20h8m-4-4v4 M7 12h.01',
+  desktop:'M4 4h16a1 1 0 0 1 1 1v11H3V5a1 1 0 0 1 1-1Z M8 20h8m-4-4v4 M8 9l2 2-2 2m4 0h4',
   fullscreen:'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6',
   tools:'M4 5h16v14H4z M8 9h8 M8 13h8',
-  system:'M12 2v10m-5-7a8 8 0 1 0 10 0',
+  system:'M12 2v9m-5.3-6a8 8 0 1 0 10.6 0',
   actions:'m13 2-9 12h7l-1 8 10-12h-7z',
   settings:'M4 5h16M4 12h16M4 19h16 M8 3v4m8 3v4m-6 3v4',
+  search:'M21 21l-5-5m2-5a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
+  edit:'m4 16 11-11 4 4L8 20H4z M13 7l4 4',
+  move:'M12 3v18M3 12h18 M9 6l3-3 3 3m-6 12 3 3 3-3 M6 9l-3 3 3 3m12-6 3 3-3 3',
   sync:'M20 8a8 8 0 0 0-13-3L4 8m0-5v5h5m-5 8a8 8 0 0 0 13 3l3-3m0 5v-5h-5',
   star:'m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',
 };
@@ -117,6 +120,8 @@ export function desktopPage(h) {
       row(button('Close Tools', h.closeTools, {id:'desktop-tools-close'})),
       row(button('Fullscreen', h.fullscreen, {id:'desktop-fullscreen',symbol:'fullscreen'}),
         button('Keyboard', h.keyboard, {id:'desktop-keyboard',symbol:'keyboard'}),
+        button('Move View', h.move, {id:'desktop-move',symbol:'move'}),
+        node('button',{id:'desktop-reset-view',class:'btn',type:'button',onclick:h.center,hidden:''},'Reset View'),
         button('Stop Streaming', h.stop, {id:'desktop-stop',kind:'danger'})),
       node('label', {class:'field',id:'desktop-display-label', hidden:''}, 'Switch Display',
         select([], '', {id:'desktop-display', onchange:h.display})),
@@ -139,7 +144,9 @@ export function desktopPage(h) {
       node('p',{class:'small muted'},'Tap the edge tab to open Tools. Press and hold, then drag it to move it.'),
       row(button('Start Streaming', h.start, {id:'desktop-start'})))),
     node('section', {id:'desktop-stage', hidden:'', 'aria-label':'Remote desktop stream'},
-      node('div', {id:'desktop-viewer'}),
+      node('div', {id:'desktop-viewer'},
+        node('div',{id:'desktop-pan',hidden:'','aria-label':'Drag to move the local view'})),
+      node('pre',{id:'desktop-statistics',hidden:'','aria-label':'Statistics'}),
       node('p', {id:'desktop-live-status', class:'desktop-live-status', role:'status'}),
       node('div',{id:'desktop-tools-area','data-edge':'left'},
         node('button',{id:'desktop-tools-tab',type:'button','aria-label':'Open streaming tools',
@@ -157,19 +164,84 @@ export function dashboard(pc, state, h) {
     node('h2', {}, pc?.name || 'Connect your Bazzite PC'),
     node('p', {}, pc ? new URL(pc.endpoint).host : 'Pair a PC to bring its shortcuts, profiles, and actions to this device.'),
     row(!pc && link('Pair a PC','settings'),
-      pc && button('Sync now', h.sync, {disabled:unavailable, symbol:'sync'})));
+      pc && button('Sync now', h.sync, {disabled:unavailable, symbol:'sync'}),
+      pc?.snapshot && button('Search Actions', () => actionSearch(pc,state,h), {symbol:'search'})));
   const metrics = pc && node('div', {class:'grid three metrics'},
     ...[['Last sync', stamp(pc.lastSync)], ['Local configuration', state.conflict ? 'Sync Conflict' : pending ? 'Pending Changes' : pc.lastSync ? 'Up to date locally' : 'Awaiting first sync'],
       ['Connection', state.connection]].map(([label, value]) => node('div', {class:'card'}, node('p', {}, label), node('strong', {}, value))));
-  const quick = card(node('h2', {}, 'Quick access'), node('div', {class:'quick'},
-    ['controllers','keyboard','clipboard','audio','displays','system',...(h.desktop ? ['desktop'] : [])].map(route =>
-      node('a', {class:route === 'desktop' ? 'btn quick-desktop' : 'btn', href:'#' + route,
-        'aria-label':SECTIONS[route], title:SECTIONS[route]}, icon(route),
-        route === 'desktop' && node('span',{class:'small'},SECTIONS[route])))));
+  const components = pc?.snapshot?.components;
+  const available = QUICK_ROUTES.filter(key => {
+    if (key === 'desktop') return h.desktop;
+    if (key === 'clipboard' && pc && !pc.scopes.includes('clipboard')) return false;
+    if (!components) return !!pc?.snapshot;
+    return key === 'system' ? ['system','session','power','steam'].some(name => components[name]) : components[key];
+  });
+  const selected = quickAccess(pc?.quickAccess);
+  const quick = card(node('div',{class:'toolbar spread'},node('h2',{},'Quick Access'),
+    pc && button('Edit',() => editQuickAccess(selected,available,h),{symbol:'edit'})),
+    node('div',{class:'quick'},selected.filter(key => available.includes(key)).map(key =>
+      node('a',{class:'quick-link',href:'#'+key},icon(key),node('span',{},SECTIONS[key])))));
   return node('div', {class:'stack'}, title('Dashboard'), hero, metrics,
     state.conflict && button('Review sync conflict', h.review, {kind:'primary'}),
     Boolean(pc?.favorites?.length) && card(node('h2', {}, 'Favorites'), favorites(pc, state, h)),
     quick);
+}
+
+function editQuickAccess(selected, available, h) {
+  const order = [...selected,...QUICK_ROUTES.filter(key => !selected.includes(key))];
+  const visible = new Set(selected);
+  const list = node('div',{class:'stack'});
+  const render = focusKey => {
+    const choices = order.filter(key => available.includes(key));
+    list.replaceChildren(...choices.map((key,index) => {
+      const [label, toggle] = check(SECTIONS[key],visible.has(key));
+      toggle.onchange = () => toggle.checked ? visible.add(key) : visible.delete(key);
+      const move = direction => {
+        const first = order.indexOf(key), second = order.indexOf(choices[index+direction]);
+        [order[first],order[second]] = [order[second],order[first]];
+        render(key);
+      };
+      return node('div',{class:'item toolbar spread','data-quick-choice':key},label,row(
+        button('↑',() => move(-1),{disabled:index===0}),
+        button('↓',() => move(1),{disabled:index===choices.length-1})));
+    }));
+    for (const [index,key] of choices.entries()) {
+      list.children[index].querySelectorAll('button').forEach((item,position) =>
+        item.setAttribute('aria-label','Move '+SECTIONS[key]+(position ? ' down' : ' up')));
+    }
+    if (focusKey) list.querySelector('[data-quick-choice="'+focusKey+'"] input')?.focus();
+  };
+  const editor = node('dialog',{class:'card','aria-label':'Edit Quick Access'},
+    node('h2',{},'Edit Quick Access'),list,row(button('Save',async () => {
+      if (await h.quick(order.filter(key => visible.has(key)))) editor.close();
+    },{kind:'primary'}),button('Cancel',() => editor.close())));
+  render();
+  showDialog(editor);
+}
+
+function showDialog(dialog) {
+  dialog.addEventListener('close',() => dialog.remove(),{once:true});
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function actionSearch(pc,state,h) {
+  const text = input('',{type:'search',placeholder:'Name, alias or category',autofocus:''});
+  const list = node('div',{class:'stack','aria-live':'polite'});
+  const dialog = node('dialog',{class:'card','aria-label':'Search Actions'},
+    node('h2',{},'Search Actions'),field('Search',text),list,row(button('Close',() => dialog.close())));
+  const update = () => {
+    const matches = state.connection === 'Online'
+      ? searchActions(pc.snapshot.catalog.groups,text.value,pc.scopes) : [];
+    list.replaceChildren(...(matches.length ? matches.map(({action,category}) =>
+      node('div',{class:'item toolbar spread'},node('div',{},node('strong',{},action.name),notice(category)),
+        button('Run',() => { dialog.close(); h.action(action); },{symbol:actionIcon(action)}))) :
+      [notice(state.connection !== 'Online' ? 'Connect to the PC to search available actions.' :
+        text.value.trim() ? 'No matching actions.' : 'Enter an action name, alias or category.')]));
+  };
+  text.addEventListener('input',update);
+  update();
+  showDialog(dialog);
 }
 
 function favorites(pc, state, h) {
@@ -289,6 +361,7 @@ export function actionPage(pc, state, h, type) {
   const outputChoice = select(liveOutputs.map(output => [output.id, output.label]), state.audio?.inventory?.current?.id);
   const audioLabels = {output:'Output',volume:'Volume',mute:'Output mute',microphone:'Microphone',micMute:'Microphone mute',media:'Playback'};
   return node('div', {class:'stack'}, title(titleText, desc),
+    type === 'actions' && row(button('Search Actions',() => actionSearch(pc,state,h),{symbol:'search'})),
     type === 'audio' && card(row(node('h2', {}, 'Live audio state'), button('Scan audio outputs', h.audio, {
       disabled:state.connection !== 'Online' || !pc.scopes.includes('control'), symbol:'sync'})),
       liveOutputs.length ? row(field('Playback output', outputChoice),
@@ -588,7 +661,8 @@ export function settingsPage(pc, state, h) {
     {maxlength:64});
   const invite = input('', {type:'url', spellcheck:'false', autocapitalize:'off'});
   const theme = select([['auto','System'],['light','Light'],['dark','Dark']], state.theme, {onchange:e => h.theme(e.target.value)});
-  const secure = globalThis.isSecureContext === true;
+  const secure = globalThis.isSecureContext === true && location.protocol === 'https:';
+  const scanner = secure && typeof globalThis.CanvasRenderingContext2D === 'function';
   const manual = node('div', {class:'stack'}, field('Pairing link', invite),
     row(button('Continue', () => h.invitation(invite.value.trim()))));
   const pair = card(node('div', {class:'toolbar spread'}, node('h2', {}, 'Pair a PC'),
@@ -604,12 +678,14 @@ export function settingsPage(pc, state, h) {
       }, {kind:'primary', disabled:state.pairing}), button('Use another invitation', () => h.invitation(null))))
       : node('div', {class:'stack'},
         notice('In the desktop Manager, open BSM Remote and create a pairing invitation. Keep that section open until pairing finishes.'),
-        row(button('Scan QR code', h.scan, {kind:'primary', symbol:'clipboard'})),
+        scanner && row(button('Scan QR code', h.scan, {kind:'primary', symbol:'clipboard'})),
+        !scanner && notice('Scan the Manager QR with your device camera or QR reader and open its link. For an installed web app, paste the pairing link here if the scan opens a separate browser.'),
         secure ? node('details', {}, node('summary', {}, 'Use a pairing link and code'), manual) : manual));
   const httpStatus = !secure && location.protocol === 'http:' &&
-    card(node('h2', {}, 'Local HTTP'), notice('Use a trusted local network. Pair by link or QR photo and send clipboard text manually. Live camera access, browser clipboard and the offline app require HTTPS.'));
+    card(node('h2', {}, 'Local HTTP'), notice('Use a trusted local network. Pair with a link or your device camera and send clipboard text manually. Live camera access, browser clipboard and the offline app require HTTPS.'));
   return node('div', {class:'stack'}, title('Settings'), httpStatus, pair,
     pc && pcSettings(pc),
+    pc && wakeInfo(pc,state,h),
     card(node('h2', {}, 'Appearance'), field('Theme',theme),
       notice('BSM Remote __REMOTE_VERSION__'), state.offlineReady && notice('Offline interface ready on this device.'),
       state.update && button('Install update', h.update, {kind:'primary'}),
@@ -631,6 +707,22 @@ export function settingsPage(pc, state, h) {
         node('h3', {}, 'PDF sections'), row(sections.map(([label]) => label)),
         button('Download PDF', () => h.pdf([...KINDS,'keyboard','ssh'].filter((_, i) => sections[i][1].checked)))));
   }
+}
+
+export function wakeInfo(pc,state,h) {
+  const data = pc.wakeOnLan;
+  const verified = state.connection === 'Online' && state.wakeChecked;
+  return node('section',{id:'wake-on-lan-info',class:'card stack'},node('h2',{},'Wake-on-LAN (Ethernet)'),
+    data && notice((verified ? 'Last checked on the PC' : 'Saved from the last successful check')+' · '+stamp(data.checked)),
+    !data ? notice('Connect to the PC to check its wired Ethernet adapters.') :
+      !data.adapters.length ? notice('No active physical Ethernet adapter was detected.') :
+      data.adapters.map(adapter => node('div',{class:'item'},
+        node('h3',{},adapter.interface),
+        notice(adapter.supported === false ? 'Magic Packet wake is not supported.' : adapter.supported === null ?
+          'The driver did not report wake support.' : adapter.enabled ? 'Supported · Enabled' : 'Supported · Disabled'),
+        row(node('code',{},adapter.mac),button('Copy MAC',() => h.copy(adapter.mac))))),
+    notice('On your local network, send a Magic Packet from a phone app, router, shortcut or another device. Wake depends on BIOS or UEFI settings, the adapter, the PC power state and the network.'),
+    notice('Away from home, use an authorized router or another online device on the local network to send the packet. Tailscale on a powered-off PC cannot receive it.'));
 }
 
 export function toolsPage(pc, state, h) {

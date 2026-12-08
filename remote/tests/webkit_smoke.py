@@ -8,11 +8,13 @@ import tempfile
 import threading
 import time
 import sys
+import ssl
+import subprocess
 
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('WebKit', '6.0')
-from gi.repository import GLib, Gtk, WebKit
+from gi.repository import Gio, GLib, Gtk, WebKit
 
 
 class StaticHandler(SimpleHTTPRequestHandler):
@@ -75,10 +77,26 @@ def main():
         sys.path.insert(0,str(root/'sources'))
         from remote_access import qr_matrix
 
-        payload = {'endpoint':url.rstrip('/'),'name':'QR Fixture',
+        cert, key = Path(work)/'fixture.crt', Path(work)/'fixture.key'
+        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+                        '-subj','/CN=localhost.localdomain','-addext','subjectAltName=DNS:localhost.localdomain',
+                        '-out',str(cert),'-keyout',str(key)],check=True,capture_output=True)
+        class LocalTLS(ThreadingHTTPServer):
+            address_family = __import__('socket').AF_INET6
+        https = LocalTLS(('::1',0),partial(StaticHandler,directory=directory))
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert,key)
+        https.socket = tls.wrap_socket(https.socket,server_side=True)
+        worker = threading.Thread(target=https.serve_forever,daemon=True)
+        worker.start()
+        session.allow_tls_certificate_for_host(Gio.TlsCertificate.new_from_file(str(cert)),'localhost.localdomain')
+        tls_url = f'https://localhost.localdomain:{https.server_port}/'
+        view.load_uri(tls_url)
+        loaded()
+        payload = {'endpoint':tls_url.rstrip('/'),'name':'QR Fixture',
                    'mac':'','code':'a'*43}
         fragment = urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip('=')
-        matrix = qr_matrix(url + '#pair=' + fragment)
+        matrix = qr_matrix(tls_url + '#pair=' + fragment)
         assert matrix, 'libqrencode is required for the camera fixture'
         run("location.hash='#settings';return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Settings')
@@ -143,7 +161,6 @@ def main():
         run("""
           const button = text => [...document.querySelectorAll('button')].find(item => item.textContent === text);
           button('Use another invitation').click();
-          Object.defineProperty(window,'isSecureContext',{value:false,configurable:true});
           button('Scan QR code').click();
           const photo = document.createElement('canvas');
           photo.width = 4480; photo.height = 2900;
@@ -161,7 +178,19 @@ def main():
           return true;
         """)
         wait_for(lambda: 'Pair with QR Fixture' in run('return document.querySelector("main").innerText'))
-        run("delete window.isSecureContext; return true;")
+        view.load_uri(url)
+        loaded()
+        https.shutdown()
+        worker.join(timeout=3)
+        https.server_close()
+        run("location.hash='#settings';return true;")
+        wait_for(lambda: 'Scan the Manager QR with your device camera' in run('return document.querySelector("main").innerText'))
+        assert run('return ![...document.querySelectorAll("button")].some(b=>b.textContent==="Scan QR code")') == 'true'
+        payload['endpoint'] = url.rstrip('/')
+        external = urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip('=')
+        run(f"location.hash={json.dumps('pair=' + external)};return true;")
+        wait_for(lambda: 'Pair with QR Fixture' in run('return document.querySelector("main").innerText'))
+        assert 'Pairing code' not in run('return document.querySelector("main").innerText')
         del payload['code']
         manual = urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip('=')
         run(f"location.hash={json.dumps('pair=' + manual)};return true;")
@@ -197,7 +226,20 @@ def main():
         view.load_uri(url)
         loaded()
         assert run("return document.querySelector('.hero h2')?.textContent") == 'Alpha'
-        assert run("return [...document.querySelectorAll('.quick a')].every(link=>link.getAttribute('aria-label') && !link.textContent)") == 'true'
+        assert run("return [...document.querySelectorAll('.quick a')].every(link=>link.querySelector('svg') && link.textContent.trim())") == 'true'
+        run("""
+          document.querySelector('.quick').closest('.card').querySelector('button').click();
+          const quick = document.querySelector('dialog[aria-label="Edit Quick Access"]');
+          quick.querySelector('button[aria-label="Move Keyboard up"]').click();
+          const clipboard = quick.querySelector('[data-quick-choice="clipboard"] input');
+          clipboard?.click();
+          [...quick.querySelectorAll('button')].find(button=>button.textContent==='Save').click();
+          return true;
+        """)
+        wait_for(lambda: run("return document.querySelector('.quick a').textContent") == 'Keyboard')
+        assert run("return !document.querySelector('.quick a[href=\"#clipboard\"]')") == 'true'
+        assert run("""const store=await import('./storage.js');
+          return (await store.pcs()).find(pc=>pc.id==='alpha').quickAccess[0]""") == 'keyboard'
         run("document.querySelector('#mobile-menu summary').click();return true;")
         assert run("return document.querySelector('#mobile-menu').open") == 'true'
         run("document.querySelector('#navigation a[href=\"#displays\"]').click();return true;")
@@ -298,7 +340,7 @@ def main():
         run("location.hash='#settings'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Settings')
         guide = run("return (await fetch(document.querySelector('main a[href=\"./guide.txt\"]').href)).text()")
-        assert 'Open or install on a device' in guide
+        assert 'Pair and install the app on your device' in guide
         assert 'Send Phone Clipboard' in guide
         run("location.hash='#controllers'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Controllers')
@@ -375,6 +417,9 @@ def main():
           window.fetch = (url, opts) => {
             if (!url.startsWith(pc.endpoint + '/remote/v1/')) return original(url, opts);
             const route = url.split('/').at(-1);
+            if (route === 'wake-on-lan') return Promise.resolve(Response.json({observed:true,adapters:[
+              {interface:'eno1',mac:'02:00:00:00:00:07',supported:true,enabled:true}
+            ]}));
             window.syncRequests.push(route);
             if (route === 'connected-displays') return Promise.resolve(Response.json({canSelect:true,connected:outputs}));
             if (route === 'select-display') {
@@ -432,6 +477,7 @@ def main():
         """)
         wait_for(lambda: run('return window.syncRequests.filter(route => route === "status").length >= 2') == 'true')
         assert json.loads(run('return JSON.stringify(window.syncRequests.slice(0,4))')) == ['snapshot','sync','status','status']
+        wait_for(lambda: '02:00:00:00:00:07' in run('return document.querySelector("#wake-on-lan-info").textContent'))
         run("location.hash='#audio'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Audio')
         run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Scan audio outputs').click();return true;")
@@ -502,6 +548,25 @@ def main():
         run("window.finishDisplayApply();return true;")
         assert run("return document.querySelector('#banner').textContent") == ''
         run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Run').click();return true;")
+        wait_for(lambda: run('return window.lastAction?.action') == 'fixture-power')
+        run("""
+          location.hash = '#actions';
+          return true;
+        """)
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Actions')
+        run("""
+          [...document.querySelectorAll('button')].find(item => item.textContent === 'Search Actions').click();
+          const search = document.querySelector('dialog input[type=search]');
+          search.value = 'fixture power';
+          search.dispatchEvent(new Event('input'));
+          return true;
+        """)
+        assert 'Fixture power action' in run('return document.querySelector("dialog").innerText')
+        run("""
+          window.lastAction = null;
+          [...document.querySelectorAll('dialog button')].find(button => button.textContent === 'Run').click();
+          return true;
+        """)
         wait_for(lambda: run('return window.lastAction?.action') == 'fixture-power')
         run("location.hash='#displays'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Displays')
@@ -611,8 +676,42 @@ def main():
           element.remove();
           return closed;
         """) == 'true'
+        assert run("""
+          const {desktopPage} = await import('./ui.js');
+          const {desktopPan} = await import('./desktop-viewer.js');
+          const element = desktopPage({});
+          document.body.append(element);
+          const stage = element.querySelector('#desktop-stage'); stage.hidden = false;
+          stage.querySelector('#desktop-tools-area').getBoundingClientRect = () => ({top:0,height:350});
+          const pan = stage.querySelector('#desktop-pan');
+          pan.setPointerCapture = () => {};
+          const iframe = document.createElement('iframe');
+          stage.querySelector('#desktop-viewer').append(iframe);
+          iframe.getBoundingClientRect = () => ({top:0,width:400,height:750});
+          const controller = new AbortController();
+          const move = desktopPan(stage,controller.signal,{close(){}});
+          move.attach(iframe,controller.signal);
+          stage.classList.add('desktop-keyboard-open');
+          move.toggle();
+          const emit = (type,x,y) => pan.dispatchEvent(new PointerEvent(type,{
+            bubbles:true,cancelable:true,isPrimary:true,pointerId:4,button:0,clientX:x,clientY:y,
+          }));
+          emit('pointerdown',180,300); emit('pointermove',250,180); emit('pointerup',250,180);
+          const css = iframe.contentDocument.documentElement.style;
+          if (css.getPropertyValue('--view-x') !== '70px' || css.getPropertyValue('--view-y') !== '-120px')
+            throw Error('Move View did not translate the viewer');
+          if (stage.querySelector('#desktop-reset-view').hidden) throw Error('No reset for shifted viewer');
+          stage.classList.remove('desktop-keyboard-open');
+          stage.dispatchEvent(new Event('keyboard-visibility'));
+          if (css.getPropertyValue('--view-y') !== '0px') throw Error('Keyboard dismissal did not restore the view');
+          move.toggle();
+          if (!pan.hidden) throw Error('Local drag layer blocked remote inputs after leaving Move View');
+          controller.abort();
+          element.remove();
+          return true;
+        """) == 'true'
         print('WebKitGTK verified display profile confirmations, in-app QR scanning, clipboard controls, direct display, action and audio selection, offline launch and independent drafts.')
-        print('WebKitGTK verified native keyboard editing, audio progress diagnostics, QR photo recovery and movable Tools.')
+        print('WebKitGTK verified native keyboard editing, audio progress diagnostics, HTTPS QR photo recovery, movable Tools and local view panning.')
         page.destroy()
 
 

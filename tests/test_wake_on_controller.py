@@ -832,8 +832,9 @@ class WakeTests(unittest.TestCase):
         with (patch.object(reset_tool,'admin_removals',return_value=[]),
               patch.object(reset_tool,'execute',return_value=True),
               patch.object(reset_tool,'owned_decky_plugin',return_value=None),
+              patch.object(reset_tool,'remaining_managed_units',return_value=[]),
               patch.object(wake,'cleanup',side_effect=ValueError('Reconnect Bluetooth adapter'))):
-            self.assertEqual(reset_tool.apply('uninstall', self.home, 'example'), 1)
+            self.assertEqual(reset_tool.apply('complete', self.home, 'example'), 1)
         self.assertTrue(state.exists())
         self.assertFalse(settings.exists())
 

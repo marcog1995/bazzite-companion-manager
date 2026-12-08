@@ -393,6 +393,8 @@ def remove(config, *, interactive=False):
         raise ValueError('The saved BSM Tailscale endpoint is invalid.')
     if _owned(_serve_status(),domain,port):
         _serve(f'--https={port}','off',interactive=interactive)
+        return True
+    return False
 
 
 def other_uses():

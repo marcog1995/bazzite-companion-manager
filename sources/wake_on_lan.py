@@ -176,6 +176,27 @@ def inventory(home, host=None):
     return {'adapters': adapters, 'diagnostics': diagnostics}
 
 
+def public_inventory(host=None):
+    """Read live Ethernet wake status without elevation or disclosing profile IDs."""
+    host = host or Host()
+    try:
+        profiles = host.profiles()
+    except ERRORS:
+        return {'observed':False,'adapters':[]}
+    adapters = []
+    for profile in sorted(profiles.values(),key=lambda entry:entry.interface):
+        supported = enabled = None
+        try:
+            flags, current = ethernet_flags(command(host.ethtool,profile.interface)) if host.ethtool else ('','')
+            if flags:
+                supported, enabled = 'g' in flags, 'g' in current
+        except ERRORS:
+            pass
+        adapters.append({'interface':profile.interface,'mac':profile.mac,'supported':supported,'enabled':enabled})
+    return {'observed':True,'adapters':adapters}
+
+
+
 def enable(home, host, uuid):
     profile = host.profiles().get(uuid)
     if not profile:

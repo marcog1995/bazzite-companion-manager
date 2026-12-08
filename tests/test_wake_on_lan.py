@@ -73,6 +73,19 @@ class WakeLanTests(unittest.TestCase):
         with patch.object(host, 'nm', return_value='\n'.join(rows)):
             self.assertEqual(list(host.profiles().values()), [self.host.profile])
 
+    def test_remote_inventory_is_read_only_without_elevation(self):
+        with patch.object(wol,'command',return_value='Supports Wake-on: pg\nWake-on: g\n') as run:
+            report = wol.public_inventory(self.host)
+        self.assertEqual(report,{'observed':True,'adapters':[{
+            'interface':'eno1','mac':'02:00:00:00:00:01','enabled':True,'supported':True}]})
+        run.assert_called_once_with('fixture','eno1')
+        self.assertFalse(self.host.writes)
+        with patch.object(wol,'command',side_effect=wol.PermissionNeeded('Privilege needed')) as run:
+            adapter, = wol.public_inventory(self.host)['adapters']
+        self.assertIsNone(adapter['supported'])
+        self.assertIsNone(adapter['enabled'])
+        run.assert_called_once_with('fixture','eno1')
+
     def test_enables_magic_live_and_in_profile_and_restores_both(self):
         adapter, = wol.inventory(self.root, self.host)['adapters']
         self.assertTrue(adapter['canEnable'])

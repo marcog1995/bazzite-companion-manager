@@ -512,6 +512,14 @@ def verify_host(config, *, seconds):
         raise ValueError('Sunshine could not initialize screen capture or an encoder. Check the approval on the PC.')
 
 
+def service_status():
+    bridge_active = active(BRIDGE_UNIT)
+    sunshine_active = active(HOST_UNIT)
+    return {'bridgeActive':bridge_active,'managedSunshineActive':sunshine_active,
+            'canStop':bridge_active or sunshine_active}
+
+
+
 def status(remote=None, *, diagnostics=False):
     if remote is None:
         remote = next((entry for entry in access.connections().values() if local_app(entry)),{})
@@ -531,7 +539,7 @@ def status(remote=None, *, diagnostics=False):
                     pass
         codecs, capture = capture_info(config) if present else ({}, '')
         result.update(session=mode, provider=config.get('kind', ''), managed=bool(config.get('managed')),
-                      bridgeActive=present and active(BRIDGE_UNIT), gpu=sorted(vendors),
+                      **service_status(), gpu=sorted(vendors),
                       codecs=codecs, capture=capture, sunshinePort=config.get('sunshinePort', SUNSHINE_PORT),
                       inputReady=os.access('/dev/uinput',os.W_OK),
                       captureIssue=('Game Mode requires a native Sunshine service with KMS capture.'
@@ -541,7 +549,13 @@ def status(remote=None, *, diagnostics=False):
 
 def stop_unit(unit):
     def state():
-        return successful('systemctl','--user','show','--property=ActiveState','--value',unit,timeout=4)
+        result = command('systemctl','--user','show','--property=LoadState,ActiveState',unit,timeout=4)
+        values = dict(line.split('=',1) for line in result.stdout.splitlines() if '=' in line)
+        if values.get('LoadState') == 'not-found':
+            return 'inactive'
+        if result.returncode or 'ActiveState' not in values:
+            raise ValueError('Could not inspect the Manager streaming service.')
+        return values['ActiveState']
     if state() not in ('inactive','failed'):
         successful('systemctl','--user','stop',unit)
         if state() not in ('inactive','failed'):
@@ -552,6 +566,13 @@ def stop():
     stop_unit(BRIDGE_UNIT)
     stop_unit(HOST_UNIT)
     restore_audio_output()
+
+
+def stop_and_restore():
+    stop()
+    if remote_layout.journal_path().exists() and not remote_layout.Layout(None,session_kind).restore():
+        raise ValueError('Streaming stopped. Reconnect the original displays and return to KDE Wayland to finish display recovery.')
+
 
 
 def audio_recovery_path():
@@ -1025,8 +1046,7 @@ class Sessions:
                         raise ValueError('Moonlight Web Stream returned an invalid session path.')
                     lease['resource'] = location[len(PREFIX):]
                     extra['Location'] = location
-                    if tailnet:
-                        result = local_ice(result,lease['remote']['bind'],allow_mdns=False)
+                    result = local_ice(result,lease['remote']['bind'],allow_mdns=False)
                 if method == 'DELETE' and code < 400:
                     lease['resource'] = None
                 for header in ('Accept-Post','ETag'):

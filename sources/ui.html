@@ -139,11 +139,15 @@
 <button class="bottom" id="quit">Exit manager</button></nav>
 <main class="content">
 <input type="file" id="configurationFileInput" accept=".json,application/json" hidden>
+<details class="command-section" id="operationResult" hidden>
+  <summary id="operationSummary">Operation log</summary>
+  <div class="command-body"><pre id="operationLog"></pre></div>
+</details>
 <section class="view visible" id="overview"><div class="topline"><div><h2>Shortcuts Manager</h2><p class="lead">Configure shortcuts for controllers, keyboard and SSH.</p></div><span class="chip" id="overviewMode">Local only · 127.0.0.1</span></div>
 <div id="selfUpdateBanner" class="panel" style="border-color:#658ed0;background:#1e2b3e" hidden><div class="topline"><div><h3 style="margin:0 0 4px">Update available</h3><p class="mini-note" id="selfUpdateBannerText" style="margin:0">Update the permanent KDE application and all installed components to this version while keeping your settings.</p></div><button class="btn primary" id="overviewSelfUpdate" type="button">Update Installed Manager</button></div></div>
 <p role="status">KDE application · <strong id="overviewAppStatus">Checking…</strong></p>
-<div class="controls"><button class="btn primary" data-goto="install">Install components</button><button class="btn" data-goto="screens">Configure displays</button><button class="btn warning" id="overviewReset">Cleanup &amp; Restore</button></div>
-<div class="panel"><h3>BSM Remote</h3><span id="overviewRemoteStatus">Checking…</span></div>
+<div class="controls"><button class="btn primary" data-goto="install">Install components</button><button class="btn warning" id="overviewReset">Cleanup &amp; Restore</button></div>
+<div class="panel"><h3>BSM Remote</h3><span id="overviewRemoteStatus">Checking…</span><div id="overviewRemoteConnections" class="controls" role="status"></div></div>
 <div class="topline service-heading"><h3>Services</h3><button class="btn tiny" id="refreshState">Refresh status</button></div>
 <div class="grid2 service-panels">
   <section class="panel" aria-labelledby="managedServicesTitle">
@@ -157,10 +161,6 @@
   </section>
 </div></section>
 <section class="view" id="install"><h2>Install &amp; updates</h2><p class="lead">Choose components to install or remove. Preview is optional.</p>
-<details class="command-section" id="operationResult" hidden>
-  <summary id="operationSummary">Operation log</summary>
-  <div class="command-body"><pre id="operationLog"></pre></div>
-</details>
 <div class="panel">
   <div class="topline"><div><h3>Application version</h3><p class="mini-note">Running Manager: <strong id="runningVersion">Loading…</strong> · Permanent KDE installation: <strong id="installedAppVersion">Checking…</strong></p></div></div>
   <p class="mini-note">Creates one permanent KDE application and launcher. You can delete the downloaded files afterward.</p>
@@ -198,26 +198,25 @@
 <label class="component-choice"><input type="checkbox" data-component="bsm-remote"><span><strong>BSM Remote</strong><small>Open the Manager through any combination of Local HTTP, Local HTTPS and Tailscale HTTPS.</small></span><em data-installed="bsm-remote">Not installed</em></label>
 <label class="component-choice"><input type="checkbox" data-component="remote-desktop"><span><strong>Remote Desktop Streaming</strong><small>Stream and control the local desktop through BSM Remote. Includes BSM Remote if needed.</small></span><em data-installed="remote-desktop">Not installed</em></label>
 <div class="optional-interface-row"><label class="component-choice"><input type="checkbox" data-component="decky"><span><strong>Decky Loader Plugin</strong><small>View and edit controller shortcuts in Steam Game Mode. Requires Decky Loader.</small></span><em data-installed="decky">Not installed</em></label></div>
-</div><div id="installRemoteConnections" hidden><div class="topline"><h4>Connection Status</h4><button class="btn tiny" type="button" data-goto="bsm-remote">Manage connections</button></div><div id="installRemoteConnectionStates" class="controls" role="status"></div></div></div>
+</div></div>
 <div class="panel"><div id="componentSelectionNote" class="notice">No optional components selected.</div><div class="controls"><button class="btn" id="installPreview">Preview selected components</button><button class="btn primary" id="installNow" disabled>Install selected components</button><button class="btn" id="installAll">Install All</button></div><p class="mini-note">The installation opens in Konsole. Unselected components are unchanged.</p><pre id="installLog" hidden></pre></div>
 <div class="panel"><h3>Uninstall selected components</h3><p class="mini-note">Select components above and choose Uninstall. Other components and saved mappings remain. Mappings for removed features are inactive until reinstallation. To remove everything, use Cleanup &amp; Restore below.</p><div class="controls"><button class="btn" id="selectedUninstallPreview" disabled>Preview selected removal</button><button class="btn warning" id="selectedUninstallNow" disabled>Uninstall selected components</button></div><pre id="selectedUninstallLog" hidden></pre></div>
 <div class="panel" id="resetPanel" style="border-color:#785354"><h3>Cleanup &amp; Restore</h3>
 <p><strong>Reset Components</strong> removes managed components and settings but keeps the KDE application.</p>
-<p><strong>Uninstall Everything</strong> also removes the permanent app, launcher and icon.</p>
-<div class="notice">Both operations permanently erase Manager-managed settings and imported custom actions. Preview the exact targets before confirming. Decky Loader, Steam, KDE and unrelated files are kept. System dependencies are kept unless you opt in to dependency removal.</div>
-<div class="controls"><button id="resetPreview" class="btn">Preview Component Reset</button><button id="uninstallPreview" class="btn warning">Uninstall Everything…</button><label class="check"><input id="removeDependencies" type="checkbox"> Remove Installed Dependencies and External Services</label></div>
+<p><strong>Uninstall Manager</strong> removes installed components and keeps settings and certificates for reinstallation. <strong>Complete Cleanup</strong> also removes saved profiles, pairing records, certificates and copied custom actions.</p>
+<div class="controls"><button id="resetPreview" class="btn">Preview Component Reset</button><button id="uninstallPreview" class="btn">Uninstall Manager…</button><button id="completeCleanupPreview" class="btn warning">Complete Cleanup…</button><label class="check"><input id="removeDependencies" type="checkbox" checked> Remove Manager-installed dependencies with Complete Cleanup</label></div>
 <pre id="resetLog" hidden></pre>
 <div id="resetConfirmArea" hidden>
   <p class="mini-note" id="cleanupDescription"></p>
   <div class="field compact"><label for="resetWord" id="cleanupWordLabel">Confirmation phrase</label><input id="resetWord" autocomplete="off" spellcheck="false"></div>
-  <div class="controls"><label><input id="resetCheck" type="checkbox"> I understand this action permanently removes managed settings, scripts, services and installed optional components.</label></div>
+  <div class="controls"><label><input id="resetCheck" type="checkbox"> I understand the removal shown in the preview.</label></div>
   <button id="resetNow" class="btn warning" disabled>Confirm Component Reset</button>
 </div>
 </div></section>
 <section class="view" id="bsm-remote">
 <h2>BSM Remote</h2>
 <div class="panel" id="remotePanel">
-<div class="header-bar"><h3>Connection Status</h3><div class="toolbar"><button class="btn tiny" type="button" data-goto="install">Install &amp; updates</button><button class="btn tiny" type="button" data-doc="remote" data-doc-jump="diagnostics">BSM Remote guide</button></div></div>
+<div class="header-bar"><h3>Connection Status</h3><div class="toolbar"><button class="btn tiny" type="button" data-doc="remote" data-doc-jump="diagnostics">BSM Remote guide</button></div></div>
 <p class="mini-note" id="remoteConnectionState" role="status"></p>
 <div class="notice" id="remoteInstallNotice" hidden>Install BSM Remote under Optional interfaces.</div>
 <div class="remote-connections" id="remoteConnections">
@@ -231,12 +230,12 @@
  <article class="remote-connection" data-remote-connection="https">
   <div class="topline"><h4>Local HTTPS</h4><span class="chip" data-connection-state>Checking</span></div>
   <code class="filename" data-connection-address hidden></code><p class="mini-note" data-connection-detail hidden></p>
-  <div class="controls"><button class="btn tiny" id="remoteConfigureHttps" type="button">Configure</button><button class="btn tiny primary" data-connection-action="connection-https">Use saved Local HTTPS</button><button class="btn tiny" data-connection-action="disable-https">Disable</button></div>
+  <div class="controls"><button class="btn tiny" id="remoteConfigureHttps" type="button">Configure</button><button class="btn tiny primary" data-connection-action="connection-https">Enable Local HTTPS</button><button class="btn tiny" data-connection-action="disable-https">Disable</button></div>
  </article>
  <article class="remote-connection" data-remote-connection="tailscale">
   <div class="topline"><h4>Tailscale HTTPS</h4><span class="chip" data-connection-state>Checking</span></div>
   <code class="filename" data-connection-address hidden></code><p class="mini-note" data-connection-detail hidden></p>
-  <div class="controls"><button class="btn tiny primary" data-connection-action="connection-tailscale">Set up Tailscale HTTPS</button><button class="btn tiny" data-connection-action="disable-tailscale">Disable</button></div>
+  <div class="controls"><button class="btn tiny primary" data-connection-action="connection-tailscale">Set up Tailscale HTTPS</button><button class="btn tiny" data-connection-action="disable-tailscale">Disable</button><button class="btn tiny" data-connection-action="reconfigure-tailscale">Reconfigure Tailscale</button></div>
   <p class="mini-note"><a id="remoteTailnetDns" href="https://login.tailscale.com/admin/dns" target="_blank" rel="noopener noreferrer" hidden>Tailnet DNS settings</a></p>
  </article>
 </div>
@@ -246,7 +245,6 @@
 <div class="remote-section-content">
 <div class="notice" id="remoteDependency" hidden>
   <span id="remoteDependencyStatus" role="status"></span>
-  <button class="btn tiny" type="button" id="remoteInstallCertificates" hidden>Install certificate support</button>
 </div>
 <div class="grid2">
 <label class="field">Local network<select id="remoteHttpsNetwork"></select></label>
@@ -265,7 +263,7 @@
 <p class="mini-note" role="status" id="remoteProvisionStatus"></p>
 </div></details>
 <details id="remoteAdvanced" class="remote-section">
-<summary>Advanced settings</summary><div class="remote-section-content">
+<summary>Local HTTPS — Advanced Settings</summary><div class="remote-section-content">
 <ul id="remoteSetupHints" class="mini-note" hidden></ul>
 <div class="grid2">
 <label class="field">PC name<input id="remoteName" maxlength="64" placeholder="Bazzite PC"></label>
@@ -299,7 +297,7 @@
 <p class="mini-note" id="remoteStatus" role="status"></p><canvas id="remoteQr" hidden aria-label="One-time pairing QR code"></canvas>
 <div id="remoteInviteField" hidden>
 <label class="field">Pairing link<input id="remoteLink" readonly spellcheck="false" autocomplete="off"></label>
-<button class="btn tiny" type="button" id="remoteCopyLink">Copy link</button>
+<button class="btn tiny" type="button" id="remoteCopyLink" disabled>Copy link</button>
 <label class="field">Pairing code<input id="remoteCode" readonly spellcheck="false" autocomplete="off"></label>
 </div>
 <div id="remoteDevices" class="controls"></div>
@@ -426,7 +424,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 function notify(message,bad=false){let t=$('toast');t.textContent=message;t.className='toast'+(bad?' bad':'');t.style.display='block';clearTimeout(notify.h);notify.h=setTimeout(()=>t.style.display='none',5000)}
 async function api(path,data,keepalive=false,signal){const opts={keepalive,signal,headers:{'X-Bazzite-Token':TOKEN}};if(data!==undefined){opts.method='POST';opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(data)}let res=await fetch(path,opts),r=await res.json();if(!res.ok)throw Error(r.error||'Request failed');return r}
 async function run(fn){try{await fn()}catch(e){notify(e.message,true)}}
-function output(id,txt){const el=$(id);if(!el.closest('.view')?.classList.contains('visible'))return;el.hidden=false;el.textContent=txt}
+function output(id,txt){const el=$(id),view=el.closest('.view');if(view&&!view.classList.contains('visible'))return;el.hidden=false;el.textContent=txt}
 let currentTab='overview';
 let installedModules={};
 function updateCategoryChoices(){
@@ -593,10 +591,7 @@ async function loadState(){
  });
  $('overviewRemoteStatus').textContent=s.interfaces?.['bsm-remote']||'Unknown';
  renderServices(s.services);
- if(currentTab==='install'){
-  $('installRemoteConnections').hidden=!s.components?.['bsm-remote'];
-  if(!$('installRemoteConnections').hidden)await refreshConnectionStatus();
- }
+ if(currentTab==='overview')await refreshConnectionStatus();
  return s;
 }
 const SERVICE_LABELS={
@@ -693,14 +688,14 @@ let remoteConnectionBusy='';
 let remoteStatusTimer,remoteStatusGeneration=0;
 const connectionLabels={http:'Local HTTP',https:'Local HTTPS',tailscale:'Tailscale HTTPS'};
 async function refreshConnectionStatus(){
- if(remoteConnectionBusy||!['install','bsm-remote'].includes(currentTab))return;
+ if(remoteConnectionBusy||!['overview','bsm-remote'].includes(currentTab))return;
  const view=currentTab, generation=++remoteStatusGeneration;
- const live=await api('/api/lan/remote/status');
+ const live=await api('/api/lan/remote/status'+(view==='bsm-remote'?'?streaming=1':''));
  if(view!==currentTab||generation!==remoteStatusGeneration)return;
- if(view==='install'){
-  $('installRemoteConnections').hidden=!live.installed;
-  $('installRemoteConnectionStates').replaceChildren(...Object.entries(connectionLabels).map(([kind,label])=>{
-   const state=live.status?.[kind]?.state||'Checking';
+ if(view==='overview'){
+  $('overviewRemoteStatus').textContent=live.installed?'Backend · '+(live.backend||'unknown'):'Component not installed';
+  $('overviewRemoteConnections').replaceChildren(...Object.entries(connectionLabels).map(([kind,label])=>{
+   const state=live.status?.[kind]?.state||'Not Configured';
    const item=document.createElement('span');
    item.className='chip'+(state==='Active'?' success':'');
    item.textContent=label+' · '+state;
@@ -708,6 +703,7 @@ async function refreshConnectionStatus(){
   }));
  }else if(remoteConnection){
   Object.assign(remoteConnection,live);
+  Object.assign(remoteConnection.streaming,live.streamingServices);
   renderConnections();
   renderRemoteDesktop();
  }
@@ -722,9 +718,9 @@ function renderConnections(){
   ' · '+active+' of 3 active on this PC';
  for(const item of $('remoteConnections').querySelectorAll('[data-remote-connection]')){
   const kind=item.dataset.remoteConnection, data=states[kind]||{};
-  const enabling=remoteConnectionBusy==='connection-'+kind;
+  const enabling=remoteConnectionBusy==='connection-'+kind || (kind==='tailscale'&&remoteConnectionBusy==='reconfigure-tailscale');
   const disabling=remoteConnectionBusy==='disable-'+kind;
-  const setup=kind==='https'&&remoteProvisionRunning;
+  const setup=kind==='https'&&(remoteProvisionRunning||remoteCertificateInstalling);
   const status=item.querySelector('[data-connection-state]');
   status.textContent=enabling||setup?'Starting':disabling?'Stopping':(data.state||'Checking');
   status.classList.toggle('success',status.textContent==='Active');
@@ -742,6 +738,8 @@ function renderConnections(){
    (data.state==='Active'&&!changed&&!data.legacy);
   disable.disabled=!current.installed||current.compatible===false||!!remoteConnectionBusy||setup||!data.enabled;
   if(kind==='http')enable.textContent=changed&&data.enabled?'Apply network':'Enable';
+  if(kind==='tailscale')item.querySelector('[data-connection-action=reconfigure-tailscale]').disabled=
+   !current.installed||current.compatible===false||!!remoteConnectionBusy||!data.configured;
   if(kind==='tailscale')enable.textContent=data.legacy?'Migrate to Serve':data.configured?'Enable':'Set up Tailscale HTTPS';
   if(current.compatible!==false&&data.state==='Active'&&data.address)options.push([kind,connectionLabels[kind]+' · '+data.address]);
  }
@@ -760,10 +758,10 @@ function renderConnections(){
 }
 function scheduleRemoteStatus(){
  clearTimeout(remoteStatusTimer);
- if(!['install','bsm-remote'].includes(currentTab)||document.hidden)return;
+ if(!['overview','bsm-remote'].includes(currentTab)||document.hidden)return;
  remoteStatusTimer=setTimeout(()=>run(async()=>{
   try{
-   if(currentTab==='bsm-remote'||!$('installRemoteConnections').hidden)await refreshConnectionStatus();
+   await refreshConnectionStatus();
   }finally{scheduleRemoteStatus();}
  }),15000);
 }
@@ -888,13 +886,12 @@ function setAutomaticHostname(){
  $('remoteDnsName').value=suffix?(hostname.endsWith(ending)?hostname.slice(0,-ending.length):''):hostname;
 }
 function updateRemoteProvisionButton(){
- $('remoteProvision').disabled=!!remoteConnectionBusy||remoteProvisionRunning||remoteCertificateInstalling||!remoteCertificateSupport?.available||!$('remoteAgreement').checked||!automaticHostname();
+ $('remoteProvision').disabled=!!remoteConnectionBusy||remoteProvisionRunning||remoteCertificateInstalling||(!remoteCertificateSupport?.available&&remoteCertificateSupport?.state!=='missing')||!$('remoteAgreement').checked||!automaticHostname();
 }
 function renderRemoteCertificateSupport(){
  const support=remoteCertificateSupport;
  const status=$('remoteDependencyStatus');
  $('remoteDependency').hidden=!support;
- $('remoteInstallCertificates').hidden=remoteCertificateInstalling||support?.state!=='missing';
  status.classList.toggle('success',!remoteCertificateInstalling&&Boolean(support?.available));
  status.textContent=remoteCertificateInstalling?'Installing certificate support… Follow any prompts in Konsole.':
   (support?.state==='missing'&&remoteCertificateError)||support?.message||'';
@@ -927,7 +924,7 @@ function clearRemoteInvite(){
  const code=$('remoteCode').value;
  if(code)run(()=>cancelRemoteInvite(code));
  clearTimeout(remoteInviteTimeout);
- $('remoteInviteField').hidden=$('remoteQr').hidden=true;
+ $('remoteInviteField').hidden=$('remoteQr').hidden=$('remoteCopyLink').disabled=true;
  $('remoteCode').value=$('remoteLink').value='';
  $('remoteQr').width=1;
  $('remoteStatus').textContent=remoteIdleStatus;
@@ -1017,7 +1014,7 @@ function renderRemoteDesktop(){
  $('remoteDesktopConfig').hidden=!streaming.installed;
  $('remoteDesktopSetup').disabled=busy||!streaming.installed;
  $('remoteDesktopRestart').disabled=busy||!streaming.configured;
- $('remoteDesktopStop').disabled=busy||!streaming.bridgeActive;
+ $('remoteDesktopStop').disabled=busy||!streaming.canStop;
  $('remoteDesktopSetup').textContent=remoteDesktopOperation==='desktop-configure'?'Configuring…':'Configure and pair';
  const status=$('remoteDesktopStatus');
  status.classList.toggle('error',!!remoteDesktopError);
@@ -1051,7 +1048,6 @@ for(const [id,operation] of [['remoteDesktopSetup','desktop-configure'],['remote
   try{
    const result=await api('/api/lan/remote',{operation,username:$('remoteDesktopUser').value,password:password.value,port:Number($('remoteDesktopPort').value)});
    Object.assign(remoteConnection.streaming,result);
-   if(operation==='desktop-stop')remoteConnection.streaming.bridgeActive=false;
   }catch(error){
    remoteDesktopError=error.message;
   }finally{
@@ -1064,6 +1060,7 @@ for(const [id,operation] of [['remoteDesktopSetup','desktop-configure'],['remote
   notify(operation==='desktop-stop'?'Streaming services stopped.':'Sunshine pairing verified.');
   if(operation==='desktop-configure'&&remoteConnection.streaming.available&&remoteDesktopPermission()!=='ready'){
    const pairing=$('remotePairDevice');
+   clearRemoteInvite();
    pairing.open=true;
    pairing.scrollIntoView({block:'nearest'});
   }
@@ -1106,8 +1103,7 @@ async function watchRemoteSetup(){
   if(result.success)notify(result.message);
  }
 }
-$('remoteInstallCertificates').onclick=()=>run(async()=>{
- if(remoteCertificateInstalling||remoteCertificateSupport?.state!=='missing')return;
+async function installRemoteCertificateSupport(){
  remoteCertificateInstalling=true;
  remoteCertificateError='';
  renderRemoteCertificateSupport();
@@ -1115,15 +1111,16 @@ $('remoteInstallCertificates').onclick=()=>run(async()=>{
   const result=await api('/api/lan/remote',{operation:'certificate-support'});
   const completed=await watchComponentOperation(result,'Certificate support installation',{announce:false});
   if(!completed?.success)remoteCertificateError=completed?
-   'Certificate support installation failed. See the operation log in Install & updates.':
+   'Certificate support installation failed. See the operation log above.':
    'Could not confirm the installation. Check Konsole and reopen BSM Remote.';
+  return completed?.success && currentTab==='bsm-remote' && remoteCertificateSupport?.available;
  }catch(e){
   remoteCertificateError=e.message;
  }finally{
   remoteCertificateInstalling=false;
   renderRemoteCertificateSupport();
  }
-});
+}
 $('remoteProvision').onclick=()=>run(async()=>{
  const token=$('remoteDnsToken');
  if(!token.value.trim()){
@@ -1134,6 +1131,7 @@ $('remoteProvision').onclick=()=>run(async()=>{
   $('remoteDnsName').focus();
   throw Error('Enter your DNS name.');
  }
+ if(remoteCertificateSupport?.state==='missing'&&!await installRemoteCertificateSupport())return;
  $('remoteProvision').disabled=true;
  try{
   const result=await api('/api/lan/remote',{operation:'provision',provider:$('remoteProvider').value,
@@ -1197,9 +1195,12 @@ $('remoteInvite').onclick=()=>run(async()=>{
  remoteInviteAddress=address;
  $('remoteCode').value=invite.code;
  $('remoteLink').value=invite.link;
- $('remoteInviteField').hidden=false;
- $('remoteStatus').textContent='In BSM Remote, choose Scan QR code or use the pairing link and code below. Keep this section open until pairing finishes. Each code works once and expires in five minutes.';
- if(invite.qr.length){
+ $('remoteInviteField').hidden=$('remoteCopyLink').disabled=false;
+ $('remoteStatus').textContent=(invite.qr?.length
+  ? (connection==='http'?'Scan this QR with your device camera or use the link and code.':
+     'Scan this QR in BSM Remote or use the link and code.')
+  : 'QR generation is unavailable. Use the link and code.')+' Keep this section open until pairing finishes. The code expires in five minutes.';
+ if(invite.qr?.length){
   const canvas=$('remoteQr'), moduleSize=6, margin=4, size=(invite.qr.length+2*margin)*moduleSize;
   canvas.width=canvas.height=size;
   canvas.style.maxWidth='100%';
@@ -1211,6 +1212,9 @@ $('remoteInvite').onclick=()=>run(async()=>{
   canvas.hidden=false;
  }
  remoteInviteTimeout=setTimeout(clearRemoteInvite,300000);
+});
+$('remotePairDevice').addEventListener('toggle',event=>{
+ if(!event.currentTarget.open)clearRemoteInvite();
 });
 let lanWakeBusy=false;
 async function refreshLanWake(){
@@ -1267,11 +1271,12 @@ $('lanWakeAdapters').onclick=event=>{
 $('refreshState').onclick=()=>run(loadState);
 $('restartManagedServices').onclick=()=>run(async()=>{if(!confirm('Restart installed Bazzite Shortcuts services?\n\nIntentionally disabled services will remain stopped. Controllers and BSM Remote may briefly disconnect. SSH, Steam and the display manager will not be restarted.'))return;const r=await api('/api/services/restart',{});notify(r.message+' Review the Konsole window for results.');});
 $('overviewReset').onclick=()=>{tab('install');$('resetPanel').scrollIntoView({behavior:'smooth'})};
-async function waitForComponentJob(token){
+async function waitForComponentJob(token, progress){
  for(let i=0;i<240;i++){
   await new Promise(resolve=>setTimeout(resolve,2500));
   const status=await api('/api/install/job?token='+encodeURIComponent(token));
   if(status.finished)return status;
+  progress?.(status);
  }
  return null;
 }
@@ -1281,7 +1286,7 @@ async function reportWakeJob(path,data,statusId){
   const result=await api(path,data);
   output(statusId,result.message);
   if(!result.jobToken)return;
-  const status=await waitForComponentJob(result.jobToken);
+  const status=await watchComponentOperation(result,'Wake settings',{announce:false,refresh:false});
   if(!status)throw Error('Operation status is unavailable. Check Konsole and refresh the device list.');
   if(!status.success)throw Error(status.output.trim()||'Wake operation failed.');
   output(statusId,status.output.trim()||'Wake settings updated.');
@@ -1293,20 +1298,31 @@ async function watchComponentOperation(result,label,{announce=true,refresh=true}
  const epoch=installDraftEpoch;
  // Konsole runs independently; refresh only after the command actually exits.
  let status;
- try{status=await waitForComponentJob(token);}
- catch(e){if(announce)notify('Could not check the operation: '+e.message,true);await loadState();return;}
+ const log=$('operationResult');
+ const showProgress=state=>{
+  if(log.dataset.operation!==token)return;
+  $('operationSummary').textContent=label+' in progress · Operation log';
+  output('operationLog',state.output||result.message||'Waiting for operation output…');
+ };
+ log.dataset.operation=token;
+ log.hidden=false;log.open=true;
+ showProgress({});
+ try{status=await waitForComponentJob(token,showProgress);}
+ catch(e){if(log.dataset.operation===token)$('operationSummary').textContent=label+' · Status unavailable';if(announce)notify('Could not check the operation: '+e.message,true);await loadState();return;}
  if(!status){
+  if(log.dataset.operation===token)$('operationSummary').textContent=label+' · Status unavailable';
   await loadState();
   if(announce)notify('Operation is still running or its status is unavailable. Check Konsole and use Overview → Refresh status.',true);
   return;
  }
+ if(log.dataset.operation!==token)return status;
  const summary=status.success?label+' finished':label+' failed (exit '+status.exitCode+')';
  $('operationSummary').textContent=summary+' · Operation log';
  $('operationResult').dataset.source='component';
  $('operationResult').hidden=false;
  $('operationResult').open=!status.success||!refresh;
  output('operationLog',status.output||summary);
- if(announce)notify(summary+'. See the operation log in Install & updates.',!status.success);
+ if(announce)notify(summary+'. See the operation log above.',!status.success);
  if(refresh){
   await loadState();
   if(currentTab==='install'&&epoch===installDraftEpoch)resetInstallDraft();
@@ -1384,6 +1400,7 @@ function showManagerUpdate(status){
  const result=$('operationResult');
  const summary=status.running?'Manager update in progress':status.success?'Manager update finished':'Manager update failed (exit '+status.exitCode+')';
  result.dataset.source='update';
+ result.dataset.operation='update';
  result.hidden=false;
  result.open=true;
  $('operationSummary').textContent=summary+' · Operation log';
@@ -1402,14 +1419,12 @@ async function watchManagerUpdate({reload=false,deadline=Date.now()+60*60*1000}=
   const status=await api('/api/update/log');
   if(status.running || status.restarting){
    reload=true;
-   if($('operationResult').hidden)tab('install');
    showManagerUpdate(status);
   }else if(status.finished){
    if(reload && status.success){
     window.location.reload();
     return;
    }
-   tab('install');
    showManagerUpdate(status);
    return;
   }else if(!reload){
@@ -1443,7 +1458,6 @@ async function triggerSelfUpdate(){
  const currentVer=$('runningVersion')?.textContent||'this release';
  if(!confirm(`Update the installed Manager and all installed components to v${currentVer}?\n\nExisting settings and service paths will be preserved.`))return;
  const result=await api('/api/update/self',{confirmed:true});
- tab('install');
  showManagerUpdate({running:true,output:result.message});
  void watchManagerUpdate({reload:true});
 }
@@ -2158,49 +2172,50 @@ async function previewCleanup(mode){
   resetToken=null;cleanupMode=null;
   selectedRemovalToken=null;selectedRemovalComponents=null;
   $('resetConfirmArea').hidden=true;$('resetWord').value='';$('resetCheck').checked=false;
-  const removeDependencies=mode==='uninstall'&&$('removeDependencies').checked;
+  const removeDependencies=mode==='complete'&&$('removeDependencies').checked;
   const r=await api('/api/reset/preview',{mode,removeDependencies});
   if(epoch!==installDraftEpoch||currentTab!=='install')return;
   output('resetLog',r.output);
   resetToken=r.resetToken;cleanupMode=mode;
-  const phrase=mode==='uninstall'?'UNINSTALL':'RESET';
+  const phrase={uninstall:'UNINSTALL',complete:'CLEANUP',reset:'RESET'}[mode];
   $('cleanupWordLabel').textContent=`Type ${phrase} to confirm irreversible removal`;
   $('resetWord').placeholder=phrase;
-  $('cleanupDescription').textContent=mode==='uninstall'
-    ? 'Full uninstall: the KDE application, launcher, icon, all managed modules and user settings will be removed.'
-    : 'Component reset: settings and installed modules will be removed, but the KDE application remains available.';
-  $('resetNow').textContent=mode==='uninstall'?'Confirm Uninstall Everything':'Confirm Component Reset';
+  $('cleanupDescription').textContent={
+   uninstall:'Remove installed components while keeping settings and certificates for reinstallation.',
+   complete:'Permanently remove Manager data, certificates, settings and the KDE application.',
+   reset:'Remove settings and components while keeping the KDE application.'
+  }[mode];
+  $('resetNow').textContent={uninstall:'Confirm Uninstall',complete:'Confirm Complete Cleanup',reset:'Confirm Component Reset'}[mode];
   $('resetConfirmArea').hidden=false;
   updateResetEnabled();notify('Cleanup preview generated. No changes made.');
 }
 $('resetPreview').onclick=()=>run(()=>previewCleanup('reset'));
 $('uninstallPreview').onclick=()=>run(()=>previewCleanup('uninstall'));
+$('completeCleanupPreview').onclick=()=>run(()=>previewCleanup('complete'));
 $('removeDependencies').onchange=()=>{
  resetToken=null;
  $('resetConfirmArea').hidden=true;
  $('resetLog').hidden=true;
 };
 function updateResetEnabled(){
-  const phrase=cleanupMode==='uninstall'?'UNINSTALL':'RESET';
+  const phrase={uninstall:'UNINSTALL',complete:'CLEANUP',reset:'RESET'}[cleanupMode];
   $('resetNow').disabled=!(resetToken&&cleanupMode&&$('resetWord').value===phrase&&$('resetCheck').checked);
 }
 $('resetWord').oninput=updateResetEnabled;$('resetCheck').onchange=updateResetEnabled;
 $('resetNow').onclick=()=>run(async()=>{
   if(!resetToken||!cleanupMode)throw Error('Preview the selected cleanup mode first.');
-  const phrase=cleanupMode==='uninstall'?'UNINSTALL':'RESET';
+  const phrase={uninstall:'UNINSTALL',complete:'CLEANUP',reset:'RESET'}[cleanupMode];
   if($('resetWord').value!==phrase||!$('resetCheck').checked)throw Error('Type '+phrase+' and confirm the cleanup.');
-  const warning=cleanupMode==='uninstall'
-    ? 'FINAL CONFIRMATION: Completely uninstall the Manager, the KDE application/launcher, Decky plugin, all optional modules, custom actions and settings? This cannot be undone.'
-    : 'FINAL CONFIRMATION: Remove all installed Manager modules, settings and custom actions, while keeping the KDE application? This cannot be undone.';
+  const warning=$('cleanupDescription').textContent+' Continue with removal?';
   if(!confirm(warning))return;
   const mode=cleanupMode;
-  const r=await api('/api/reset/start',{resetToken,mode,confirmation:phrase,confirmed:true,removeDependencies:mode==='uninstall'&&$('removeDependencies').checked});
+  const r=await api('/api/reset/start',{resetToken,mode,confirmation:phrase,confirmed:true,removeDependencies:mode==='complete'&&$('removeDependencies').checked});
   resetToken=null;cleanupMode=null;
   selectedRemovalToken=null;selectedRemovalComponents=null;
   selectionState();
   notify(r.message);$('resetConfirmArea').hidden=true;
   output('resetLog','Follow any administrator prompts in Konsole. The operation log will appear above when cleanup finishes.');
-  const status=await watchComponentOperation(r,mode==='reset'?'Component reset':'Full uninstall',{refresh:false});
+  const status=await watchComponentOperation(r,{reset:'Component reset',uninstall:'Uninstall',complete:'Complete Cleanup'}[mode],{refresh:false});
   if(status?.success)output('resetLog','Cleanup finished. You can close the Manager.');
 });
 $('runDiagnostic').onclick=()=>run(async()=>{const r=await api('/api/diagnose',{});output('diagnosticLog',r.output)});

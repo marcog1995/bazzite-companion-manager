@@ -177,7 +177,7 @@ def revision(document):
 
 def catalog_stamp():
     paths = (bsm.ALIASES.MANIFEST, bsm.ALIASES.PREFERENCES, bsm.custom_actions_path(),
-             bsm.BIN, bsm.CUSTOM_BIN, bsm.HOME/'.bashrc')
+             bsm.BIN, bsm.CUSTOM_BIN, bsm.HOME/'.bashrc', bsm.CONF/'components.json')
     marks = []
     for path in paths:
         try:
@@ -228,6 +228,7 @@ def snapshot(device=None):
                 'revision': revision(config), 'catalogStamp': catalog_stamp(),
                 'receipt': access.read(RECEIPTS, {}).get(device),
                 'catalog': catalog(), 'defaults': defaults,
+                'components':{**bsm.installed_components(),'controllers':bsm.installed_universal()},
                 'controllers': {kind: {'label': bsm.CONTROLLER_LABELS[kind],
                                       'buttons': list(bsm.CONTROLLER.STEAM_BUTTONS if kind == 'steam' else bsm.CONTROLLER.GENERIC_BUTTONS)}
                                 for kind in bsm.CONTROLLER_KINDS},

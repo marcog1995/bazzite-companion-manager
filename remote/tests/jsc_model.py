@@ -70,7 +70,9 @@ let results = [];
 let complete = false;
 '''
 layout = (ROOT / 'public/display-layout.js').read_text()
-program = harness.replace('WORKER_SOURCE', worker).replace('STORAGE_SOURCE', json.dumps(storage)) + model + '\n' + pdf + '\n' + layout + '\n' + cases + '''
+viewer = re.sub(r'^import .+;\n', '', (ROOT / 'public/desktop-viewer.js').read_text(),
+                flags=re.MULTILINE).replace('export ', '')
+program = harness.replace('WORKER_SOURCE', worker).replace('STORAGE_SOURCE', json.dumps(storage)) + model + '\n' + pdf + '\n' + layout + '\n' + viewer + '\n' + cases + '''
 (async () => {
   for (const [name, action] of tests) {
     try { await action(); results.push([name, 'passed']); }

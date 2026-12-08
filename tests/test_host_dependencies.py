@@ -35,7 +35,7 @@ class HostDependencyTests(unittest.TestCase):
             self.assertEqual(shown['known'],['lego'])
             self.assertEqual(shown['unknown'],['xclip'])
             self.assertEqual(shown['preserved'],['bluez','openssh-server'])
-            dependencies.remove(self.home,shown,include_unknown=False,runner=run)
+            dependencies.remove(self.home,shown,runner=run)
         run.assert_called_once_with(['sudo','rpm-ostree','uninstall','lego'],check=True)
 
     def test_remove_owned_ssh_changes_only(self):
@@ -44,7 +44,7 @@ class HostDependencyTests(unittest.TestCase):
         with (patch.object(dependencies,'requested_layers',return_value=set()),
               patch.object(dependencies,'rpm_present',return_value=False)):
             shown = dependencies.plan(self.home)
-            dependencies.remove(self.home,shown,include_unknown=False,runner=run)
+            dependencies.remove(self.home,shown,runner=run)
         commands = [args[0] for args,_ in run.call_args_list]
         self.assertIn(['sudo','firewall-cmd','--zone=public','--permanent','--remove-service=ssh'],commands)
         self.assertIn(['sudo','systemctl','stop','sshd.service'],commands)
@@ -57,7 +57,7 @@ class HostDependencyTests(unittest.TestCase):
               patch.object(dependencies,'rpm_present',return_value=False)):
             shown = dependencies.plan(self.home)
             with self.assertRaisesRegex(ValueError,'changed'):
-                dependencies.remove(self.home,shown,include_unknown=True,runner=run)
+                dependencies.remove(self.home,shown,runner=run)
         run.assert_not_called()
 
     def test_remove_stops_owned_service_before_unlayering_its_package(self):
@@ -66,7 +66,7 @@ class HostDependencyTests(unittest.TestCase):
         run = Mock(return_value=subprocess.CompletedProcess([],0,stdout=b'loaded\n'))
         with (patch.object(dependencies,'requested_layers',return_value={'ydotool'}),
               patch.object(dependencies,'rpm_present',return_value=False)):
-            dependencies.remove(self.home,dependencies.plan(self.home),include_unknown=False,runner=run)
+            dependencies.remove(self.home,dependencies.plan(self.home),runner=run)
         calls = [args[0] for args,_ in run.call_args_list]
         self.assertIn(['sudo','systemctl','stop','ydotool.service'],calls)
         self.assertNotIn(['sudo','systemctl','disable','ydotool.service'],calls)
@@ -79,6 +79,6 @@ class HostDependencyTests(unittest.TestCase):
         with (patch.object(dependencies,'requested_layers',return_value={'tailscale'}),
               patch.object(dependencies,'rpm_present',return_value=False),
               patch.dict(sys.modules,{'remote_tailscale':SimpleNamespace(other_uses=lambda: True)})):
-            dependencies.remove(self.home,dependencies.plan(self.home),include_unknown=False,runner=run)
+            dependencies.remove(self.home,dependencies.plan(self.home),runner=run)
         run.assert_not_called()
         self.assertIn('tailscale',dependencies.read(self.home)['packages'])

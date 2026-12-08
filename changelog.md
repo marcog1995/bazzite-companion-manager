@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.9.0 — Experimental integration
+
+- Show live connection status in Overview, use one operation log and add verified Tailscale reconfiguration.
+- Preserve settings on ordinary uninstall. Add Complete Cleanup for Manager data, certificates and owned external changes.
+- Keep Local HTTP pairing through external QR links. Improve the HTTPS scanner flow and reuse valid Local HTTPS certificates.
+- Add Move View and a responsive Statistics overlay. Refine the movable Tools tab.
+- Customize Quick Access, search authorized actions and show read-only Ethernet wake information in BSM Remote.
+- Detect the initial physical controller in Decky while preserving Preferred Controller and saved mappings.
+
 ## 1.8.0 — Experimental integration
 
 - Manage Local HTTP, Local HTTPS and Tailscale HTTPS independently from Connection Status.

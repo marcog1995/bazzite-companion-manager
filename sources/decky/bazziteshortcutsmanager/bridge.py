@@ -53,6 +53,8 @@ def controller_options(manager, actions):
 
 
 def snapshot(manager, which):
+    if which == 'auto':
+        which = getattr(manager,'initial_controller',manager.preferred_controller)()
     if which not in KINDS:
         raise ValueError('Unsupported controller')
     data = manager.get_controller(which)
@@ -87,6 +89,7 @@ def mapping_reference(manager):
                     if installed else []}
               for kind in KINDS}
     return {'preferredController':manager.preferred_controller(),
+            'initialController':getattr(manager,'initial_controller',manager.preferred_controller)(),
             'controllerOrder':manager.controller_order(),
             'sections':sections, 'glyphs':manager.controller_glyphs()}
 
