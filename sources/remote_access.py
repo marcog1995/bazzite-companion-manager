@@ -26,8 +26,8 @@ import release_manager
 
 ROOT = Path.home() / '.config/bazzite-shortcuts-manager'
 SETTINGS = ROOT / 'remote-settings.json'
-DEVICES = ROOT / 'remote-devices.json'
-INVITE = ROOT / 'remote-invite.json'
+DEVICES = ROOT / release_manager.REMOTE_DEVICES_FILE
+INVITE = ROOT / release_manager.REMOTE_INVITE_FILE
 UNIT = 'bazzite-shortcuts-lan.service'
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')

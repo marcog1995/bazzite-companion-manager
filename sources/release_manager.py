@@ -18,7 +18,7 @@ import stat
 import tempfile
 import zipfile
 
-VERSION = '1.7.1'
+VERSION = '1.7.2'
 CHANNEL = 'stable'
 APP_ID = 'org.bazzite.ShortcutsManager'
 APP_DIR = Path.home()/'.local/opt/bazzite-shortcuts-manager'
@@ -29,6 +29,8 @@ ICON_DIR = Path.home()/'.local/share/icons/hicolor/256x256/apps'
 LEGACY_ICON_FILE = ICON_DIR/'bazzite-shortcuts-manager.png'
 KEYBOARD_UNIT = 'bazzite-keyboard-hotkeys.service'
 LEGACY_KEYBOARD_UNITS = ('bazzite-audio-hotkey.service', 'bazzite-session-hotkey.service')
+REMOTE_DEVICES_FILE = 'remote-devices.json'
+REMOTE_INVITE_FILE = 'remote-invite.json'
 KEYBOARD_UNITS = (KEYBOARD_UNIT, *LEGACY_KEYBOARD_UNITS)
 
 

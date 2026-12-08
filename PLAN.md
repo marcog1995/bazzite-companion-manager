@@ -4,7 +4,7 @@
 >
 > **Integration baseline:** Alberto's `experimental` at `31251ca` and the local 1.6.8 checkpoint `519631d`.
 >
-> **Current milestone:** 1.7.1 Experimental Integration. Product integration and reproducible test coverage are in place. Live hardware and network acceptance remains open.
+> **Current milestone:** 1.7.2 Experimental Integration. Product integration and reproducible test coverage are in place. Live hardware and network acceptance remains open.
 
 ---
 
@@ -63,7 +63,8 @@ The local baseline `d188c74` and Alberto's baseline `3e5571f` have identical Git
 
 - [x] Keep one installer with Install All, component-specific uninstall and full uninstall with optional Manager-owned dependency and service cleanup. Preserve the existing package and Decky compatibility checks. Use only the bundled QR library and existing system tooling. Sunshine and Moonlight downloads remain verified and independent from connection mode.
 - [x] Keep English documentation and the PWA asset cache tied to the Manager and Decky version. Verify the installer payload and exclude collaboration files from package assets.
-- [x] Pass the Python unit and packaging suite (135 tests for 1.7.1), 12 JavaScriptCore tests and both WebKitGTK smoke suites on Bazzite. The 20-cycle automated streaming fixture covers lease and display recovery with simulated capture and display commands.
+- [x] Complete the isolated updater transaction using only the files staged by the Manager. Verify private BSM Remote pairing and invitation backups on success and restore them after a simulated installer failure.
+- [x] Pass 136 Python unit and packaging tests, 12 JavaScriptCore tests and the Manager WebKitGTK smoke suite for 1.7.2. Both WebKitGTK smoke suites passed for 1.7.1. The 20-cycle automated streaming fixture covers lease and display recovery with simulated capture and display commands.
 - [x] Verify Local HTTP against the host's physical LAN IPv4 with the package server in temporary state. Pair, reject a foreign origin, check token persistence after listener restart and revoke access.
 - [x] Run 20 layout apply and restore cycles in an isolated two-output KWin Wayland compositor with real KScreen calls. Confirm the whole original output state and journal cleanup after each cycle. This test uses virtual outputs and exercises the display backend independently from capture.
 - [ ] Complete real device and network acceptance before considering promotion. The integration host had no active Sunshine service, and its tailnet did not offer HTTPS Certificates during verification. The earlier physical or isolated checks listed in the product guides apply to the releases in which they ran.

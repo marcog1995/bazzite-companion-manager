@@ -1,5 +1,9 @@
 # Release notes
 
+## 1.7.2 — Experimental integration
+
+- Fix complete Manager updates when BSM Remote is installed. Preserve the device registry and active invitation in the private rollback snapshot.
+
 ## 1.7.1 — Experimental integration
 
 - Recover the Remote listener when the LAN address is temporarily unavailable at startup.

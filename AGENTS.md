@@ -21,7 +21,7 @@
 | Streaming and display recovery (Mugo) | `remote_desktop.py` owns the pinned Sunshine/Moonlight bridge, capture, WebRTC signaling/media policy and scoped viewing lease. `remote_layout.py` and `display_discovery.py` share KDE display handling and a durable journal. The viewer, native keyboard and audio modules live in `remote/public/`. |
 | Packaging and installation (shared) | `canonical_pyz_paths.json`, `build_release.py` and `release_manager.py` define packaged assets and integrity rules. `install_selected.py` and the toolkit installer own installation and rollback. `update_install.py`, `selective_uninstall.py`, `reset_tool.py` and `host_dependencies.py` own coordinated updates and cleanup. |
 
-Prefer self-contained modules with small hooks in the Manager. Reuse the existing actions, services, profiles, display backend, installer and sync model. Update Decky, PWA and package validation with changes to shared resources. Track user-configured external dependencies separately from those installed by the Manager.
+Prefer self-contained modules with small hooks in the Manager. Reuse the existing actions, services, profiles, display backend, installer and sync model. Update Decky, PWA and package validation with changes to shared resources. Track user-configured external dependencies separately from those installed by the Manager. Test the updater with the modules staged by the Manager. Keep rollback data in its private temporary transaction directory.
 
 ## 3. Mandatory Technical & Security Invariants
 

@@ -118,6 +118,103 @@ with patch.dict(os.environ, {'HOME': home}), patch.object(runpy, 'run_path', exe
             str(backend),
         ], check=True)
 
+    def test_staged_manager_update_preserves_remote_pairing_and_rolls_it_back_on_failure(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        archive = build_pyz(current_version(), directory)
+        payload = directory / 'payload'
+        release_manager.extract_payload(archive, payload)
+        subprocess.run([
+            sys.executable, '-I', '-B', '-c', '''
+from pathlib import Path
+from types import SimpleNamespace
+import subprocess
+import sys
+import threading
+from unittest.mock import patch
+
+payload, archive = sys.argv[1:]
+sys.path.insert(0,payload)
+import manager
+
+script = """
+from pathlib import Path
+import subprocess
+import sys
+from unittest.mock import patch
+
+staged, package, home = map(Path,sys.argv[1:])
+sys.path.insert(0,str(staged))
+with patch.object(Path,'home',return_value=home):
+    import install_selected
+    import update_install
+
+    assert not (staged/'remote_access.py').exists()
+    assert 'remote_access' not in sys.modules
+    conf = install_selected.CONF
+    conf.mkdir(parents=True)
+    (conf/'version').write_text('1.7.0')
+    state = {
+        conf/'remote-devices.json': b'{"device":"fixture"}',
+        conf/'remote-invite.json': b'{"invitation":"fixture"}',
+    }
+    for path, content in state.items():
+        path.write_bytes(content)
+        path.chmod(0o600)
+    (home/'homebrew/plugins').mkdir(parents=True)
+    run = subprocess.run
+    applied = []
+    def run_update(argv, **kwargs):
+        name = Path(argv[1]).name
+        if name in ('install-components.py','decky_installer.py'):
+            applied.append(name)
+            if name == 'install-components.py' and fail:
+                for path in state:
+                    path.write_text('fixture change')
+                raise subprocess.CalledProcessError(1,argv)
+            return subprocess.CompletedProcess(argv,0)
+        return run(argv,**kwargs)
+
+    parts = ['bsm-remote','decky','remote-desktop']
+    with (patch.object(update_install,'installed_components',return_value=parts),
+          patch.object(install_selected,'snapshot_services',return_value=[]),
+          patch.object(subprocess,'run',side_effect=run_update),
+          patch.object(update_install.release,'install_launcher',return_value={'path':str(home/'application')}) as install):
+        for fail in (False,True):
+            applied.clear()
+            install.reset_mock()
+            try:
+                assert update_install.apply_locked(package,'manager') == 0
+            except subprocess.CalledProcessError:
+                assert fail
+            assert applied == (['install-components.py'] if fail else ['install-components.py','decky_installer.py'])
+            assert install.called is not fail
+            for path, original in state.items():
+                assert path.read_bytes() == original
+                assert path.stat().st_mode & 0o777 == 0o600
+"""
+
+def verify_staged(launcher, title, *, on_completion):
+    staged = launcher.parent
+    try:
+        assert {file.name for file in staged.iterdir()} == {
+            'release.pyz','release_manager.py','update_install.py','install_selected.py',
+            'decky_installer.py','run-update.sh',
+        }
+        subprocess.run([sys.executable,'-I','-B','-c',script,str(staged),str(staged/'release.pyz'),
+                        str(Path(payload).parent/'home')],check=True)
+    finally:
+        # The real terminal removes the staging directory after exit.
+        from shutil import rmtree
+        rmtree(staged)
+    return {'jobToken':'fixture'}
+
+http=SimpleNamespace(update_job_token=None,update_report=None,update_lock=threading.Lock())
+with patch.object(manager,'terminal',side_effect=verify_staged):
+    result=manager.launch_manager_update(http,Path(archive),{'kind':'pyz','scope':'manager'})
+    assert result['jobToken'] == 'fixture'
+''', str(payload), str(archive)
+        ], check=True)
+
     def test_manager_update_terminal_closes_and_log_survives_restart(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         archive = build_pyz(current_version(), directory)
