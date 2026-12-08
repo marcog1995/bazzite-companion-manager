@@ -170,6 +170,9 @@ def clipboard(data, *, plain=False):
         raise ClipboardError('Install the Clipboard component in the Manager.')
     operation = data.get('operation')
     read = operation == 'read'
+    direct = {'copy-selection': ('--copy','Copy requested on the PC.'),
+              'paste-pc': ('--paste','Paste requested on the PC.'),
+              'probe': ('--probe','The PC clipboard is available.')}.get(operation) if isinstance(operation,str) and not plain else None
     encoded = b''
     if plain and operation == 'live-edits':
         edits = data.get('edits')
@@ -181,7 +184,7 @@ def clipboard(data, *, plain=False):
             raise ClipboardError('Invalid remote keyboard input.') from error
         if len(encoded) > 65536:
             raise ClipboardError('The remote keyboard batch is too large.')
-    elif not read:
+    elif not read and direct is None:
         if operation not in ('insert', 'type', 'send', 'paste'):
             raise ClipboardError('Unknown clipboard operation.')
         value = data.get('text')
@@ -200,13 +203,15 @@ def clipboard(data, *, plain=False):
             '-p', 'RuntimeMaxSec=25s', '-p', 'KillMode=process', '--', str(command)]
     failure = ('Could not read the active PC clipboard. Copy plain text on the PC and try again.' if read else
                'The PC did not confirm text insertion. Check the Clipboard component and the active text field.')
+    if direct:
+        failure = 'The PC did not complete the clipboard action.'
     try:
-        option = ['--read'] if read else ['--live-edits'] if operation == 'live-edits' else ['--plain'] if plain else []
+        option = [direct[0]] if direct else ['--read'] if read else ['--live-edits'] if operation == 'live-edits' else ['--plain'] if plain else []
         result = subprocess.run(argv + option, input=encoded,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=27)
         if result.returncode == 0:
             return {'text': result.stdout.decode('utf-8')} if read else {
-                'message': 'Text sent to the focused field.'}
+                'message': direct[1] if direct else 'Text sent to the focused field.'}
     except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired) as error:
         raise ClipboardError(failure) from error
     raise ClipboardError(failure)
@@ -497,7 +502,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
         if route == 'wake-on-lan':
             if 'configuration' not in scopes:
                 raise PermissionError
-            return bsm.wake_on_lan.public_inventory()
+            return bsm.wake_on_lan.public_inventory(home=bsm.HOME)
         if route == 'host-info':
             if 'configuration' not in scopes:
                 raise PermissionError

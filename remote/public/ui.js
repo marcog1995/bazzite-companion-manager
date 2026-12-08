@@ -19,7 +19,8 @@ const paths = {
   system:'M12 2v9m-5.3-6a8 8 0 1 0 10.6 0',
   actions:'m13 2-9 12h7l-1 8 10-12h-7z',
   settings:'M4 5h16M4 12h16M4 19h16 M8 3v4m8 3v4m-6 3v4',
-  search:'M21 21l-5-5m2-5a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
+  clear:'M6 6l12 12M18 6 6 18',
+  gear:'M10 3h4l.6 2.4 1.5.9 2.4-.7 2 3.5-1.8 1.7v1.9l1.8 1.7-2 3.5-2.4-.7-1.5.9-.6 2.4h-4l-.6-2.4-1.5-.9-2.4.7-2-3.5 1.8-1.7v-1.9L3.5 9.1l2-3.5 2.4.7 1.5-.9L10 3Z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
   edit:'m4 16 11-11 4 4L8 20H4z M13 7l4 4',
   move:'M12 3v18M3 12h18 M9 6l3-3 3 3m-6 12 3 3 3-3 M6 9l-3 3 3 3m12-6 3 3-3 3',
   sync:'M20 8a8 8 0 0 0-13-3L4 8m0-5v5h5m-5 8a8 8 0 0 0 13 3l3-3m0 5v-5h-5',
@@ -96,14 +97,12 @@ function notice(text) { return node('p', {class:'small muted'}, text); }
 function stamp(value) { return value ? new Date(value).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'}) : 'Never'; }
 function status(text, appearance = '') { return node('span', {class:'pill ' + appearance}, text); }
 
-export function chrome(pcs, selected, route, onSelect, desktop = false) {
+export function chrome(route, desktop = false) {
   document.getElementById('navigation').replaceChildren(...Object.entries(SECTIONS)
     .filter(([id]) => id !== 'desktop' || desktop).map(([id, name]) =>
     node('a', {href:'#' + id, 'aria-current':route === id ? 'page' : null,
       onclick:() => { if (!matchMedia('(min-width: 1000px)').matches) document.getElementById('mobile-menu').open = false; }}, icon(id), name)));
-  const picker = select([['','Select a PC'], ...pcs.map(pc => [pc.id, pc.name]), ['add','+ Pair a PC']], selected || '',
-    {'aria-label':'Selected PC', onchange:event => onSelect(event.target.value)});
-  document.getElementById('pc-picker').replaceChildren(picker);
+
 }
 
 export function desktopPage(h) {
@@ -151,7 +150,7 @@ export function desktopPage(h) {
       node('div',{id:'desktop-tools-area','data-edge':'left'},
         node('button',{id:'desktop-tools-tab',type:'button','aria-label':'Open streaming tools',
           'aria-controls':'desktop-controls','aria-expanded':'false'},
-          node('span',{'aria-hidden':'true'})),controls)));
+          node('span',{'aria-hidden':'true'},icon('gear'))),controls)));
 }
 
 export function dashboard(pc, state, h) {
@@ -164,8 +163,7 @@ export function dashboard(pc, state, h) {
     node('h2', {}, pc?.name || 'Connect your Bazzite PC'),
     node('p', {}, pc ? new URL(pc.endpoint).host : 'Pair a PC to bring its shortcuts, profiles, and actions to this device.'),
     row(!pc && link('Pair a PC','settings'),
-      pc && button('Sync now', h.sync, {disabled:unavailable, symbol:'sync'}),
-      pc?.snapshot && button('Search Actions', () => actionSearch(pc,state,h), {symbol:'search'})));
+      pc && button('Sync now', h.sync, {disabled:unavailable, symbol:'sync'})));
   const metrics = pc && node('div', {class:'grid three metrics'},
     ...[['Last sync', stamp(pc.lastSync)], ['Local configuration', state.conflict ? 'Sync Conflict' : pending ? 'Pending Changes' : pc.lastSync ? 'Up to date locally' : 'Awaiting first sync'],
       ['Connection', state.connection]].map(([label, value]) => node('div', {class:'card'}, node('p', {}, label), node('strong', {}, value))));
@@ -225,17 +223,19 @@ function showDialog(dialog) {
   dialog.showModal();
 }
 
-function actionSearch(pc,state,h) {
+export function actionSearch(pc,state,h) {
+  if (document.getElementById('action-search-dialog')) return;
   const text = input('',{type:'search',placeholder:'Name, alias or category',autofocus:''});
   const list = node('div',{class:'stack','aria-live':'polite'});
-  const dialog = node('dialog',{class:'card','aria-label':'Search Actions'},
+  const dialog = node('dialog',{id:'action-search-dialog',class:'card','aria-label':'Search Actions'},
     node('h2',{},'Search Actions'),field('Search',text),list,row(button('Close',() => dialog.close())));
   const update = () => {
-    const matches = state.connection === 'Online'
+    const matches = state.connection === 'Online' && pc?.snapshot?.catalog
       ? searchActions(pc.snapshot.catalog.groups,text.value,pc.scopes) : [];
     list.replaceChildren(...(matches.length ? matches.map(({action,category}) =>
-      node('div',{class:'item toolbar spread'},node('div',{},node('strong',{},action.name),notice(category)),
-        button('Run',() => { dialog.close(); h.action(action); },{symbol:actionIcon(action)}))) :
+      node('div',{class:'item toolbar spread'},node('div',{},node('strong',{},action.name),notice([category,action.shortCommand].filter(Boolean).join(' · '))),
+        button(action.clipboard === 'insert' ? 'Open Clipboard' : 'Run',
+          () => { dialog.close(); h.action(action); },{symbol:actionIcon(action)}))) :
       [notice(state.connection !== 'Online' ? 'Connect to the PC to search available actions.' :
         text.value.trim() ? 'No matching actions.' : 'Enter an action name, alias or category.')]));
   };
@@ -361,7 +361,6 @@ export function actionPage(pc, state, h, type) {
   const outputChoice = select(liveOutputs.map(output => [output.id, output.label]), state.audio?.inventory?.current?.id);
   const audioLabels = {output:'Output',volume:'Volume',mute:'Output mute',microphone:'Microphone',micMute:'Microphone mute',media:'Playback'};
   return node('div', {class:'stack'}, title(titleText, desc),
-    type === 'actions' && row(button('Search Actions',() => actionSearch(pc,state,h),{symbol:'search'})),
     type === 'audio' && card(row(node('h2', {}, 'Live audio state'), button('Scan audio outputs', h.audio, {
       disabled:state.connection !== 'Online' || !pc.scopes.includes('control'), symbol:'sync'})),
       liveOutputs.length ? row(field('Playback output', outputChoice),
@@ -397,6 +396,7 @@ export function clipboardPage(pc, state, h) {
     read.disabled = phone.disabled = !allowed || busy;
     send.disabled = !allowed || busy || !box.value;
     copy.disabled = busy || !box.value;
+    clear.disabled = busy || !box.value;
     box.readOnly = busy;
   };
   const report = (text, error = false, temporary = false) => {
@@ -446,7 +446,7 @@ export function clipboardPage(pc, state, h) {
         'Could not reach the PC. Check that it is on and connected to Wi-Fi.' : error.message, true);
     } finally { busy = false; phone.removeAttribute('aria-busy'); update(); }
   }
-  const read = button('Read PC Clipboard', () => transfer('read'), {symbol:'clipboard'});
+  const read = button('Read PC Clipboard', () => transfer('read'), {symbol:'clipboard',id:'clipboard-read'});
   const send = button('Send Text to PC', () => transfer('insert', () => box.value), {kind:'primary'});
   const phone = button('Send Phone Clipboard', () => transfer('insert', readPhoneClipboard, true));
   const copy = button('Copy to Phone Clipboard', async () => {
@@ -454,11 +454,13 @@ export function clipboardPage(pc, state, h) {
     try { await navigator.clipboard.writeText(box.value); report('Copied to this device.', false, true); }
     catch { box.focus(); box.select(); report('Use the phone’s Copy menu to copy the selected text.'); }
   });
+  const clear = node('button',{class:'btn',type:'button','aria-label':'Clear text',title:'Clear text',
+    onclick:() => { box.value = ''; update(); }},icon('clear'));
   box.addEventListener('input', update);
   update();
   return node('div', {class:'stack'}, title('Clipboard'),
     card(!allowed && notice(pc ? 'Pair this device with clipboard permission in the Manager.' : 'Pair a PC to transfer text.'),
-      row(read, globalThis.isSecureContext && phone), field('Text', box), row(send, copy), access,
+      row(read, globalThis.isSecureContext && phone), field('Text', box), row(send, copy, clear), access,
       notice(globalThis.isSecureContext ? 'Select a text field on the PC. Send Phone Clipboard transfers the phone’s copied text directly.' :
         'Paste or type text in the box. Direct access to this device’s clipboard requires HTTPS.')));
 }
@@ -653,7 +655,9 @@ export function displaysPage(pc, state, h) {
   }
 }
 
-export function settingsPage(pc, state, h) {
+export function settingsPage(pc, state, h, pcs) {
+  const picker = select([...(pc ? [] : [['','Select a PC']]), ...pcs.map(entry => [entry.id,entry.name]), ['add','+ Pair a PC']],
+    pc?.id || '', {id:'pc-picker', 'aria-label':'Selected PC', onchange:event => h.choose(event.target.value)});
   const invitation = state.invitation;
   const code = input(invitation?.code || '', {type:'password', maxlength:43, spellcheck:'false', autocapitalize:'off'});
   const device = input(/iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
@@ -683,7 +687,8 @@ export function settingsPage(pc, state, h) {
         secure ? node('details', {}, node('summary', {}, 'Use a pairing link and code'), manual) : manual));
   const httpStatus = !secure && location.protocol === 'http:' &&
     card(node('h2', {}, 'Local HTTP'), notice('Use a trusted local network. Pair with a link or your device camera and send clipboard text manually. Live camera access, browser clipboard and the offline app require HTTPS.'));
-  return node('div', {class:'stack'}, title('Settings'), httpStatus, pair,
+  return node('div', {class:'stack'}, title('Settings'),
+    card(node('h2',{},'Paired PCs'),field('Selected PC',picker)), httpStatus, pair,
     pc && pcSettings(pc),
     pc && wakeInfo(pc,state,h),
     card(node('h2', {}, 'Appearance'), field('Theme',theme),
@@ -713,13 +718,17 @@ export function wakeInfo(pc,state,h) {
   const data = pc.wakeOnLan;
   const verified = state.connection === 'Online' && state.wakeChecked;
   return node('section',{id:'wake-on-lan-info',class:'card stack'},node('h2',{},'Wake-on-LAN (Ethernet)'),
-    data && notice((verified ? 'Last checked on the PC' : 'Saved from the last successful check')+' · '+stamp(data.checked)),
+    data && notice((verified ? 'Last PC query' : 'Saved from the last successful check')+' · '+stamp(data.checked)),
     !data ? notice('Connect to the PC to check its wired Ethernet adapters.') :
       !data.adapters.length ? notice('No active physical Ethernet adapter was detected.') :
       data.adapters.map(adapter => node('div',{class:'item'},
         node('h3',{},adapter.interface),
         notice(adapter.supported === false ? 'Magic Packet wake is not supported.' : adapter.supported === null ?
-          'The driver did not report wake support.' : adapter.enabled ? 'Supported · Enabled' : 'Supported · Disabled'),
+          'Live driver status could not be verified.' : adapter.enabled ? 'Supported · Enabled' : 'Supported · Disabled'),
+        adapter.source === 'saved' && notice('Last verified driver setting · ' + stamp(adapter.checked * 1000)),
+        adapter.source === 'unverified' && adapter.profileMagic != null &&
+          notice(adapter.profileMagic ? 'The saved Ethernet profile requests Magic Packet wake.' :
+            'The saved Ethernet profile does not request Magic Packet wake.'),
         row(node('code',{},adapter.mac),button('Copy MAC',() => h.copy(adapter.mac))))),
     notice('On your local network, send a Magic Packet from a phone app, router, shortcut or another device. Wake depends on BIOS or UEFI settings, the adapter, the PC power state and the network.'),
     notice('Away from home, use an authorized router or another online device on the local network to send the packet. Tailscale on a powered-off PC cannot receive it.'));

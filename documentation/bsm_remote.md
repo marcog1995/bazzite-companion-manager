@@ -34,9 +34,9 @@ If the Manager reports DNS rebinding protection, your local resolver may be bloc
 
 ### Tailscale HTTPS
 
-1. On **Tailscale HTTPS**, choose **Set up Tailscale HTTPS**. The Manager starts the service and opens the official sign-in or approval flow when required. An administrator may need to approve the PC or enable MagicDNS and HTTPS Certificates. Use **Tailnet DNS settings** if the card asks for this. Once approved, the Manager checks Serve and shows the address.
+1. On **Tailscale HTTPS**, choose **Set up Tailscale HTTPS**. The Manager starts the service and presents the official sign-in or approval flow when required. Follow the sign-in link in the setup terminal. An administrator may need to approve the PC or enable MagicDNS and HTTPS Certificates. Use **Tailnet DNS settings** if the card asks for this. Once approved, the Manager checks Serve and shows the address.
 2. Open that address from a device connected to your tailnet. Pair it with BSM Remote as usual. Serve manages the certificate, renewal and HTTPS proxy. No router port forwarding is required. New setups use port 8443.
-3. Use **Disable** to close the BSM access path while retaining your tailnet account. Use **Reconfigure Tailscale** to repeat the setup and recreate the BSM-owned Serve route. A previous native certificate configuration can use **Migrate to Serve**. The previous certificate remains available if migration fails verification. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+3. Use **Disable** to close the BSM access path while retaining your tailnet account. Use **Reconfigure Tailscale** to remove the BSM-owned Serve route, sign this PC out and sign in again. Confirm the warning before continuing. Signing out affects the whole PC and can interrupt other applications on the original tailnet. The Manager edits only its own Serve route and keeps both local BSM Remote access methods available. Services on the original tailnet depend on that account being connected. After signing in, use the new Tailscale address in **Connection Status** and pair again if the browser origin changed. If you cancel sign-in after logout, repeat setup to restore BSM Remote on the tailnet. A previous native certificate configuration can use **Migrate to Serve**. The previous certificate remains available if migration fails verification. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
 
 ## Pair and install the app on your device
 
@@ -45,7 +45,7 @@ If the Manager reports DNS rebinding protection, your local resolver may be bloc
 3. To pair without scanning, select **Copy link** in the Manager. Open **Settings → Pair a PC** on the device, paste the **Pairing link**, select **Continue**, then enter the Manager's **Pairing code**. On HTTPS, expand **Use a pairing link and code** to reach the link field. Choose a device name and select **Pair and synchronize**. A QR invitation already contains the one-time code.
 4. To install, open the active address on the device. On iPhone or iPad, use Safari's **Share → Add to Home Screen** and enable **Open as Web App** when it appears. On Android, use the browser's **Install** action when available. If a QR opens a different browser or storage context, use the link and code inside the installed app. Switching between connections can also require a new pairing.
 
-Choose between paired PCs with the PC picker. In the Manager, **Revoke** invalidates a paired device's access. In the web app, **Remove PC from this device** removes the local pairing and drafts. Use **Export configuration** before switching origins if you want to move local preferences and drafts. Backups exclude device tokens.
+Choose a PC in **Settings → Paired PCs → Selected PC**. In the Manager, **Revoke** invalidates a paired device's access. In the web app, **Remove PC from this device** removes the local pairing and drafts. Use **Export configuration** before switching origins if you want to move local preferences and drafts. Backups exclude device tokens.
 
 ## Let’s Encrypt limits and renewals
 
@@ -63,9 +63,10 @@ BSM uses Lego 5 with DNS-01. It reuses a still-trusted managed certificate, keep
 ## Daily use
 
 - **Quick Access** links to app sections. Select **Edit** on the Dashboard to show, hide or reorder links, then select **Save**. Preferences are stored with that PC on this device and included in configuration backups. An optional feature appears only when available. Hiding a link keeps the feature installed.
-- **Favorites** holds individual commands you chose to favorite. Add or remove them from **Actions**. Use **Search Actions** on the Dashboard or Actions page to search names, aliases, categories, custom actions and descriptions. Select **Run** on a result. The app uses the same permissions and execution path as the normal actions list.
+- **Favorites** holds individual commands you chose to favorite. Add or remove them from **Actions**.
+- Open **Search Actions** using the magnifying glass in the main bar next to the menu. Search by an action's alias, name, category or description. It lists available actions with assigned aliases, including Clipboard and registered custom actions with fixed arguments. Use **Run** to perform an action. **Open Clipboard** opens the normal text field when an action needs text.
 - **Controllers** and **Keyboard** edit shortcuts. **Save locally** keeps edits on your device. **Sync now** sends them to the PC. If both sides changed the same item, use **Sync Conflict** to choose which version to keep.
-- **Clipboard** can send typed or pasted text to the PC's focused field. On HTTPS, a compatible browser can read the phone clipboard directly. The browser may prompt for permission. Choose **Send Phone Clipboard** in a compatible browser or **Send Text to PC** to send text you entered manually.
+- **Clipboard** can send typed or pasted text to the PC's focused field. On HTTPS, a compatible browser can read the phone clipboard directly. The browser may prompt for permission. Choose **Send Phone Clipboard** in a compatible browser or **Send Text to PC** to send text you entered manually. The **Clear text** button empties the web field and leaves clipboard contents on both devices intact.
 - **Displays** lets you detect displays, edit and save profiles, and apply a synchronized profile. **Audio** can scan outputs and choose playback devices. **System & Steam** shows the live commands available for this PC.
 - **Manager tools** reports host status and provides aliases and profile import or export. Use **Settings** for PC preferences, app updates, backups and PDF reference sheets.
 
@@ -73,15 +74,19 @@ BSM uses Lego 5 with DNS-01. It reuses a still-trusted managed certificate, keep
 
 1. Install **Remote Desktop Streaming** in the Manager. Under **BSM Remote → Remote Desktop Streaming**, select **Configure and pair**. Approve capture locally if prompted. Pair the device with **View and control the desktop**, or grant **Desktop access** to an existing device. **Stop streaming services** stops Manager-owned streaming services and starts recovery when a temporary configuration needs restoration.
 2. In the web app, open **Remote Desktop** and choose a **Display Configuration**. **Adaptive Streaming** chooses a temporary single-display layout when supported. **Current Configuration** uses the current layout. **Display Profile** temporarily uses a saved profile.
-3. Choose quality and select **Start Streaming**. The browser requests fullscreen, with **Immersive Mode** as a fallback. The translucent arrow opens **Tools**. Press and hold the arrow to drag it to another edge.
+3. Choose quality and select **Start Streaming**. The browser requests fullscreen, with **Immersive Mode** as a fallback. Tap the translucent gear to open **Tools**. Press and hold the gear to drag it to another edge.
 4. Select **Keyboard** for direct typing. It overlays the video. Enable **Move View** and drag the video to see covered content. Toggle **Move View** off to resume remote input. **Reset View** returns to the center, and closing the keyboard resets a shift made while it was open. **Statistics** shows playback data over the visible area. **Switch Display** is available when more than one capture target is active.
 5. Select **Stop Streaming** to end the session. Managed temporary layouts restore automatically after capture stops. If an original screen is disconnected, reconnect it so the Manager can complete recovery. Supported Game Mode capture depends on Sunshine and DRM/KMS. KDE-specific layout changes require KDE Wayland. [Remote Desktop guide](remote_desktop.md)
 
 ## Wake-on-LAN
 
-**Settings → Wake-on-LAN (Ethernet)** shows the detected physical wired interface, its MAC address and whether the driver reports Magic Packet support and enablement. Use **Copy MAC** with a phone app, router, external automation or another device on the local network. The app labels saved information when the PC is unreachable. Use the KDE Manager to configure wake on a compatible adapter.
+**Settings → Wake-on-LAN (Ethernet)** shows the active physical wired interfaces, their MAC addresses and whether the driver reports Magic Packet support and enablement. If Linux restricts the driver read, BSM Remote labels the most recent verified value or shows that the driver state is unverified. A saved NetworkManager profile can request Magic Packet wake separately from the driver. To check the driver in that case, select **Enable Wake-on-LAN** for the adapter in the KDE Manager and complete any authorization prompt. Use **Copy MAC** with a phone app, router, external automation or another device on the local network. The app labels saved information when the PC is unreachable. Use the KDE Manager to configure wake on a compatible adapter.
 
 Wake depends on BIOS or UEFI, the wired adapter, the PC's power state and your network. To wake from another network, an online router or device at home must send the packet on the LAN. Tailscale on the powered-off PC cannot receive it.
+
+## Operation Log
+
+The KDE Manager shows one **Operation log** above the current page. Select **×** to hide it while a job runs or after it finishes. The job continues and a later operation can open the same panel again.
 
 ## Uninstall
 

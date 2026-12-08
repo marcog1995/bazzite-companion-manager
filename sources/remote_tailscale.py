@@ -99,7 +99,7 @@ def status(config=None):
             except ValueError as error:
                 message = str(error)
     return {'available':installed,'daemon':daemon,'running':running,'state':state,'message':message,
-            'magicDNS':magic,'certificates':secure,'ready':ready,'domain':domain if ready else '',
+            'magicDNS':magic,'certificates':secure,'ready':ready,'nodeDomain':domain or '', 'domain':domain if ready else '',
             'address':address,'serving':configured}
 
 
@@ -179,7 +179,7 @@ def _wait_for_daemon(info):
     return info
 
 
-def enable_service():
+def enable_service(*, sign_in=False):
     """Run in the local setup terminal so polkit/sudo and login are interactive."""
     if not shutil.which('tailscale'):
         if 'tailscale' in (host_dependencies.requested_layers() or ()):
@@ -211,15 +211,43 @@ def enable_service():
                                                enabled=enabled,started=True)
         info = status()
     info = _wait_for_daemon(info)
-    if info['state'] in ('NeedsLogin','Stopped'):
+    if info['state'] in ('NeedsLogin','Stopped') or (sign_in and info['running']):
         # Keep the authentication URL in the terminal, outside the Manager's operation log.
-        operation = 'login' if info['state'] == 'NeedsLogin' else 'up'
+        operation = 'login' if sign_in or info['state'] == 'NeedsLogin' else 'up'
         with open('/dev/tty','w') as terminal:
-            if subprocess.run(['sudo','tailscale',operation],stdout=terminal,stderr=terminal).returncode:
+            if subprocess.run(['sudo','tailscale',operation,'--timeout=2m'],stdout=terminal,stderr=terminal).returncode:
                 raise ValueError('Could not connect Tailscale. Check the terminal, network and permissions.')
         info = _wait_for_daemon(status())
     if not info['running']:
         raise ValueError(info['message'])
+
+
+def prepare_reauthentication(saved, disable):
+    """Retire only our route before signing out the active Tailscale profile."""
+    if not shutil.which('tailscale'):
+        return
+    info = status()
+    state = info['state']
+    if state == 'Inactive':
+        # Start the daemon without changing the existing account.
+        if subprocess.run(['sudo','systemctl','start','tailscaled.service']).returncode:
+            raise ValueError('Could not start Tailscale to check the current account.')
+        info = _wait_for_daemon(status())
+        state = info['state']
+    if state == 'NeedsLogin':
+        if saved.get('enabled'):
+            disable()
+        return
+    if state not in ('Running','Stopped','NeedsMachineAuth'):
+        raise ValueError(info['message'])
+    if (saved.get('tailscaleOwned') and info.get('nodeDomain') and
+            urlsplit(saved.get('endpoint','')).hostname == info['nodeDomain']):
+        remove(saved,interactive=True)
+    if saved.get('enabled'):
+        disable()
+    with open('/dev/tty','w') as terminal:
+        if subprocess.run(['sudo','tailscale','logout'],stdout=terminal,stderr=terminal).returncode:
+            raise ValueError('Could not sign out of Tailscale. Check the setup terminal and try again.')
 
 
 def _open_consent(address):

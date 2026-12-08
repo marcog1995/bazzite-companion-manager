@@ -14,6 +14,7 @@ import fcntl
 import importlib.util
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -303,11 +304,10 @@ def change_remote_https(data, *, enabled, acme_provider=None):
     return apply_remote_config(config,verify_https=True)
 
 
-def apply_tailscale_connection(*, interactive=False, reconfigure=False):
+def apply_tailscale_connection(*, interactive=False):
     import remote_access as access
     import remote_tailscale
     old = access.connection('tailscale')
-    removed = reconfigure and remote_tailscale.remove(old,interactive=interactive)
     created = False
     try:
         config, created = remote_tailscale.configuration(old,interactive=interactive)
@@ -315,8 +315,6 @@ def apply_tailscale_connection(*, interactive=False, reconfigure=False):
     except Exception:
         if created:
             remote_tailscale.remove(config,interactive=interactive)
-        if removed and old.get('enabled'):
-            remote_tailscale.configuration(old,interactive=interactive)
         raise
     if access.direct_tailscale(old):
         # The previous Manager copied its native certificate to this exact private path.
@@ -341,10 +339,14 @@ def configure_tailscale(*, migrate=False, reconfigure=False):
         if not saved.get('enabled') or not access.direct_tailscale(saved):
             return
     else:
-        remote_tailscale.enable_service()
+        if reconfigure:
+            with release_manager.installation_lock():
+                saved = access.connection('tailscale')
+                remote_tailscale.prepare_reauthentication(saved,lambda: apply_remote_config({**saved,'enabled':False}))
+        remote_tailscale.enable_service(sign_in=reconfigure)
         remote_tailscale.enable_https()
     with release_manager.installation_lock():
-        config = apply_tailscale_connection(interactive=True,reconfigure=reconfigure)
+        config = apply_tailscale_connection(interactive=True)
     print('BSM Remote is available at '+config['app'],flush=True)
 
 
@@ -778,7 +780,8 @@ def connected_controller_kinds(host=None, udev=Path('/run/udev/data')):
         gamepads = reader('xbox')
         if gamepads:
             for path in host.gamepad_inputs():
-                if 'virtual' in path.parts:
+                if not wake_on_controller.physical_input(path):
+                    logging.getLogger(__name__).info('Decky discovery excluded a virtual input device.')
                     continue
                 try:
                     name = (path/'name').read_text().strip()
@@ -802,7 +805,15 @@ def connected_controller_kinds(host=None, udev=Path('/run/udev/data')):
 
 def initial_controller():
     connected = connected_controller_kinds()
-    return connected[0] if connected else preferred_controller()
+    if not connected and installed_universal():
+        # Steam can open the plugin before the device's udev properties settle.
+        time.sleep(.5)
+        connected = connected_controller_kinds()
+    selected = connected[0] if connected else preferred_controller()
+    logging.getLogger(__name__).info('Decky mapping selection: detected=%s selected=%s reason=%s',
+                                     ','.join(connected) or 'none', selected,
+                                     'physical controller' if connected else 'Preferred Controller')
+    return selected
 
 
 
@@ -2057,7 +2068,7 @@ def manager_update_status(http):
                 progress = component_job_status(http.update_job_token, peek=True)
             except ValueError:
                 progress = {}
-            return {'running': True, 'output': progress.get('output', '')}
+            return {'running': True, 'operation': http.update_job_token, 'output': progress.get('output', '')}
         report = http.update_report
         if report and report['expires'] > time.time():
             return {**report, 'restarting':http.restart_after_shutdown}
@@ -2067,8 +2078,9 @@ def manager_update_status(http):
 
 def finish_manager_update(http, status):
     with http.update_lock:
+        operation = http.update_job_token
         http.update_job_token = None
-        http.update_report = {**status, 'expires': time.time() + UPDATE_LOG_LIFETIME}
+        http.update_report = {**status, 'operation':operation, 'expires': time.time() + UPDATE_LOG_LIFETIME}
         restart = status['success'] and release_manager.APP_FILE.is_file() and not http.stop_requested
         if restart:
             http.restart_after_shutdown = True
@@ -2230,7 +2242,7 @@ def wake_inventory():
             pass
     inventory['sessionSwitch'] = {'enabled':path.is_file(), 'available':wake_switch_available(),
                                   'canTest':wake_reader_available(),
-                                  'reconnectAvailable':installed_backend_at_least((1, 9, 1)), 'last':last}
+                                  'last':last}
     return inventory
 
 
@@ -2270,7 +2282,7 @@ def set_wake_switch(enabled, confirmed):
 
 
 def wake_device_action(key, action, enabled=None, name=None):
-    row = next((row for row in wake_inventory()['devices'] if row['id'] == key and row['present']), None)
+    row = next((row for row in wake_inventory()['devices'] if row['id'] == key), None)
     if row is None:
         raise ValueError('Choose a detected controller or receiver.')
     if action == 'rename':
@@ -2286,23 +2298,20 @@ def wake_device_action(key, action, enabled=None, name=None):
             else:
                 aliases.pop(key,None)
         return {'message':'Controller name saved.' if name else 'Original controller name restored.'}
-    if action == 'reconnect':
-        if row['connection'] != 'Bluetooth' or type(enabled) is not bool:
-            raise ValueError('Choose a Bluetooth controller for reconnect detection.')
-        if enabled and not installed_backend_at_least((1, 9, 1)):
-            raise ValueError('Update the installed Manager before enabling reconnect detection.')
-        if enabled and (not row['canTest'] or not wake_switch_available()):
-            raise ValueError('Enable wake and install session switching before enabling reconnect detection.')
+    if action == 'classify':
+        if not row['canClassify'] or name not in (*wake_on_controller.DEVICE_CLASSES,'Automatic'):
+            raise ValueError('Choose a classification for this device.')
         with wake_on_controller.edit_wake_monitor(HOME) as state:
-            devices = set(state.get('reconnect', []))
-            if enabled:
-                devices.add(key)
+            saved = state.setdefault('classifications', {})
+            if name == 'Automatic':
+                saved.pop(key,None)
             else:
-                devices.discard(key)
-            state['reconnect'] = sorted(devices)
-        return {'message':'Reconnect detection preference saved.'}
+                saved[key] = {'classification':name,'device':{
+                    'name':row['originalName'],'connection':row['connection'],'names':row['names'],
+                    'automatic':row['automaticClassification'],'usbModel':row['usbModel']}}
+        return {'message':'Device classification saved.'}
     if action == 'session':
-        if type(enabled) is not bool or not wake_switch_available():
+        if row['classification'] != wake_on_controller.CONTROLLER or type(enabled) is not bool or not wake_switch_available():
             raise ValueError('Game Mode switching is unavailable for this controller.')
         with wake_on_controller.edit_wake_monitor(HOME) as state:
             excluded = set(state.get('excluded', []))
@@ -2312,10 +2321,7 @@ def wake_device_action(key, action, enabled=None, name=None):
                 excluded.add(key)
             state['excluded'] = sorted(excluded)
         return {'message':'Game Mode preference saved for this controller.'}
-    if action == 'practice' and not installed_backend_at_least((1, 9, 1)):
-        raise ValueError('Update the installed Manager before practicing reconnect detection.')
-    if (action not in ('test','practice') or (action == 'practice' and row['connection'] != 'Bluetooth')
-            or not row['canTest'] or not wake_reader_available()):
+    if action != 'test' or not row['canTest'] or not wake_reader_available():
         raise ValueError('Enable a supported wake path and install controller support to test this device.')
     unit = 'bazzite-controller-gamepads.service'
     if _fresh_status(unit,user=True) != 'active':
@@ -2323,8 +2329,6 @@ def wake_device_action(key, action, enabled=None, name=None):
     test = {'id':key, 'status':'pending', 'started':time.time_ns(),
             'device':{'name':row.get('originalName',row['name']), 'connection':row['connection'],
                       'names':row['names']}}
-    if action == 'practice':
-        test['kind'] = 'practice'
     with release_manager.installation_lock():
         with wake_on_controller.edit_wake_monitor(HOME) as settings:
             previous = settings.get('test')
@@ -2334,8 +2338,6 @@ def wake_device_action(key, action, enabled=None, name=None):
                 if settings.get('test') == test:
                     settings['test'] = previous
             raise ValueError('Could not reload the controller reader for the wake test.')
-    if action == 'practice':
-        return {'message':'Practice ready. Suspend the PC and wake it with this controller alone. Refresh Devices after resuming.'}
     return {'message':'Wake test ready. Save your work, suspend the PC, and turn on this controller. Refresh Devices after resuming.'}
 
 
@@ -3156,6 +3158,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/screens/audio':data=screen_audio_outputs()
             elif path.path=='/api/controller/preference':data={'preferredController':preferred_controller(),'controllerOrder':controller_order()}
             elif path.path=='/api/controller/wake':data=wake_inventory()
+            elif path.path=='/api/controller/wake/changes':data={'changed':wake_on_controller.wait_device_change()}
             elif path.path=='/api/controllers':
                 from urllib.parse import parse_qs
                 which=parse_qs(path.query).get('which',['steam'])[0]
@@ -3241,6 +3244,8 @@ class Handler(BaseHTTPRequestHandler):
                         select_remote_connection(operation,interface)
                         out=remote_access.public_settings()
                 elif operation in ('connection-tailscale','reconfigure-tailscale'):
+                    if operation == 'reconfigure-tailscale' and data.get('confirmed') is not True:
+                        raise ValueError('Confirm signing this PC out of its current Tailscale account.')
                     require_connections_backend()
                     out=terminal_action([sys.executable,str(Path(__file__).resolve()),'--setup-tailscale',*(['--reconfigure-tailscale'] if operation=='reconfigure-tailscale' else [])],
                                         'Set up BSM Remote on Tailscale',track_completion=True)

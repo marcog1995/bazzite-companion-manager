@@ -1,5 +1,12 @@
 # Release notes
 
+## 1.10.0 — Experimental integration
+
+- Unified Wake on Controller detection across Bluetooth, USB and receivers. Added manual device classification and separated inferred wake from confirmed hardware signals.
+- Fixed Decky mapping selection for physical Bluetooth gamepads exposed through Linux UHID.
+- Added confirmed Tailscale sign-out and sign-in to Reconfigure Tailscale. Made the Manager's Operation log dismissible.
+- Corrected Wake-on-LAN status reporting. Added Clipboard Clear and Clipboard alias search, moved the PC picker to Settings and updated the streaming Tools gear.
+
 ## 1.9.1 — Experimental integration
 
 - Add optional Game Mode switching on early Bluetooth controller reconnection after suspend.

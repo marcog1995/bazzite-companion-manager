@@ -45,7 +45,8 @@ class ConfigurationChanges:
         self.interests = {
             bsm.CONF: {'controllers','displays.json','hotkeys.json','preferences.json',
                       'custom-actions.json','action-aliases.json','ssh-aliases.json',
-                      'remote-controller-preference.json','components.json','version'},
+                      'remote-controller-preference.json','components.json','version',
+                      'wake-on-lan.json','wake-on-lan-observed.json'},
             bsm.UNIVERSAL_CONF: {'steam.json','generic.json'},
             bsm.BIN.parent: {bsm.BIN.name,bsm.CUSTOM_BIN.name},
             bsm.BIN: None, bsm.CUSTOM_BIN: None,
@@ -199,12 +200,20 @@ def catalog():
     ssh = bsm.ssh_command_catalog()['groups']
     menu = {entry['id']: entry for group in bsm.actions_test_catalog(ssh)['groups'] for entry in group['entries']}
     aliases = bsm.get_aliases()
+    alias_targets = {row['name']:row['target'] for row in aliases['aliases']}
     for group in ssh:
         for entry in group['entries']:
-            descriptor = next((a['target'] for a in aliases['aliases'] if a['name'] == entry['name']), '') if group['id'] == 'aliases' else ''
+            descriptor = alias_targets.get(entry['name'],'') if group['id'] == 'aliases' else ''
             entry['custom'] = group['id'] == 'custom' or descriptor.startswith('custom:')
+            if entry['component'] == 'clipboard':
+                if descriptor:
+                    _, _, *arguments = bsm.ALIASES.target_descriptor(descriptor)
+                else:
+                    _, *arguments = bsm.shlex.split(entry['command'])
+                operation = arguments[0] if arguments else ''
+                entry['clipboard'] = {'':'insert','--text':'insert','--read':'read','--copy':'copy-selection',
+                                      '--paste':'paste-pc','--probe':'probe'}.get(operation)
             entry['runnable'] = (entry['id'] in menu and entry['component'] != 'clipboard' and
-                                 not descriptor.startswith('builtin:Clipboard') and
                                  entry['name'] != 'Edit layouts on PC')
             entry['confirm'] = 'EXECUTE' if (entry['risk'] or entry['custom'] or menu.get(entry['id'], {}).get('highRisk')) else ''
             if entry['custom'] and group['id'] == 'custom':

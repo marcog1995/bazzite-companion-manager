@@ -8,6 +8,7 @@ through the Manager's own synchronized save and reader validation.
 from __future__ import annotations
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import sys
@@ -171,4 +172,5 @@ def main():
 
 
 if __name__ == '__main__':
+    logging.basicConfig(level=logging.INFO,format='%(message)s')
     raise SystemExit(main())

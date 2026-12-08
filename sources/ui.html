@@ -85,6 +85,7 @@
 .command-section summary::-webkit-details-marker{display:none}
 .command-section summary:before{content:'▸';display:inline-block;color:#9cc4fc;transition:transform .15s}
 .command-section[open] summary:before{transform:rotate(90deg)}
+#operationClose{margin-inline-start:auto;line-height:1}
 .command-section .command-body{padding:4px 15px 13px}
 @media(max-width:720px){.ssh-entry{align-items:stretch;flex-direction:column}.ssh-entry>.btn{align-self:start}.password-row{flex-wrap:wrap}}
 .brand{display:flex;align-items:center;gap:7px;margin:0 4px 14px}.brand img{width:40px;height:40px;object-fit:contain;flex:none}.brand h1{font-size:1.13rem;line-height:1.15;margin:0}.brand small{display:block;margin:5px 0 0;font-size:0.733rem}.brand>div{min-width:0}@media(max-width:780px){.brand{width:100%;margin-bottom:8px}.brand img{width:38px;height:38px}}
@@ -140,7 +141,7 @@
 <main class="content">
 <input type="file" id="configurationFileInput" accept=".json,application/json" hidden>
 <details class="command-section" id="operationResult" hidden>
-  <summary id="operationSummary">Operation log</summary>
+  <summary><span id="operationSummary">Operation log</span><button class="btn tiny" id="operationClose" type="button" aria-label="Close Operation Log" title="Close Operation Log">×</button></summary>
   <div class="command-body"><pre id="operationLog"></pre></div>
 </details>
 <section class="view visible" id="overview"><div class="topline"><div><h2>Shortcuts Manager</h2><p class="lead">Configure shortcuts for controllers, keyboard and SSH.</p></div><span class="chip" id="overviewMode">Local only · 127.0.0.1</span></div>
@@ -318,7 +319,7 @@
 <details class="controller-card wake-panel" id="controllerWake">
  <summary>Wake-on-Controller</summary>
  <div class="controller-card-body">
- <div class="controls"><label><input id="wakeGameMode" type="checkbox" disabled> Switch to Game Mode on Controller Wake</label></div>
+ <div class="controls"><label><input id="wakeGameMode" type="checkbox" disabled> Wake on Controller</label></div>
  <p class="mini-note" id="wakeGameModeStatus">Checking prerequisites…</p>
   <div class="wake-toolbar">
    <p class="mini-note">Wake-on-Controller availability depends on your controller, Bluetooth/USB adapter, system firmware and supported sleep states. Enabling this option does not guarantee that your PC can wake from suspend.</p>
@@ -529,6 +530,7 @@ function tab(which){
  if(changedSections.has(currentTab)&&!confirm('Leave this section and discard unsaved changes?'))return false;
  resetSection(currentTab);
  currentTab=which;
+ if(which==='controllers')watchWakeDevices();else wakeChangeWatch?.abort();
  document.querySelectorAll('.view').forEach(e=>e.classList.toggle('visible',e.id===which));
  document.querySelectorAll('nav button[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===which));
  if(which==='screens')run(loadScreens);
@@ -782,12 +784,14 @@ $('remoteConnections').onclick=event=>{
  if(!button||button.disabled||remoteConnectionBusy)return;
  run(async()=>{
   const operation=button.dataset.connectionAction;
+  const confirmed=operation==='reconfigure-tailscale';
+  if(confirmed&&!confirm('Sign this PC out of its current Tailscale account and start a new login? Other applications and connections using this tailnet may be interrupted. Local HTTP and Local HTTPS will stay available.'))return;
   remoteStatusGeneration++;
   remoteConnectionBusy=operation;
   $('remoteConnectionError').hidden=true;
   renderConnections();
   try{
-   const result=await api('/api/lan/remote',{operation,interface:$('remoteNetwork').value});
+   const result=await api('/api/lan/remote',{operation,confirmed,interface:$('remoteNetwork').value});
    if(result.jobToken){
     const status=await watchComponentOperation(result,'BSM Remote connection',{announce:false,refresh:false});
     if(!status?.success){
@@ -1292,6 +1296,22 @@ async function reportWakeJob(path,data,statusId){
   output(statusId,status.output.trim()||'Wake settings updated.');
  }catch(e){output(statusId,e.message);notify(e.message,true);}
 }
+$('operationClose').onclick=event=>{
+ event.preventDefault();
+ event.stopPropagation();
+ const log=$('operationResult');
+ log.dataset.dismissed=log.dataset.operation;
+ log.hidden=true;
+};
+function beginOperationLog(token){
+ const log=$('operationResult');
+ if(log.dataset.operation!==token){
+  log.dataset.operation=token;
+  log.hidden=false;
+  log.open=true;
+ }
+ return log;
+}
 async function watchComponentOperation(result,label,{announce=true,refresh=true}={}){
  const token=result?.jobToken;
  if(!token){await loadState();return;}
@@ -1304,8 +1324,7 @@ async function watchComponentOperation(result,label,{announce=true,refresh=true}
   $('operationSummary').textContent=label+' in progress · Operation log';
   output('operationLog',state.output||result.message||'Waiting for operation output…');
  };
- log.dataset.operation=token;
- log.hidden=false;log.open=true;
+ beginOperationLog(token);
  showProgress({});
  try{status=await waitForComponentJob(token,showProgress);}
  catch(e){if(log.dataset.operation===token)$('operationSummary').textContent=label+' · Status unavailable';if(announce)notify('Could not check the operation: '+e.message,true);await loadState();return;}
@@ -1319,8 +1338,7 @@ async function watchComponentOperation(result,label,{announce=true,refresh=true}
  const summary=status.success?label+' finished':label+' failed (exit '+status.exitCode+')';
  $('operationSummary').textContent=summary+' · Operation log';
  $('operationResult').dataset.source='component';
- $('operationResult').hidden=false;
- $('operationResult').open=!status.success||!refresh;
+ if(log.dataset.dismissed!==token)log.open=!status.success||!refresh;
  output('operationLog',status.output||summary);
  if(announce)notify(summary+'. See the operation log above.',!status.success);
  if(refresh){
@@ -1397,17 +1415,14 @@ let pendingManagerRelease=null;
 let updateRefreshTimer=null;
 let updateLogTimer=null;
 function showManagerUpdate(status){
- const result=$('operationResult');
+ const result=beginOperationLog(status.operation||'update');
  const summary=status.running?'Manager update in progress':status.success?'Manager update finished':'Manager update failed (exit '+status.exitCode+')';
  result.dataset.source='update';
- result.dataset.operation='update';
- result.hidden=false;
- result.open=true;
  $('operationSummary').textContent=summary+' · Operation log';
  output('operationLog',status.output||summary);
  clearTimeout(updateLogTimer);
  if(status.expires)updateLogTimer=setTimeout(()=>{
-  if(result.dataset.source==='update'){
+  if(result.dataset.source==='update'&&result.dataset.operation===(status.operation||'update')){
    result.hidden=true;
    $('operationLog').textContent='';
   }
@@ -1458,7 +1473,7 @@ async function triggerSelfUpdate(){
  const currentVer=$('runningVersion')?.textContent||'this release';
  if(!confirm(`Update the installed Manager and all installed components to v${currentVer}?\n\nExisting settings and service paths will be preserved.`))return;
  const result=await api('/api/update/self',{confirmed:true});
- showManagerUpdate({running:true,output:result.message});
+ showManagerUpdate({running:true,operation:result.jobToken,output:result.message});
  void watchManagerUpdate({reload:true});
 }
 if($('selfUpdateNow'))$('selfUpdateNow').onclick=()=>run(triggerSelfUpdate);
@@ -1470,7 +1485,7 @@ $('applyManagerUpdate').onclick=()=>run(async()=>{
  if(!confirm(`Install release ${prepared.version} and update the Manager and all installed components?\n\nExisting settings and service paths will be preserved. Follow any prompts in Konsole. The Manager will show the operation log.`))return;
  const result=await api('/api/update/start',{token:prepared.token,confirmed:true});
  $('applyManagerUpdate').disabled=true;pendingManagerRelease=null;
- showManagerUpdate({running:true,output:result.message});
+ showManagerUpdate({running:true,operation:result.jobToken,output:result.message});
  void watchManagerUpdate({reload:true});
 });
 
@@ -1789,8 +1804,8 @@ function renderWakeDevices(payload){
  $('wakeGameMode').checked=Boolean(setting?.enabled);
  $('wakeGameMode').disabled=!setting?.enabled&&!setting?.available;
  $('wakeGameModeStatus').textContent=setting?.available?
-  'Use the Game Mode switches below to choose which controllers can switch sessions after a verified wake.':
-  'Requires controller support, Desktop / Game Mode Switch and kernel wake reporting.';
+  'Use the Game Mode switches below to choose which controllers may switch sessions after a confirmed or inferred wake. USB, receiver and Bluetooth evidence is checked automatically.':
+  'Requires controller support and Desktop / Game Mode Switch.';
  if(setting?.last)$('wakeGameModeStatus').textContent+=' '+setting.last;
 
  const modes=payload.sleep.modes.length?payload.sleep.modes:payload.sleep.states;
@@ -1809,7 +1824,7 @@ function renderWakeDevices(payload){
    esc(adapter.location||'Unavailable')+'</p><p class="mini-note">'+esc(adapter.diagnostic)+'</p></div>'+
    '<div class="controls"><span class="chip">'+esc(adapter.state)+'</span>'+enable+restore+'</div></article>';
  }).join('');
- $('wakeDevices').innerHTML=payload.devices.map(device=>{
+ const renderDevice=device=>{
   const details=[device.connection,device.location,!device.present?'Unavailable':device.connected===false?'Disconnected':'']
    .filter(Boolean).join(' · ');
   const names=device.names.length?'<p class="mini-note">Detected inputs: '+device.names.map(esc).join(', ')+'</p>':'';
@@ -1821,39 +1836,43 @@ function renderWakeDevices(payload){
   const testStatus={
    pending:device.testKind==='practice'?'Practice ready. Wake the PC with this controller alone, then refresh.':
     'Test ready. Suspend the PC and wake it with this controller, then refresh.',
-   reconnected:'Practice detected a unique reconnection within four seconds of resume.',
+   inferred:'Wake inferred from gamepad button activity after resume.',
+   reconnected:'A previously run test found an early reconnection.',
    unverified:device.testKind==='practice'?'Practice did not detect a unique early reconnection.':
     'The last test did not identify this controller as the wake source.',
   }[device.testStatus];
   const test=testStatus?'<p class="mini-note">'+esc(testStatus)+'</p>':'';
   const verify=device.canTest&&setting?.canTest?'<button class="btn tiny" type="button" data-wake-test="'+esc(device.id)+
    '"'+(device.testStatus==='pending'?' disabled':'')+'>Verify wake</button>':'';
-  const gameMode=device.present&&setting?.enabled?'<label><input type="checkbox" role="switch" aria-label="Game Mode after wake from '+
+  const gameMode=device.classification==='Controller'&&setting?.enabled?'<label><input type="checkbox" role="switch" aria-label="Game Mode after wake from '+
    esc(device.name)+'" data-wake-session="'+esc(device.id)+'"'+(device.gameModeEnabled?' checked':'')+'> Game Mode after wake</label>':'';
-  const canReconnect=device.present&&device.connection==='Bluetooth'&&
-   ((setting?.reconnectAvailable&&device.canTest)||device.reconnectEnabled);
-  const reconnect=canReconnect&&(setting?.enabled||device.reconnectEnabled)?'<label title="An early reconnection can also follow a wake caused by another device."><input type="checkbox" data-wake-reconnect="'+esc(device.id)+'"'+
-   (device.reconnectEnabled?' checked':'')+'> Game Mode on early reconnect</label>':'';
-  const practice=canReconnect&&device.canTest&&setting?.canTest&&setting?.reconnectAvailable?'<button class="btn tiny" type="button" data-wake-practice="'+esc(device.id)+
-   '"'+(device.testStatus==='pending'?' disabled':'')+'>Practice wake</button>':'';
+  const classifier=device.canClassify?'<label>Classification <select aria-label="Classification for '+esc(device.name)+
+   '" data-wake-classify="'+esc(device.id)+'">'+['Automatic','Unclassified','Controller','Generic Device'].map(value=>
+    '<option'+((device.manualClassification?device.classification:'Automatic')===value?' selected':'')+'>'+value+'</option>').join('')+
+   '</select></label>':'';
   const rename=device.present?'<button class="btn tiny" type="button" data-wake-rename="'+esc(device.id)+
    '" data-name="'+esc(device.alias||device.name)+'">Rename</button>':'';
-  const lastReconnect=device.lastReconnection?'<p class="mini-note">Last early reconnection · '+
+  const lastReconnect=device.lastReconnection?'<p class="mini-note">Last inferred wake or early reconnection · '+
    esc(new Date(device.lastReconnection.observed*1000).toLocaleString())+' · '+
    esc(gameModeLabel(device.lastReconnection.gameMode))+'</p>':'';
   const hub=payload.adapters.find(adapter=>adapter.id===device.hub);
-  const enableHub=hub?.canEnable?'<button class="btn tiny" type="button" data-wake-hub="'+esc(hub.id)+
+  const enableHub=device.classification==='Controller'&&hub?.canEnable?'<button class="btn tiny" type="button" data-wake-hub="'+esc(hub.id)+
    '">Enable wake via USB hub</button>':'';
   const toggle=device.canToggle?'<label><input type="checkbox" role="switch" aria-label="Enable wake for '+esc(device.name)+
    '" data-wake-toggle="'+esc(device.id)+'"'+(device.enabled?' checked':'')+'> Enable wake</label>':'';
   const restore=device.canRestore?'<button class="btn tiny" type="button" data-wake-restore="'+esc(device.id)+
    '">Restore Previous Setting</button>':'';
-  return '<article class="wake-device"><div><strong>'+esc(device.name)+'</strong><p class="mini-note">'+esc(details)+
+  return '<article class="wake-device"><div><strong>'+esc(device.name)+'</strong><p class="mini-note">'+esc(details+' · '+(device.manualClassification?'Manual':'Automatic')+' '+(device.classification||'Controller'))+
    '</p>'+(device.alias?'<p class="mini-note">Detected as '+esc(device.originalName)+'</p>':'')+names+
    '<p class="mini-note">'+esc(device.diagnostic)+'</p>'+observed+lastReconnect+test+
    '</div><div class="controls"><span class="chip">'+esc(device.state)+'</span>'+
-   toggle+restore+enableHub+gameMode+reconnect+verify+practice+rename+'</div></article>';
- }).join('')||'<p class="mini-note">No controllers detected. Pair a Bluetooth controller or connect a USB device, then refresh.</p>';
+   toggle+restore+enableHub+gameMode+verify+rename+classifier+'</div></article>';
+ };
+ $('wakeDevices').innerHTML=[['Controller','Recognized Controllers'],['Unclassified','Unclassified Devices'],['Generic Device','Generic Devices']]
+  .map(([type,title])=>{
+   const devices=payload.devices.filter(device=>(device.classification||'Controller')===type);
+   return devices.length?'<h4>'+title+'</h4>'+devices.map(renderDevice).join(''):'';
+  }).join('')||'<p class="mini-note">No controllers detected. Pair a Bluetooth controller or connect a USB device, then refresh.</p>';
 }
 async function loadWakeDevices(){
  if(wakeLoading||wakeBusy)return;
@@ -1870,7 +1889,7 @@ async function loadWakeDevices(){
 async function runWakeOperation(path,data){
  if(wakeBusy||wakeLoading)return;
  wakeBusy=true;
- const buttons=$('controllerWake').querySelectorAll('button,input');
+ const buttons=$('controllerWake').querySelectorAll('button,input,select');
  buttons.forEach(button=>button.disabled=true);
  try{
   await reportWakeJob(path,data,'wakeMessage');
@@ -1881,19 +1900,49 @@ async function runWakeOperation(path,data){
   await loadWakeDevices();
  }
 }
+let wakeChangeWatch;
+function watchWakeDevices(){
+ if(wakeChangeWatch||currentTab!=='controllers'||!$('controllerWake').open||document.hidden)return;
+ const watch=new AbortController();
+ wakeChangeWatch=watch;
+ void (async()=>{
+  while(!watch.signal.aborted){
+   const {changed}=await api('/api/controller/wake/changes',undefined,false,watch.signal);
+   if(changed&&!watch.signal.aborted){
+    await new Promise(resolve=>setTimeout(resolve,300));
+    if(!watch.signal.aborted)await loadWakeDevices();
+   }
+  }
+ })().catch(()=>{}).finally(()=>{
+  if(wakeChangeWatch===watch)wakeChangeWatch=null;
+  if(watch.signal.aborted)watchWakeDevices();
+ });
+}
 $('controllerWake').ontoggle=()=>{
- if($('controllerWake').open&&currentTab==='controllers')run(loadWakeDevices);
+ if($('controllerWake').open&&currentTab==='controllers'){
+  run(loadWakeDevices);
+  watchWakeDevices();
+ }else wakeChangeWatch?.abort();
 };
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)wakeChangeWatch?.abort();
+ else if(currentTab==='controllers'&&$('controllerWake').open){
+  run(loadWakeDevices);
+  watchWakeDevices();
+ }
+});
 $('wakeRefresh').onclick=()=>run(loadWakeDevices);
 $('wakeInstallDependencies').onclick=()=>run(()=>runWakeOperation('/api/controller/wake/dependencies',{}));
 $('wakeDevices').onchange=event=>{
- const {wakeSession,wakeReconnect}=event.target.dataset;
- if(wakeSession||wakeReconnect){
+ const {wakeSession,wakeClassify}=event.target.dataset;
+ if(wakeClassify){
+  run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeClassify,action:'classify',name:event.target.value}));
+  return;
+ }
+ if(wakeSession){
   const enabled=event.target.checked;
   event.target.checked=!enabled;
-  if(wakeReconnect&&enabled&&!confirm('Use early Bluetooth reconnection to switch to Game Mode? The controller can also reconnect after another device wakes the PC.'))return;
-  run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeSession||wakeReconnect,
-   action:wakeReconnect?'reconnect':'session',enabled}));
+  run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeSession,action:'session',enabled}));
   return;
  }
  const id=event.target.dataset.wakeToggle;
@@ -1903,12 +1952,11 @@ $('wakeDevices').onchange=event=>{
  run(()=>runWakeOperation('/api/controller/wake',{id,action}));
 };
 $('wakeDevices').onclick=event=>{
- const {wakeRestore,wakeTest,wakeHub,wakePractice,wakeRename,name}=event.target.dataset;
+ const {wakeRestore,wakeTest,wakeHub,wakeRename,name}=event.target.dataset;
  if(wakeRename){
   const label=prompt('Controller name in BSM. Leave empty to restore the detected name.',name);
   if(label!==null)run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeRename,action:'rename',name:label}));
  }
- if(wakePractice)run(()=>runWakeOperation('/api/controller/wake/device',{id:wakePractice,action:'practice'}));
  if(wakeRestore)run(()=>runWakeOperation('/api/controller/wake',{id:wakeRestore,action:'restore'}));
  if(wakeTest)run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeTest,action:'test'}));
  if(wakeHub)enableSharedWake(wakeHub);

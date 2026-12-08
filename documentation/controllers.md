@@ -13,7 +13,7 @@ In Game Mode, use **Decky → View Mappings** to consult shortcuts or **Open Map
 
 ## Wake-on-Controller
 
-In the desktop Manager, open **Controllers** and expand **Wake-on-Controller**. Pair a Bluetooth controller or connect its USB cable or receiver. Use **Refresh Devices** after pairing, reconnecting or moving a receiver. For each device, the panel shows its available wake control and any verification result. Use **Enable wake** where available and complete any authorization prompt in Konsole.
+In the desktop Manager, open **Controllers** and expand **Wake-on-Controller**. Pair a Bluetooth controller or connect its USB cable or receiver. The list updates when Linux reports hotplug events while the panel is open. Use **Refresh Devices** after changing the pairing or moving a receiver if the list has not updated. For each device, the panel shows its available wake control and any verification result. Use **Enable wake** where available and complete any authorization prompt in Konsole. The device's hardware wake setting is separate from the Manager's **Wake on Controller** switch.
 
 Wake-on-Controller can let a button press, controller power-on or reconnection wake a suspended PC. The trigger depends on the controller, adapter, firmware and current sleep mode. Installation keeps the host wake policy in effect. The controller reader is required for verification and Game Mode switching.
 
@@ -44,28 +44,28 @@ Some 2.4 GHz receivers, such as the GameSir Nova Lite receiver, change their USB
 
 ### Switch to Game Mode after waking with a controller
 
-The optional **Switch to Game Mode on Controller Wake** setting is off by default. It requires the controller reader, the **Desktop / Game Mode Switch** component and kernel wake reporting. Once enabled, use **Game Mode after wake** on each listed controller or receiver to choose which ones may switch sessions. A switch can close open desktop programs and discard unsaved work.
+The optional **Wake on Controller** setting is off by default. It requires the controller reader, the **Desktop / Game Mode Switch** component and kernel wake reporting. Once enabled, use **Game Mode after wake** on each listed controller or receiver to choose which ones may switch sessions. A switch can close open desktop programs and discard unsaved work.
 
-The reader observes logind’s suspend and resume events. During preparation it briefly holds logind’s standard delay so it can record wake evidence before userspace sleeps. It checks the kernel wake interrupt and Bluetooth Management events when available. It can also compare device event counters from before and after suspend. For Bluetooth, it correlates the adapter event with a paired gamepad connection using a short event window. A shared IRQ or a controller reconnect alone is insufficient. Conflicting sources and unsupported hardware leave the session unchanged. Some kernels restrict access to Bluetooth wake events. Shared receivers may also leave the source unknown. In these cases the current session stays active. The Wake-on-Controller panel shows the last decision, how a device was identified, the Plasma lock state when available and whether Bazzite accepted a session-switch request. Run `journalctl --user -u bazzite-controller-gamepads.service` for details.
+The controller reader captures the state before logind suspends the PC. It checks kernel wake IRQs, USB device and hub counters, and Bluetooth wake reports and paired connections first. If those checks leave the cause uncertain, the reader watches for physical gamepad button activity for about six seconds after resume. This covers wired USB, Bluetooth and receivers with a physical joystick input. A receiver staying connected, a gamepad reconnecting or axis jitter alone is insufficient. A known competing wake, conflicting controllers or insufficient evidence leaves the session unchanged. Depending on the controller, you may need to press a button again shortly after resume if the power-on button was consumed by the device.
+
+The panel distinguishes a verified wake from an inference. It shows the last decision, the classification and whether Bazzite accepted the session switch. For details, read the journal for the user service `bazzite-controller-gamepads.service`.
 
 With Plasma locked, the Manager requests Game Mode only through the supported Bazzite session switch. The desktop lock stays in place. If that path is unavailable or your login setup requires authentication, the ordinary sign-in flow still applies. [Bazzite's session switch](https://github.com/ublue-os/bazzite/blob/main/system_files/deck/shared/usr/bin/return-to-gamemode) · [BlueZ wake events](https://github.com/bluez/bluez/wiki/MGMT#controller-resume)
 
 ### Verify on real hardware
 
-1. Enable the available wake setting and select **Refresh Devices**. With the controller connected, select **Verify wake** on its row. Leave **Switch to Game Mode on Controller Wake** off to test wake alone. To test the session switch too, turn it on and check **Game Mode after wake** for the selected controller.
+1. Enable the available wake setting and select **Refresh Devices**. With the controller connected, select **Verify wake** on its row. Leave **Wake on Controller** off to test wake alone. To test the session switch too, turn it on and check **Game Mode after wake** for the selected controller.
 2. Save your work and make sure you can resume with the PC's power button. For a controller power-on test, turn off the controller before suspending the PC from the desktop. Leave its USB receiver connected.
 3. Wait until it is suspended. Try turning on the controller, pressing a button or reconnecting it. Use the power button if the PC stays asleep.
 4. Select **Refresh Devices** after resuming. The controller's row shows the wake result and whether the Manager requested or confirmed Game Mode. Repeat with the connection and suspend mode you plan to use.
 
 Some PCs keep the Bluetooth adapter or USB receiver powered during suspend and cut power to it after shutdown. Wake-on-Controller configures suspend wake. Power-on from shutdown and wake from hibernation are outside this feature. Automated tests use simulated devices and never change the PC's power state.
 
-### Early Bluetooth reconnection
+### Device classification
 
-If a Bluetooth controller wakes your PC but **Verify wake** cannot identify it, enable **Game Mode on early reconnect** on its row. Keep **Switch to Game Mode on Controller Wake** and **Game Mode after wake** enabled. On resume from suspend, the Manager accepts a single paired, wake-enabled controller whose gamepad input reappears within four seconds. Known or competing wake evidence takes priority. A connection made later while the PC is awake is ignored.
+**Recognized Controllers**, **Unclassified Devices** and **Generic Devices** group the relevant devices. The Manager uses BlueZ class and appearance, USB interface and driver information, and Linux joystick inputs. Open **Classification** on a row to choose **Controller**, **Generic Device** or **Unclassified**. Choose **Automatic** to remove the override. Only controllers can contribute evidence for Game Mode. A manual classification does not change BlueZ, udev or the hardware wake policy.
 
-Use **Practice wake** for an optional rehearsal. Suspend the PC and wake it with the selected controller alone. Refresh the list after resume. Practice reports the observed early reconnection or verified wake and keeps the current desktop session. The reconnect option works without a practice run.
-
-A controller can reconnect early after another device wakes the PC. Enable this fallback only for controllers you want to use to start Game Mode in that situation. The row shows **Last early reconnection** separately from **Last verified wake**.
+A USB receiver may be present while all its controllers are off. Classify the receiver as **Controller** if its identity is uncertain and it belongs to a gamepad. A shared receiver still needs controller-specific evidence when its USB wake report could describe another input function. If the receiver exposes only keyboard or mouse events, those events do not count as gamepad activity. Overrides are stored across updates. Bluetooth uses the paired device identity. USB uses the device and physical port, including the serial where available. Devices without a unique serial on a different port or in a different USB mode may appear separately.
 
 Choose **Rename** to give a detected controller a name in BSM. Clear the name to restore the detected label. The name belongs to the Manager and leaves the Bluetooth pairing, hardware identity and mapping unchanged.
 

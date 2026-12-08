@@ -11,8 +11,9 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
-from wake_on_controller import PermissionNeeded, command, load_json, read_text, save_text
+from wake_on_controller import PermissionNeeded, command, load_json, read_text, save_text, locked_directory
 
 NMCLI = '/usr/bin/nmcli'
 WOL = '802-3-ethernet.wake-on-lan'
@@ -167,7 +168,7 @@ def inventory(home, host=None):
             diagnostics.append(f'{profile.interface}: {exc}')
             continue
         adapters.append({'id': uuid, 'interface': profile.interface, 'mac': profile.mac,
-                         'state': profile_status(mode), 'canEnable': bool(host.ethtool) and not magic_configured(mode),
+                         'state': profile_status(mode), 'canEnable': bool(host.ethtool),
                          'canRestore': uuid in saved})
     for uuid in saved.keys() - active.keys():
         item = saved[uuid]
@@ -176,23 +177,45 @@ def inventory(home, host=None):
     return {'adapters': adapters, 'diagnostics': diagnostics}
 
 
-def public_inventory(host=None):
+def verified_file(home):
+    return state_file(home).with_name('wake-on-lan-observed.json')
+
+
+def save_observation(home, profile, mode, flags):
+    with locked_directory(state_file(home).parent):
+        observations = load_json(verified_file(home), {})
+        observations[profile.uuid] = {'interface':profile.interface,'mac':profile.mac,'mode':mode,
+                                      'supported':'g' in flags[0],'enabled':'g' in flags[1],'checked':int(time.time())}
+        save_text(verified_file(home),json.dumps(observations),0o600)
+
+
+def public_inventory(host=None, *, home=None):
     """Read live Ethernet wake status without elevation or disclosing profile IDs."""
     host = host or Host()
     try:
         profiles = host.profiles()
     except ERRORS:
         return {'observed':False,'adapters':[]}
+    history = load_json(verified_file(home or Path.home()), {})
     adapters = []
     for profile in sorted(profiles.values(),key=lambda entry:entry.interface):
-        supported = enabled = None
+        try:
+            mode = host.mode(profile.uuid)
+        except ERRORS:
+            mode = None
+        row = {'interface':profile.interface,'mac':profile.mac,'supported':None,'enabled':None,
+               'profileMagic':magic_configured(mode) if mode is not None else None,'source':'unverified'}
         try:
             flags, current = ethernet_flags(command(host.ethtool,profile.interface)) if host.ethtool else ('','')
             if flags:
-                supported, enabled = 'g' in flags, 'g' in current
+                row.update(supported='g' in flags,enabled='g' in current,source='driver')
         except ERRORS:
             pass
-        adapters.append({'interface':profile.interface,'mac':profile.mac,'supported':supported,'enabled':enabled})
+        old = history.get(profile.uuid,{})
+        if (row['source'] == 'unverified' and mode is not None and
+                (old.get('interface'),old.get('mac'),old.get('mode')) == (profile.interface,profile.mac,mode)):
+            row.update(supported=old['supported'],enabled=old['enabled'],source='saved',checked=old['checked'])
+        adapters.append(row)
     return {'observed':True,'adapters':adapters}
 
 
@@ -206,13 +229,17 @@ def enable(home, host, uuid):
     previous = data.get(uuid)
     supported, current = host.device_flags(profile)
     if 'g' not in supported:
+        save_observation(home,profile,mode,(supported,current))
         raise ValueError('This Ethernet adapter does not support Magic Packet wake.')
     if magic_configured(mode):
         if 'g' in current:
+            save_observation(home,profile,mode,(supported,current))
             return 'Magic Packet wake is enabled on this Ethernet connection.'
         host.apply_mode(profile, mode)
-        if 'g' not in host.device_flags(profile)[1]:
+        verified = host.device_flags(profile)
+        if 'g' not in verified[1]:
             raise ValueError('The network driver did not enable Magic Packet wake.')
+        save_observation(home,profile,mode,verified)
         return 'Applied the saved Wake-on-LAN setting to this Ethernet connection.'
     if 's' in current:
         raise ValueError('An existing SecureOn policy protects this adapter. Configure its wake settings in NetworkManager.')
@@ -221,7 +248,8 @@ def enable(home, host, uuid):
     try:
         host.set_mode(uuid, 'magic')
         host.apply_mode(profile, 'magic')
-        if 'g' not in host.device_flags(profile)[1]:
+        verified = host.device_flags(profile)
+        if 'g' not in verified[1]:
             raise ValueError('The network driver did not enable Magic Packet wake.')
     except ERRORS as exc:
         # Keep the prior setting available if NetworkManager saved the profile
@@ -235,6 +263,7 @@ def enable(home, host, uuid):
             raise
         return ('Magic Packet is saved in the Ethernet profile. '
                 f'The driver setting could not be verified. {exc}')
+    save_observation(home,profile,'magic',verified)
     return 'Magic Packet wake is enabled on this Ethernet connection and saved in its profile.'
 
 
@@ -258,6 +287,7 @@ def restore(home, host, uuid):
                     host.apply_mode(profile, record['mode'])
                     if host.device_flags(profile)[1] != record['flags']:
                         host.restore_flags(profile, record['flags'])
+                save_observation(home,profile,record['mode'],host.device_flags(profile))
         else:
             message = 'The profile was changed outside the Manager. Its current Wake-on-LAN setting was kept.'
     else:

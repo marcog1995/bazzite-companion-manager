@@ -57,6 +57,9 @@ class Plugin:
             input=payload, text=True, capture_output=True, timeout=25,
             cwd=details.pw_dir, env=env, **identity,
         )
+        for line in proc.stderr.splitlines():
+            if line.startswith('Decky '):
+                decky.logger.info(line[:300])
         if len(proc.stdout) > MAX_STDOUT:
             raise ValueError('Response exceeds limit')
         try:

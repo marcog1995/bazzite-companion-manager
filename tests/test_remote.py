@@ -484,24 +484,53 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(access.connection('https'),local)
         self.assertTrue(native.is_file())
 
-    def test_reconfigure_only_replaces_the_owned_tailnet_route(self):
+    def test_reconfigure_signs_out_and_preserves_local_connections(self):
         manager, access = self.manager, self.access
-        tailscale = importlib.import_module('remote_tailscale')
+        ts = importlib.import_module('remote_tailscale')
         old = {'mode':'tailscale','enabled':True,'tailscaleOwned':True,
                'endpoint':'https://pc.fixture.ts.net:8443','bind':'100.100.10.2'}
         local = {**self.config,'mode':'https'}
-        candidate = {**old,'bind':'100.100.10.9'}
+        candidate = {**old,'endpoint':'https://new.changed.ts.net:8443','bind':'100.100.10.9'}
+        candidate['origin'] = candidate['endpoint']
+        candidate['app'] = candidate['endpoint']+'/'
         access.save_connections({'https':local,'tailscale':old})
         self.status.return_value = 'active'
         with patch.object(access,'addon_installed',return_value=True), \
-                patch.object(tailscale,'remove',return_value=True) as remove, \
-                patch.object(tailscale,'configuration',side_effect=[(candidate,True),(old,True)]) as setup, \
-                patch.object(manager,'verify_remote_https',side_effect=ValueError('Fixture proxy failed')):
-            with self.assertRaisesRegex(ValueError,'Fixture proxy failed'):
-                manager.apply_tailscale_connection(reconfigure=True)
-        self.assertEqual([entry.args[0] for entry in remove.call_args_list],[old,candidate])
-        self.assertEqual([entry.args[0] for entry in setup.call_args_list],[old,old])
-        self.assertEqual(access.connections(),{'https':local,'tailscale':old})
+                patch.object(ts.shutil,'which',return_value='/usr/bin/tailscale'), \
+                patch.object(ts,'status',return_value={'state':'Running','nodeDomain':'pc.fixture.ts.net'}), \
+                patch.object(ts,'remove',return_value=True) as remove, \
+                patch.object(ts,'configuration',return_value=(candidate,True)) as setup, \
+                patch.object(ts,'enable_service') as login, patch.object(ts,'enable_https'), \
+                patch.object(ts,'open',create=True) as tty, \
+                patch.object(ts.subprocess,'run',return_value=SimpleNamespace(returncode=0)) as run, \
+                patch.object(manager,'verify_remote_https'):
+            manager.configure_tailscale(reconfigure=True)
+        remove.assert_called_once_with(old,interactive=True)
+        setup.assert_called_once_with({**old,'enabled':False},interactive=True)
+        login.assert_called_once_with(sign_in=True)
+        self.assertEqual(run.call_args.args[0],['sudo','tailscale','logout'])
+        tty.assert_called_once_with('/dev/tty','w')
+        self.assertEqual(access.connections(),{'https':local,'tailscale':candidate})
+
+    def test_tailscale_logout_failure_keeps_local_routes_and_skips_sign_in(self):
+        manager, access = self.manager,self.access
+        ts = importlib.import_module('remote_tailscale')
+        old = {'mode':'tailscale','enabled':True,'tailscaleOwned':True,
+               'endpoint':'https://pc.fixture.ts.net:8443','bind':'100.100.10.2'}
+        local = {**self.config,'mode':'https'}
+        access.save_connections({'https':local,'tailscale':old})
+        self.status.return_value = 'active'
+        with patch.object(access,'addon_installed',return_value=True), \
+                patch.object(ts.shutil,'which',return_value='/usr/bin/tailscale'), \
+                patch.object(ts,'status',return_value={'state':'Running','nodeDomain':'pc.fixture.ts.net'}), \
+                patch.object(ts,'remove') as remove, patch.object(ts,'enable_service') as login, \
+                patch.object(ts,'open',create=True), \
+                patch.object(ts.subprocess,'run',return_value=SimpleNamespace(returncode=1)):
+            with self.assertRaisesRegex(ValueError,'Could not sign out'):
+                manager.configure_tailscale(reconfigure=True)
+        remove.assert_called_once_with(old,interactive=True)
+        login.assert_not_called()
+        self.assertEqual(access.connections(),{'https':local,'tailscale':{**old,'enabled':False}})
 
     def test_tailscale_prelogin_null_fields_and_missing_prerequisites(self):
         ts = importlib.import_module('remote_tailscale')
@@ -600,7 +629,7 @@ class RemoteTests(unittest.TestCase):
             ts.enable_service()
             ts.enable_service()
             self.assertEqual([call.args[0] for call in run.call_args_list],
-                             [['ujust','tailscale','enable'],['sudo','tailscale','login']])
+                             [['ujust','tailscale','enable'],['sudo','tailscale','login','--timeout=2m']])
             terminal.assert_called_once_with('/dev/tty','w')
 
     def test_legacy_tailnet_migrates_to_serve_on_the_same_origin(self):
@@ -1434,9 +1463,14 @@ class RemoteTests(unittest.TestCase):
         root = Path.home()/'sys'
         udev = Path.home()/'udev'
         udev.mkdir()
-        def node(name,vendor,product,number,age,*,virtual=False):
+        def node(name,vendor,product,number,age,*,virtual=False,bluetooth=False):
             path = root/'devices'/('virtual' if virtual else 'usb')/str(number)
+            if bluetooth:
+                path = root/'devices/virtual/misc/uhid'/str(number)
             (path/'id').mkdir(parents=True)
+            if bluetooth:
+                (path/'id/bustype').write_text('0005')
+                (path/'uniq').write_text('02:00:00:00:00:01')
             (path/'name').write_text(name)
             (path/'id/vendor').write_text(vendor)
             (path/'id/product').write_text(product)
@@ -1446,7 +1480,7 @@ class RemoteTests(unittest.TestCase):
             (udev/f'c13:{number}').write_text(f'I:{age}\n')
             return path
         xbox = node('Xbox Controller','045e','0300',7,200)
-        sony = node('DualSense Controller','054c','0ce6',8,100)
+        sony = node('DualSense Controller','054c','0ce6',8,100,bluetooth=True)
         mirror = node('Xbox Controller','28de','11ff',9,1,virtual=True)
         nodes = [xbox,sony,mirror]
         host = SimpleNamespace(sysfs=root,gamepad_inputs=lambda: nodes)

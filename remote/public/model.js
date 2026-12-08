@@ -181,15 +181,18 @@ export function quickAccess(values) {
 }
 
 export function searchActions(groups, query, scopes) {
-  if (!scopes.includes('control')) return [];
   const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   if (!tokens.length) return [];
-  return groups.flatMap(group => group.entries.flatMap(action => {
-    if (!action.runnable || action.installed === false || (action.custom && !scopes.includes('custom'))) return [];
-    const text = [action.name, action.description, group.title, group.id, action.shortCommand]
+  const matches = groups.flatMap(group => group.entries.flatMap(action => {
+    const alias = action.shortCommand;
+    if (!alias || action.installed === false || (action.custom && !scopes.includes('custom'))) return [];
+    if (action.clipboard ? !scopes.includes('clipboard') : !action.runnable || !scopes.includes('control')) return [];
+    const text = [alias, action.name, action.description, action.component, group.title, group.id]
       .filter(Boolean).join(' ').toLowerCase();
-    return tokens.every(token => text.includes(token)) ? [{action,category:group.title}] : [];
-  })).slice(0,40);
+    return tokens.every(token => text.includes(token)) ? [{action,category:group.title,group:group.id}] : [];
+  }));
+  const shown = new Set(matches.filter(item => item.group !== 'aliases').map(item => item.action.shortCommand));
+  return matches.filter(item => item.group !== 'aliases' || !shown.has(item.action.shortCommand));
 }
 
 export function backupPreferences(values) {

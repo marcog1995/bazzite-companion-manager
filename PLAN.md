@@ -4,7 +4,7 @@
 >
 > **Integration baseline:** Alberto's `experimental` at `31251ca` and the local 1.6.8 checkpoint `519631d`.
 >
-> **Current milestone:** 1.9.1 Experimental Integration. Product integration and reproducible test coverage are in place. Live hardware and network acceptance remains open.
+> **Current milestone:** 1.10.0 Experimental Integration. Product integration and reproducible test coverage are in place. Live hardware and network acceptance remains open.
 
 ---
 
@@ -55,11 +55,12 @@ The local baseline `d188c74` and Alberto's baseline `3e5571f` have identical Git
 
 ## Ethernet and Controller Wake
 
-- [x] Keep Alberto’s Ethernet MAC, copy, enable and restore panel in the Manager. Show read-only physical adapter status and MAC addresses to approved Remote devices, with separately labeled saved observations. Configure the active NetworkManager Ethernet profile and check `ethtool` support. Keep the original flags for restoration on selective removal, component reset or full uninstall.
+- [x] Keep Alberto’s Ethernet MAC, copy, enable and restore panel in the Manager. Show read-only physical adapter status and MAC addresses to approved Remote devices, with separately labeled saved observations. Configure the active NetworkManager Ethernet profile and check `ethtool` support. Label driver readbacks saved by the Manager when an unprivileged Web API query cannot verify the live driver. Report the profile setting separately. Keep the original flags for restoration on selective removal, component reset or full uninstall.
 - [x] Keep Wake-on-Controller independent, including USB and Bluetooth diagnostics and the per-device Game Mode option.
-- [x] Add per-controller display names and an optional Bluetooth reconnection fallback for Game Mode. Accept one newly enumerated paired Bluetooth gamepad in a four-second resume window. Retain kernel and adapter attribution priority and record fallback matches separately.
-- [x] Add an optional practice pass through the same bounded detector without switching sessions. Cover late and competing reconnects, known unrelated IRQs, an incomplete suspend and alias persistence in fixtures.
-- [ ] Verify the new reconnect fallback on the physical DualShock 4, including a separate wake initiated by another device.
+- [x] Keep per-device names and use one automatic wake decision across Bluetooth, wired USB and wireless receivers. Prefer strong evidence and allow a bounded fallback based on activity from one physical gamepad. A reconnect alone cannot trigger the switch.
+- [x] Store manual Controller, Generic Device and Unclassified overrides separately from hardware settings. Exclude generic functions and virtual devices from controller evidence. The open Manager panel refreshes on kernel device events.
+- [x] Confirm from the previous live journal that the DualShock 4 triggered the switch through the Bluetooth adapter counter and paired controller connection. An earlier reconnect without hardware evidence left Plasma active.
+- [ ] Verify the new unified decision on physical DualShock 4, Steam, Xbox, generic pads and receiver devices. Check mouse, keyboard, power and Ethernet wakes with a pad reconnecting. Some systems cannot expose definitive wake-source evidence.
 - [ ] Verify real Magic Packet wake with compatible adapter and firmware and verify rollback after a profile or hardware change. Recheck controller wake on supported hardware.
 
 ## Remote Desktop Streaming
@@ -73,15 +74,15 @@ The local baseline `d188c74` and Alberto's baseline `3e5571f` have identical Git
 
 ## Manager and Web App Refinements
 
-- [x] Put verified per-connection status in Overview and BSM Remote. Keep one operation log in the native page shell. Observe active jobs, retain their output during navigation and filter credential-like values.
+- [x] Put verified per-connection status in Overview and BSM Remote. Keep one dismissible operation log in the native page shell. A manually hidden log stays hidden for that operation while its output updates.
 - [x] Separate ordinary uninstall from Complete Cleanup. Preserve settings, certificates, paired devices and copied actions on ordinary uninstall. Use the existing ownership ledger and verify Manager unit shutdown during Complete Cleanup. Retain recovery records after a failed restore. Keep unverified external dependencies and DNS records.
 - [x] Track supported DNS provider IPv4 changes and preserve existing records changed outside BSM. Keep DuckDNS subdomains, imported external certificate originals and unrelated Tailscale routes under their owners.
 - [x] Reuse valid Lego certificates, use renew for an existing ACME lineage, and persist the retry time reported by Let’s Encrypt. Install missing certificate support through Set up HTTPS. Keep production credentials and data out of development fixtures.
-- [x] Enable Stop streaming services when either managed transient unit is active. Stop capture before layout and audio recovery. Reconfigure only the owned Tailscale Serve route and preserve the other access methods.
+- [x] Enable Stop streaming services when either managed transient unit is active. Stop capture before layout and audio recovery. Reconfigure Tailscale after explicit sign-out confirmation. Remove only the owned Serve route, start sign-in again and preserve both local access methods.
 - [x] Start the pairing panel empty. Generate a matched QR, pairing link and one-time code on request. Use the native camera or external QR reader on Local HTTP and retain the integrated scanner on secure HTTPS.
-- [x] Render the video using one contained rectangle. Pan the local view through Move View, scope the pointer drag to the client and restore keyboard-related offsets on dismissal. Keep Statistics inside the visible safe area and retain the movable Tools tab.
-- [x] Persist optional and ordered Quick Access links with the existing Remote PC preferences and backups. Keep Favorites independent. Search the existing action catalog by name, alias, category or description and use the registered execution path.
-- [x] Choose the initial Decky mapping family from installed Steam HID and evdev readers. Use the oldest available udev initialization timestamp and a stable family fallback. Keep Preferred Controller and open editor drafts independent.
+- [x] Render the video using one contained rectangle. Pan the local view through Move View, scope the pointer drag to the client and restore keyboard-related offsets on dismissal. Keep Statistics inside the visible safe area and retain the movable Tools gear.
+- [x] Persist optional and ordered Quick Access links with the existing Remote PC preferences and backups. Keep Favorites independent. Search the existing action catalog by name, alias, category or description from the main bar. Include authorized Clipboard aliases and use the existing Clipboard UI for text input. Keep the PC picker in Settings and provide local-only Clipboard Clear.
+- [x] Choose the initial Decky mapping family from installed Steam HID and evdev readers. Use the oldest available udev initialization timestamp and a stable family fallback. Distinguish physical Bluetooth UHID from Steam Input mirrors. Keep Preferred Controller and open editor drafts independent.
 - [ ] Verify first-install and cleanup with an authorized production DNS profile, an external tailnet client, physical controllers in Game Mode, and mobile keyboard and pointer behavior on installed PWAs.
 
 ## Installer, Dependencies & Verification
@@ -95,6 +96,8 @@ The local baseline `d188c74` and Alberto's baseline `3e5571f` have identical Git
 - [x] Run 20 layout apply and restore cycles in an isolated two-output KWin Wayland compositor with real KScreen calls. Confirm the whole original output state and journal cleanup after each cycle. This test uses virtual outputs and exercises the display backend independently from capture.
 - [x] Pass 146 Python tests, 15 JavaScriptCore tests and both WebKitGTK smoke suites for 1.9.0. Use isolated paths and simulated command results for dependency and service removal, DNS recovery, rate limiting, Decky hotplug order and uninstall retries. Exercise HTTPS scanner capture and image import with a local fixture certificate, and verify HTTP external pairing links without the integrated scanner.
 - [x] Repeat live Sunshine audio and video playback through Local HTTP, fixture Local HTTPS and installed Tailscale Serve on the Bazzite host. Use a temporary X11 session, Brave, a synthetic audio source and the pinned bridge. Verify the input data channel opens and that disabling Local HTTP preserves Tailscale playback.
+- [x] Pass 151 Python tests, 16 JavaScriptCore tests and both WebKitGTK smoke suites for 1.10.0. Exercise confirmed wake, resume inference, missing and competing evidence, controller classification, an official Tailscale logout and login sequence with simulated commands, driver readback with restricted permissions, Clipboard search and clearing, and dismissal of an active operation log.
+- [ ] Verify 1.10.0 on physical controllers and Decky in Game Mode, reconnect with a different Tailscale account, send an actual Magic Packet and repeat viewer checks in mobile Safari and installed PWAs. The earlier live wake logs and current read-only Ethernet profile check do not exercise the new build on physical wake hardware.
 - [ ] Complete real-device and network acceptance before considering promotion. The current isolated runs used Tailscale 1.106.4 and did not update the existing Manager installation. The physical or isolated checks listed in the product guides apply to the releases in which they ran.
 
 ## Live Collaboration Status Log
@@ -111,6 +114,7 @@ The local baseline `d188c74` and Alberto's baseline `3e5571f` have identical Git
 | Experimental integration | Mugo and AlbiB97 | `bdda81a` and follow-ups | Joined both histories and verified the merged architecture with fixtures and browser smoke tests. |
 | Independent connections | Experimental Integration 1.8.0 | `74112d0` | Brought the three access methods into one shared runtime and exercised all three with isolated browser streaming. Real-device acceptance remains open. |
 | Manager and Remote refinements | Experimental Integration 1.9.0 | This milestone | Added owned-resource cleanup, connection controls, Decky detection, local view panning and dashboard preferences. Mobile and Game Mode acceptance remains open. |
+| Controller wake and Remote fixes | Experimental Integration 1.10.0 | This milestone | Unified controller detection, added device classification, fixed Bluetooth Decky discovery and refined Tailscale setup, Ethernet wake reporting and Remote controls. Physical acceptance remains open. |
 
 ## Promotion to Stable Checklist
 

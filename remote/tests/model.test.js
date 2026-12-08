@@ -228,13 +228,23 @@ test('keeps Quick Access ordering and hidden links independently from Favorites'
 test('searches actions by alias, category, description and permission', () => {
   const groups = [{id:'audio',title:'Playback',entries:[
     {id:'play',name:'Resume music',description:'Toggle media',shortCommand:'bsm playnow',runnable:true},
-    {id:'custom',name:'Resume custom music',custom:true,runnable:true},
-    {id:'disabled',name:'Resume unused',installed:false,runnable:true},
+    {id:'custom',name:'Resume custom music',custom:true,shortCommand:'ResumeCustom',runnable:true},
+    {id:'disabled',name:'Resume unused',installed:false,shortCommand:'Unused',runnable:true},
   ]}];
   assert.deepEqual(searchActions(groups,'playback playnow',['control']).map(entry=>entry.action.id),['play']);
   assert.deepEqual(searchActions(groups,'toggle',['control']).map(entry=>entry.action.id),['play']);
   assert.deepEqual(searchActions(groups,'resume',['control','custom']).map(entry=>entry.action.id),['play','custom']);
   assert.deepEqual(searchActions(groups,'playback',['configuration']),[]);
+});
+
+test('searches Clipboard aliases with Clipboard permission and omits actions without an alias', () => {
+  const groups = [{id:'clipboard',title:'Clipboard',entries:[
+    {id:'read',name:'Read PC Clipboard',shortCommand:'ClipRead',clipboard:'read',runnable:false},
+    {id:'no-alias',name:'Send text',clipboard:'insert'},
+  ]}];
+  assert.deepEqual(searchActions(groups,'clipread',['clipboard']).map(item=>item.action.id),['read']);
+  assert.deepEqual(searchActions(groups,'clipboard',['control']),[]);
+  assert.deepEqual(searchActions(groups,'send',['clipboard']),[]);
 });
 
 test('bounds panning for portrait, super ultrawide and keyboard-covered viewports', () => {
