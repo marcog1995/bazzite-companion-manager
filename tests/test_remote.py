@@ -35,10 +35,11 @@ class RemoteTests(unittest.TestCase):
         archive = build_pyz(current_version(), directory)
         payload = directory / 'payload'
         release_manager.extract_payload(archive, payload)
+        cls.payload = payload
         sys.path.insert(0, str(payload))
         cls.addClassCleanup(sys.path.remove, str(payload))
         cls.backend = importlib.import_module('remote_server')
-        cls.manager = cls.backend.bsm
+        cls.manager = cls.backend.bcm
         cls.access = cls.backend.access
         cls.acme = cls.backend.remote_acme
         cls.sync = cls.backend.sync
@@ -54,20 +55,21 @@ class RemoteTests(unittest.TestCase):
         stack = self.enterContext(ExitStack())
         home = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         stack.enter_context(patch.object(Path, 'home', return_value=home))
-        metadata = home/'.local/share/bazzite-shortcuts-manager/backend/release.json'
+        metadata = home/'.local/share/bazzite-companion-manager/backend/release.json'
         metadata.parent.mkdir(parents=True)
-        metadata.write_text(json.dumps({'version':'1.8.0'}), encoding='utf-8')
+        metadata.write_text(json.dumps({'app_id': release_manager.APP_ID, 'format':2,
+                                        'channel':release_manager.CHANNEL,'version':current_version()}),encoding='utf-8')
         self.backend_metadata = metadata
         cfg = home / 'settings'
         cfg.mkdir()
         bin_dir = home / 'bin'
         bin_dir.mkdir()
-        bsm, access, sync = self.manager, self.access, self.sync
+        bcm, access, sync = self.manager, self.access, self.sync
         for obj, values in (
-            (bsm, {'HOME': home, 'CONF': cfg, 'UNIVERSAL_CONF': cfg/'controllers', 'BIN': bin_dir,
+            (bcm, {'HOME': home, 'CONF': cfg, 'UNIVERSAL_CONF': cfg/'controllers', 'BIN': bin_dir,
                    'CUSTOM_BIN': home/'actions', 'PREFERRED_CONTROLLER_FILE': cfg/'preferences.json'}),
-            (bsm.ALIASES, {'CONF': cfg, 'BIN': bin_dir, 'MANIFEST': cfg/'ssh-aliases.json',
-                           'PREFERENCES': cfg/'action-aliases.json', 'DISPATCHER': bin_dir/'bsm-action'}),
+            (bcm.ALIASES, {'CONF': cfg, 'BIN': bin_dir, 'MANIFEST': cfg/'ssh-aliases.json',
+                           'PREFERENCES': cfg/'action-aliases.json', 'DISPATCHER': bin_dir/'bcm-action'}),
             (access, {'ROOT': cfg, 'SETTINGS': cfg/'remote-settings.json', 'DEVICES': cfg/'remote-devices.json',
                       'INVITE': cfg/'remote-invite.json'}),
             (sync, {'JOURNAL': cfg/'remote-transaction.json', 'BACKUP': cfg/'remote-last-backup.json',
@@ -75,14 +77,14 @@ class RemoteTests(unittest.TestCase):
         ):
             for key, value in values.items():
                 stack.enter_context(patch.object(obj, key, value))
-        self.runtime = stack.enter_context(patch.object(bsm.release_manager, 'runtime_dir', return_value=home))
-        self.status = stack.enter_context(patch.object(bsm, '_fresh_status', return_value='inactive'))
-        self.detector = stack.enter_context(patch.object(bsm, 'detect_displays', return_value={'displays': []}))
+        self.runtime = stack.enter_context(patch.object(bcm.release_manager, 'runtime_dir', return_value=home))
+        self.status = stack.enter_context(patch.object(bcm, '_fresh_status', return_value='inactive'))
+        self.detector = stack.enter_context(patch.object(bcm, 'detect_displays', return_value={'displays': []}))
         self.config = {'enabled': True, 'endpoint':'https://pc.example.test:8766',
                        'app':'https://app.example.test/', 'origin':'https://app.example.test',
                        'bind':'127.0.0.1', 'certificate':str(self.certificate), 'key':str(self.key),
                        'name':'Test PC'}
-        access.write(access.SETTINGS, self.config)
+        access.save_connections({'https':self.config})
 
     def start_https(self):
         # Exercise TLS and HTTP parsing without opening a listening socket.
@@ -92,7 +94,7 @@ class RemoteTests(unittest.TestCase):
         return 8766
 
     def send(self, port, route, body=None, *, auth='', origin='https://app.example.test', **headers):
-        values = {'Host': f'pc.example.test:{port}', 'X-BSM-Remote':'1'}
+        values = {'Host': f'pc.example.test:{port}', 'X-BCM-Remote':'1'}
         if origin is not None:
             values['Origin'] = origin
         if auth:
@@ -102,7 +104,7 @@ class RemoteTests(unittest.TestCase):
             values.update({'Content-Type':'application/json','Content-Length':len(payload)})
         values.update(headers)
         method = values.pop('method', 'GET' if body is None else 'POST')
-        raw = f'{method} /remote/v1/{route} HTTP/1.1\r\n'
+        raw = f'{method} /bcm/v1/{route} HTTP/1.1\r\n'
         raw += ''.join(f'{key}: {value}\r\n' for key, value in values.items()) + '\r\n'
         client_in, client_out, server_in, server_out = (ssl.MemoryBIO() for _ in range(4))
         client = ssl.create_default_context(cafile=str(self.certificate)).wrap_bio(
@@ -152,11 +154,11 @@ class RemoteTests(unittest.TestCase):
             self.assertGreater(len(code['qr']), 20)
         self.assertEqual(self.send(port,'status',auth=auth,origin='https://other.example.test')[0],403)
         self.assertEqual(self.send(port,'status',auth=auth,Host='other.example.test')[0],403)
-        self.assertEqual(self.send(port,'status',auth=auth,**{'X-BSM-Remote':'0'})[0],403)
+        self.assertEqual(self.send(port,'status',auth=auth,**{'X-BCM-Remote':'0'})[0],403)
         self.assertEqual(self.send(port,'status')[0],401)
         self.assertEqual(self.send(port,'clipboard',{'operation':'read'},auth=auth)[0],403)
         self.assertEqual(self.send(port,'status',method='OPTIONS',**{'Access-Control-Request-Method':'GET',
-                         'Access-Control-Request-Headers':'authorization, x-bsm-remote'})[0],204)
+                         'Access-Control-Request-Headers':'authorization, x-bcm-remote'})[0],204)
         result, status, headers = self.send(port,'status',auth=auth)
         self.assertEqual((result,status['protocol']), (200,1))
         self.assertEqual(headers['Cache-Control'],'no-store')
@@ -224,9 +226,9 @@ class RemoteTests(unittest.TestCase):
     def test_overview_reports_shared_backend_and_disabled_connections(self):
         with patch.object(self.access,'addon_installed',return_value=True), \
              patch.object(self.manager,'_fresh_status',return_value='active'):
-            self.assertEqual(self.manager.interface_states(),{'bsm-remote':'Running'})
-            self.access.write(self.access.SETTINGS,{**self.config,'enabled':False})
-            self.assertEqual(self.manager.interface_states(),{'bsm-remote':'Disabled'})
+            self.assertEqual(self.manager.interface_states(),{'bcm-remote':'Running'})
+            self.access.save_connections({'https':{**self.config,'enabled':False}})
+            self.assertEqual(self.manager.interface_states(),{'bcm-remote':'Disabled'})
 
     def test_listener_can_retry_when_the_lan_address_is_unavailable_at_startup(self):
         access = self.access
@@ -252,12 +254,12 @@ class RemoteTests(unittest.TestCase):
         network = {'interface':'fixture','address':'127.0.0.1','prefix':24}
         with patch.object(access,'HTTP_PORT',port), patch.object(access,'same_lan',return_value=True):
             config = access.http_config(network)
-            access.write(access.SETTINGS,config)
+            access.save_connections({access.mode(config):config})
             code = access.invite({'streaming':True})['code']
             local = config['origin']
 
             def check(server, method, route, payload=None, auth=None, origin=local, extra=None):
-                headers = {'Host':local.split('//')[1],'Origin':origin,'X-BSM-Remote':'1'}
+                headers = {'Host':local.split('//')[1],'Origin':origin,'X-BCM-Remote':'1'}
                 headers.update(extra or {})
                 if auth:
                     headers['Authorization'] = auth
@@ -276,25 +278,25 @@ class RemoteTests(unittest.TestCase):
 
             server = serve()
             try:
-                status, result, _ = check(server,'POST','/remote/v1/pair',{'code':code,'deviceName':'Browser'})
+                status, result, _ = check(server,'POST','/bcm/v1/pair',{'code':code,'deviceName':'Browser'})
                 self.assertEqual(status,200,result)
                 auth = 'Bearer '+result['device']+'.'+result['token']
-                self.assertEqual(check(server,'GET','/remote/v1/status',auth=secure_device)[0],401)
-                self.assertEqual(check(server,'GET','/remote/v1/status',auth=auth,origin='http://elsewhere.test')[0],403)
+                self.assertEqual(check(server,'GET','/bcm/v1/status',auth=secure_device)[0],401)
+                self.assertEqual(check(server,'GET','/bcm/v1/status',auth=auth,origin='http://elsewhere.test')[0],403)
                 self.assertEqual(check(server,'GET','/api/state',auth=auth)[0],404)
-                self.assertEqual(check(server,'GET','/desktop/stream.html',auth=auth)[0],403)
+                self.assertEqual(check(server,'GET','/bcm-desktop/stream.html',auth=auth)[0],403)
                 lease = 'a'*43
                 with patch.object(server.desktop,'begin',return_value=({'lease':'id'},lease)) as begin:
-                    route = '/remote/v1/desktop-start'
+                    route = '/bcm/v1/desktop-start'
                     self.assertEqual(check(server,'POST',route,{},secure_device)[0],401)
                     self.assertEqual(check(server,'POST',route,{},auth,origin='http://elsewhere.test')[0],403)
                     begin.assert_not_called()
                     status, result, cookie = check(server,'POST',route,{},auth)
                     self.assertEqual(status,200)
-                    self.assertEqual(cookie,f'bsmDesktopHttp={lease}; Path=/desktop/; HttpOnly; SameSite=Strict')
+                    self.assertEqual(cookie,f'bcmDesktopHttp={lease}; Path=/bcm-desktop/; HttpOnly; SameSite=Strict')
                 with patch.object(server.desktop,'forward',return_value=(200,{},'application/json',{})) as forward:
-                    route = '/desktop/stream.html'
-                    check(server,'GET',route,extra={'Cookie':'bsmDesktop='+lease})
+                    route = '/bcm-desktop/stream.html'
+                    check(server,'GET',route,extra={'Cookie':'bcmDesktop='+lease})
                     self.assertIsNone(forward.call_args.args[0])
                     self.assertEqual(check(server,'GET',route,extra={'Cookie':cookie.split(';')[0]})[0],200)
                     self.assertEqual(forward.call_args.args[0],lease)
@@ -308,16 +310,16 @@ class RemoteTests(unittest.TestCase):
                 server.server_close()
             server = serve()
             try:
-                status,result,_ = check(server,'GET','/remote/v1/status',auth=auth)
+                status,result,_ = check(server,'GET','/bcm/v1/status',auth=auth)
                 self.assertEqual((status,result['mode']),(200,'http'))
                 access.revoke(auth.removeprefix('Bearer ').split('.')[0])
-                self.assertEqual(check(server,'GET','/remote/v1/status',auth=auth)[0],401)
+                self.assertEqual(check(server,'GET','/bcm/v1/status',auth=auth)[0],401)
             finally:
                 server.shutdown()
                 server.server_close()
 
     def _device(self, config):
-        self.access.write(self.access.SETTINGS,config)
+        self.access.save_connections({self.access.mode(config):config})
         invitation = self.access.invite({})
         device = self.access.redeem(invitation['code'],'Fixture')
         return device, 'Bearer '+device['device']+'.'+device['token']
@@ -341,7 +343,7 @@ class RemoteTests(unittest.TestCase):
         }
         def request(kind, route, body=None, auth=None):
             origin = configs[kind]['origin']
-            headers = {'Host':origin.split('//')[1],'Origin':origin,'X-BSM-Remote':'1'}
+            headers = {'Host':origin.split('//')[1],'Origin':origin,'X-BCM-Remote':'1'}
             if kind == 'tailscale':
                 headers.update({'X-Forwarded-Proto':'https','X-Forwarded-For':'100.100.1.2'})
             if auth:
@@ -372,29 +374,29 @@ class RemoteTests(unittest.TestCase):
                         self.assertIs(server.session_lock,runtime.application.session_lock)
                         if kind in previous:
                             self.assertIs(server,previous[kind])
-                        self.assertEqual(request(kind,'/.well-known/bsm-remote')[0],204)
+                        self.assertEqual(request(kind,'/.well-known/bcm-remote')[0],204)
                     for kind in set(configs)-enabled:
                         with self.assertRaises(ConnectionRefusedError):
-                            request(kind,'/.well-known/bsm-remote')
+                            request(kind,'/.well-known/bcm-remote')
                     if combination == 7:
                         code = access.invite({'connection':'https'})['code']
-                        pair = '/remote/v1/pair'
+                        pair = '/bcm/v1/pair'
                         body = {'code':code,'deviceName':'Secure fixture'}
                         self.assertEqual(request('http',pair,body)[0],403)
                         self.assertEqual(request('tailscale',pair,body)[0],403)
                         status, device = request('https',pair,body)
                         self.assertEqual(status,200)
                         auth = f"Bearer {device['device']}.{device['token']}"
-                        self.assertEqual(request('https','/remote/v1/status',auth=auth)[0],200)
-                        self.assertEqual(request('tailscale','/remote/v1/status',auth=auth)[0],200)
-                        self.assertEqual(request('http','/remote/v1/status',auth=auth)[0],401)
+                        self.assertEqual(request('https','/bcm/v1/status',auth=auth)[0],200)
+                        self.assertEqual(request('tailscale','/bcm/v1/status',auth=auth)[0],200)
+                        self.assertEqual(request('http','/bcm/v1/status',auth=auth)[0],401)
                         self.assertEqual(request('https',pair,body)[0],403)
                         access.revoke(device['device'])
-                        self.assertEqual(request('tailscale','/remote/v1/status',auth=auth)[0],401)
+                        self.assertEqual(request('tailscale','/bcm/v1/status',auth=auth)[0],401)
         finally:
             runtime.close()
 
-    def test_tailnet_proxy_still_requires_bsm_authorization(self):
+    def test_tailnet_proxy_still_requires_bcm_authorization(self):
         access = self.access
         url = 'https://pc.fixture.ts.net:8443'
         config = {**self.config,'mode':'tailscale','endpoint':url,'origin':url,'app':url+'/',
@@ -408,10 +410,10 @@ class RemoteTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.02},daemon=True)
         thread.start()
         try:
-            headers = {'Host':'pc.fixture.ts.net:8443','X-BSM-Remote':'1','X-Forwarded-For':'100.100.1.2'}
+            headers = {'Host':'pc.fixture.ts.net:8443','X-BCM-Remote':'1','X-Forwarded-For':'100.100.1.2'}
             def status(extra):
                 with closing(HTTPConnection('127.0.0.1',port,timeout=3)) as connection:
-                    connection.request('GET','/remote/v1/status',headers={**headers,**extra})
+                    connection.request('GET','/bcm/v1/status',headers={**headers,**extra})
                     reply = connection.getresponse()
                     reply.read()
                     return reply.status
@@ -449,9 +451,9 @@ class RemoteTests(unittest.TestCase):
                 ts.remove(config)
             command.assert_not_called()
 
-    def test_unupdated_backend_keeps_legacy_connection_settings(self):
+    def test_unrecognized_backend_keeps_saved_connections(self):
         access, manager = self.access, self.manager
-        self.backend_metadata.write_text(json.dumps({'version':'1.7.2'}), encoding='utf-8')
+        self.backend_metadata.write_text(json.dumps({'app_id':'org.example.OtherManager','format':2,'channel':'stable','version':'1.0.0'}), encoding='utf-8')
         original = access.SETTINGS.read_bytes()
         with patch.object(access,'addon_installed',return_value=True):
             with self.assertRaisesRegex(ValueError,'Update the installed Manager'):
@@ -459,19 +461,16 @@ class RemoteTests(unittest.TestCase):
             self.assertFalse(manager.connection_statuses()['compatible'])
         self.assertEqual(access.SETTINGS.read_bytes(),original)
 
-    def test_failed_serve_migration_preserves_native_certificate_and_other_connections(self):
+    def test_failed_serve_setup_preserves_saved_connections(self):
         access, manager = self.access, self.manager
         ts = importlib.import_module('remote_tailscale')
         domain = 'pc.fixture.ts.net'
-        native = access.ROOT/'remote-tailscale'/domain/'server.pem'
-        native.parent.mkdir(parents=True)
-        native.write_bytes(self.certificate.read_bytes())
         endpoint = f'https://{domain}:8766'
-        legacy = {**self.config,'mode':'tailscale','endpoint':endpoint,'app':endpoint+'/',
-                  'origin':endpoint,'certificate':str(native),'key':str(native)}
-        candidate = {key:value for key,value in legacy.items() if key not in ('certificate','key')}
+        previous = {'mode':'tailscale','enabled':False,'endpoint':endpoint,'app':endpoint+'/',
+                    'origin':endpoint,'bind':'100.100.10.2'}
+        candidate = {**previous,'enabled':True}
         local = {**self.config,'mode':'https'}
-        access.save_connections({'https':local,'tailscale':legacy})
+        access.save_connections({'https':local,'tailscale':previous})
         self.status.return_value = 'active'
         with patch.object(access,'addon_installed',return_value=True), \
                 patch.object(ts,'configuration',return_value=(candidate,True)), \
@@ -480,9 +479,8 @@ class RemoteTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Fixture TLS failure'):
                 manager.apply_tailscale_connection()
         remove.assert_called_once_with(candidate,interactive=False)
-        self.assertEqual(access.connection('tailscale'),legacy)
+        self.assertEqual(access.connection('tailscale'),previous)
         self.assertEqual(access.connection('https'),local)
-        self.assertTrue(native.is_file())
 
     def test_reconfigure_signs_out_and_preserves_local_connections(self):
         manager, access = self.manager, self.access
@@ -584,7 +582,7 @@ class RemoteTests(unittest.TestCase):
         def launch(args, **options):
             self.assertEqual(args[:2],['tailscale','serve'])
             self.assertRegex(args[2],r'^--https=\d+$')
-            self.assertEqual(args[3],'text:BSM Remote is preparing HTTPS.')
+            self.assertEqual(args[3],'text:BCM Remote is preparing HTTPS.')
             code = ('import time; print("https://login.tailscale.com.invalid/redirect",flush=True); '
                     f'print({approved!r},flush=True); time.sleep(60)')
             child = start_process([sys.executable,'-c',code],**options)
@@ -632,74 +630,23 @@ class RemoteTests(unittest.TestCase):
                              [['ujust','tailscale','enable'],['sudo','tailscale','login','--timeout=2m']])
             terminal.assert_called_once_with('/dev/tty','w')
 
-    def test_legacy_tailnet_migrates_to_serve_on_the_same_origin(self):
+    def test_saved_tailnet_reuses_its_serve_origin(self):
         ts = importlib.import_module('remote_tailscale')
         info = {'ready':True,'domain':'pc.fixture.ts.net','address':'100.100.1.1'}
         port = 8766
         key = f"{info['domain']}:{port}"
         owned = {'TCP':{str(port):{'HTTPS':True}},'Web':{key:{'Handlers':{'/':{'Proxy':ts.TARGET}}}}}
-        previous = {'mode':'tailscale','tlsProvider':'tailscale','name':'Saved PC','endpoint':'https://'+key}
+        previous = {'mode':'tailscale','name':'Saved PC','endpoint':'https://'+key}
         with patch.object(ts,'status',return_value=info), \
                 patch.object(ts,'local_tailscale_address',return_value=info['address']), \
                 patch.object(ts,'_serve_status',side_effect=[{},owned]), patch.object(ts,'_serve') as serve:
             config,created = ts.configuration(previous,interactive=True)
         self.assertTrue(created)
-        self.assertFalse(self.access.direct_tailscale(config))
         self.assertEqual(self.access.listener(config),('127.0.0.1',self.access.TAIL_PROXY_PORT))
         self.assertEqual(config['endpoint'],previous['endpoint'])
         self.assertEqual(config['name'],'Saved PC')
         self.assertNotIn('certificate',config)
         serve.assert_called_once_with('--bg',f'--https={port}','--yes',ts.TARGET,interactive=True)
-
-    def test_direct_tailscale_restricts_host_origin_token_and_stream_peer(self):
-        ts = importlib.import_module('remote_tailscale')
-        access = self.access
-        url = 'https://pc.fixture.ts.net:8766'
-        config = {**self.config,'mode':'tailscale','tlsProvider':'tailscale','endpoint':url,
-                  'origin':url,'app':url+'/', 'bind':'100.100.1.1'}
-        _, auth = self._device(config)
-        with patch.object(ts,'local_tailscale_address') as owned, \
-                patch.object(access,'listener',return_value=('127.0.0.1',0)), \
-                patch.object(access,'tail_ipv4',side_effect=lambda address: address == '127.0.0.1'):
-            server = self.backend.RemoteServer(config)
-            self.addCleanup(server.server_close)
-            thread = threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.02},daemon=True)
-            thread.start()
-            self.addCleanup(thread.join)
-            self.addCleanup(server.shutdown)
-            owned.assert_called_once_with(config['bind'])
-            headers = {'Host':'pc.fixture.ts.net:8766','X-BSM-Remote':'1'}
-            def status(extra):
-                with closing(HTTPSConnection('127.0.0.1',server.server_port,context=ssl._create_unverified_context(),timeout=3)) as connection:
-                    connection.request('GET','/remote/v1/status',headers={**headers,**extra})
-                    reply = connection.getresponse()
-                    reply.read()
-                    return reply.status
-            self.assertEqual(status({}),401)
-            self.assertEqual(status({'Authorization':auth}),200)
-            self.assertEqual(status({'Authorization':auth,'Origin':'https://wrong.test'}),403)
-            handler = object.__new__(self.backend.RemoteHandler)
-            handler.server = server
-            handler.client_address = ('100.100.1.2',12345)
-            self.assertEqual(handler.media_peer(),'100.100.1.2')
-            server.shutdown()
-            thread.join()
-
-    def test_migrate_experimental_http_origin_and_revoke_unscoped_legacy_tokens(self):
-        access = self.access
-        endpoint = 'http://192.168.10.2:8766'
-        original = {'enabled':True,'transport':'http','name':'Old PC','endpoint':endpoint,'bind':'192.168.10.2'}
-        legacy = {'name':'Old Tablet','digest':access.digest('a'*43),'scopes':['configuration']}
-        access.write(access.DEVICES,{'a'*32:legacy,'b'*32:{**legacy,'realm':'http'}})
-        with patch.object(access,'network_for',return_value={'interface':'en-test','address':'192.168.10.2','prefix':24}):
-            upgraded = access.upgrade_config(original)
-        self.assertEqual(upgraded['endpoint'],endpoint)
-        self.assertEqual(upgraded['mode'],'http')
-        self.assertEqual(upgraded['name'],'Old PC')
-        self.assertEqual(list(access.devices()),['b'*32])
-        self.assertTrue(access.authorize('Bearer '+('b'*32)+'.'+('a'*43),mode='http'))
-        with self.assertRaises(PermissionError):
-            access.authorize('Bearer '+('b'*32)+'.'+('a'*43),mode='https')
 
     def test_dns_rebinding_diagnosis_and_public_resolver_fallback(self):
         acme = self.acme
@@ -716,13 +663,14 @@ class RemoteTests(unittest.TestCase):
                 patch.object(dns,'publish') as publish, \
                 patch.object(dns,'public_ipv4_records',return_value={address}), \
                 self.assertRaisesRegex(acme.SetupError,'rebinding protection'):
-            acme.publish_lan_address('duckdns',name,address,'test-token')
+            acme._publish_address('duckdns',name,address,'test-token')
+            acme._check_published_address(name,address)
         publish.assert_called_once_with('duckdns',name,address,'test-token')
 
     def test_tailscale_probe_checks_the_page_after_the_tls_handshake(self):
         config = {'mode':'tailscale','endpoint':'https://pc.fixture.ts.net:8443','bind':'100.100.1.1'}
         unavailable = b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n'
-        page = b'HTTP/1.1 204 No Content\r\nX-BSM-Connection: tailscale\r\nContent-Length: 0\r\n\r\n'
+        page = b'HTTP/1.1 204 No Content\r\nX-BCM-Connection: tailscale\r\nContent-Length: 0\r\n\r\n'
         with patch('socket.create_connection') as connect, patch('ssl.create_default_context') as tls, patch('time.sleep'):
             secure = tls.return_value.wrap_socket.return_value.__enter__.return_value
             secure.makefile.side_effect = [BytesIO(unavailable),BytesIO(page)]
@@ -754,7 +702,7 @@ class RemoteTests(unittest.TestCase):
         manager = self.manager
         decky = importlib.import_module('decky_installer')
         with (patch.object(manager,'installed_components',return_value={
-                part:part in ('ssh','displays','bsm-remote','remote-desktop') for part in manager.COMPONENTS}),
+                part:part in ('ssh','displays','bcm-remote','remote-desktop') for part in manager.COMPONENTS}),
               patch.object(manager,'installed_universal',return_value=True),
               patch.object(decky,'installed_loader',return_value=False),
               patch.object(manager,'install_start',return_value={'jobToken':'test'}) as install):
@@ -762,15 +710,15 @@ class RemoteTests(unittest.TestCase):
         parts,choice,confirmed = install.call_args.args
         self.assertIn('keyboard',parts)
         self.assertNotIn('decky',parts)
-        self.assertNotIn('bsm-remote',parts)
+        self.assertNotIn('bcm-remote',parts)
         self.assertNotIn('ssh',parts)
         self.assertEqual((choice,confirmed),('none',True))
 
     def test_clipboard_reads_and_sends_through_active_session(self):
         manager = self.manager
-        bin_dir = manager.HOME/'.local/share/bazzite-shortcuts-manager/bin'
+        bin_dir = manager.HOME/'.local/share/bazzite-companion-manager/bin'
         bin_dir.mkdir(parents=True)
-        toolkit = manager.BASE/'Bazzite-Toolkit/bin'
+        toolkit = manager.BASE/'BCM-Toolkit/bin'
         command = bin_dir/'clipboard-ssh'
         command.write_bytes((toolkit/'clipboard-ssh').read_bytes())
         command.chmod(0o700)
@@ -778,27 +726,27 @@ class RemoteTests(unittest.TestCase):
         injected = manager.HOME/'injected'
         keys = manager.HOME/'keypresses'
         env = dict(os.environ, HOME=str(manager.HOME), PATH=f"{bin_dir}:{os.environ['PATH']}",
-                   BSM_FIXTURE_MODE='plasma', BSM_FIXTURE_SELECTION=str(clipboard), BSM_FIXTURE_INPUT=str(injected),
-                   BSM_FIXTURE_KEYS=str(keys))
+                   BCM_FIXTURE_MODE='plasma', BCM_FIXTURE_SELECTION=str(clipboard), BCM_FIXTURE_INPUT=str(injected),
+                   BCM_FIXTURE_KEYS=str(keys))
         bridge = bin_dir/'clipboard_bridge.py'
         bridge.write_text(
             "import os, runpy\n"
             f"main = runpy.run_path({str(toolkit/'clipboard_bridge.py')!r})['main']\n"
-            "main.__globals__.update(mode=lambda: os.environ['BSM_FIXTURE_MODE'], "
+            "main.__globals__.update(mode=lambda: os.environ['BCM_FIXTURE_MODE'], "
             "session_environment=lambda: dict(os.environ), plasma_wayland=lambda env=None: 'fixture')\n"
             "main()\n")
         for binary, code in {
-            'wl-copy':'cat > "$BSM_FIXTURE_SELECTION"',
-            'wl-paste':'cat "$BSM_FIXTURE_SELECTION"',
+            'wl-copy':'cat > "$BCM_FIXTURE_SELECTION"',
+            'wl-paste':'cat "$BCM_FIXTURE_SELECTION"',
             'ydotool':'''
-                test "${BSM_FIXTURE_FAIL:-0}" != 1 || exit 1
+                test "${BCM_FIXTURE_FAIL:-0}" != 1 || exit 1
                 if test "$1" = type; then
                     test "$2:$3" = --file:-
-                    cat > "$BSM_FIXTURE_INPUT"
+                    cat > "$BCM_FIXTURE_INPUT"
                 else
-                    printf '%s\n' "$*" >> "$BSM_FIXTURE_KEYS"
+                    printf '%s\n' "$*" >> "$BCM_FIXTURE_KEYS"
                     if test "$*" = "key 29:1 47:1 47:0 29:0"; then
-                        cat "$BSM_FIXTURE_SELECTION" > "$BSM_FIXTURE_INPUT"
+                        cat "$BCM_FIXTURE_SELECTION" > "$BCM_FIXTURE_INPUT"
                     fi
                 fi
             ''',
@@ -826,7 +774,7 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual((code,reply['text'],headers['Cache-Control']), (200,'Read from PC ✓\nmore','no-store'))
             value = 'Über \n--copy $HOME & "quoted" 😀'
             for mode in ('plasma','game'):
-                env['BSM_FIXTURE_MODE'] = mode
+                env['BCM_FIXTURE_MODE'] = mode
                 real_run([str(command)], input=value.encode(), env=env, check=True, capture_output=True)
                 self.assertEqual(injected.read_bytes(), value.encode())
                 injected.unlink()
@@ -838,7 +786,7 @@ class RemoteTests(unittest.TestCase):
                 self.backend.clipboard({'operation':'insert','text':literal},plain=True)
                 self.assertEqual(injected.read_bytes(),literal.encode())
             self.assertEqual(self.send(port,'clipboard',{'operation':'insert','text':''},auth=auth)[0],422)
-            env['BSM_FIXTURE_MODE']='plasma'
+            env['BCM_FIXTURE_MODE']='plasma'
             keys.write_text('')
             literal = 'Été 42\n😀'
             edits = [{'erase':2,'text':literal},{'key':'Enter'},{'key':'Delete'}]
@@ -851,7 +799,7 @@ class RemoteTests(unittest.TestCase):
                 with self.assertRaises(self.backend.ClipboardError):
                     self.backend.clipboard({'operation':'live-edits','edits':[{'text':'should not be typed'},invalid]},plain=True)
                 self.assertEqual(keys.read_text().splitlines(),expected)
-            env.update(BSM_FIXTURE_MODE='plasma', BSM_FIXTURE_FAIL='1')
+            env.update(BCM_FIXTURE_MODE='plasma', BCM_FIXTURE_FAIL='1')
             injected.unlink()
             status, result, _ = self.send(port,'clipboard',{'operation':'insert','text':'fixture'},auth=auth)
             self.assertEqual(status,422)
@@ -859,14 +807,14 @@ class RemoteTests(unittest.TestCase):
             self.assertFalse(injected.exists())
 
     def test_live_and_saved_audio_output_selection(self):
-        bsm = self.manager
+        bcm = self.manager
         target = {'sink_name':'fixture_sink','label':'Fixture output'}
         item = {'id':'fixture_sink','label':'Fixture output','available':True,'target':target}
         port = self.start_https()
         auth, _ = self.pair(port, control=True)
         edit_only, _ = self.pair(port)
-        with patch.object(bsm.DISPLAY_AUDIO,'inventory',return_value={'outputs':[item]}), \
-             patch.object(bsm.DISPLAY_AUDIO,'_activate_candidate',return_value={'message':'Switched'}) as activate:
+        with patch.object(bcm.DISPLAY_AUDIO,'inventory',return_value={'outputs':[item]}), \
+             patch.object(bcm.DISPLAY_AUDIO,'_activate_candidate',return_value={'message':'Switched'}) as activate:
             self.assertEqual(self.send(port,'audio-outputs',auth=edit_only)[:2],(200,{'outputs':[item]}))
             self.assertEqual(self.send(port,'select-audio-output',{'id':item['id']},auth=edit_only)[0],403)
             self.assertEqual(self.send(port,'select-audio-output',{'id':'gone'},auth=auth)[0],422)
@@ -888,13 +836,13 @@ class RemoteTests(unittest.TestCase):
                                                     'configuration':config},auth=edit_only)
         self.assertEqual(code,200,reply)
         self.assertEqual(self.send(port,'snapshot',auth=auth)[1]['configuration']['displays'][label],profile)
-        with patch.object(bsm,'script_check',return_value={'code':0,'output':'fixture'}) as run:
+        with patch.object(bcm,'script_check',return_value={'code':0,'output':'fixture'}) as run:
             self.assertEqual(self.send(port,'apply-display',{'name':label,'confirmed':True,'profile':profile},auth=auth)[0],422)
-            (bsm.BIN/'display-profiles').touch()
+            (bcm.BIN/'display-profiles').touch()
             self.assertEqual(self.send(port,'apply-display',{'name':label,'confirmed':True,'profile':{}},auth=auth)[0],422)
             run.assert_not_called()
             self.assertEqual(self.send(port,'apply-display',{'name':label,'confirmed':True,'profile':profile},auth=auth)[0],200)
-            run.assert_called_once_with([str(bsm.BIN/'display-profiles'),'apply',label],20)
+            run.assert_called_once_with([str(bcm.BIN/'display-profiles'),'apply',label],20)
 
     def test_direct_display_switch_is_scoped_verified_and_restores_on_error(self):
         backend = self.manager.display_backend()
@@ -1001,7 +949,7 @@ class RemoteTests(unittest.TestCase):
     def test_same_origin_and_recovery_before_next_snapshot(self):
         self.config['app'] = self.config['endpoint'] + '/'
         self.config['origin'] = self.config['endpoint']
-        self.access.write(self.access.SETTINGS,self.config)
+        self.access.save_connections({'https':self.config})
         port = self.start_https()
         invite = self.access.invite({})
         pair = {'code':invite['code'],'deviceName':'Same Origin'}
@@ -1071,23 +1019,23 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(len(hints), 2)
 
         saved = self.config | {'staticDirectory': ''}
-        access.write(access.SETTINGS, saved | {'mac':'AA:BB:CC:DD:EE:FF'})
+        access.save_connections({'https':saved})
         with patch.object(access, 'setup_defaults') as detect:
             response = access.public_settings(lan_ip='192.168.10.15')
         detect.assert_not_called()
         self.assertEqual(response['connections']['https'], saved)
-        bundled = Path(access.__file__).parent/'BSM-Remote'
+        bundled = self.payload/'BCM-Remote'
         with patch.object(access,'import_addon_tls',return_value={}):
             access.install_addon(bundled)
-        self.assertEqual(access.read(access.SETTINGS,{}),saved)
+        self.assertEqual(access.connection('https'),saved)
 
     def test_desktop_setup_guide_is_in_the_packaged_docs(self):
         guide = self.manager.open_document('remote')['text']
-        self.assertIn('Install BSM Remote and enable access', guide)
+        self.assertIn('Install BCM Remote and enable access', guide)
         self.assertIn('Tailscale HTTPS', guide)
         self.assertIn('Let’s Encrypt limits and renewals', guide)
         self.assertIn('Search Actions', guide)
-        bundle = Path(self.access.__file__).parent/'BSM-Remote'
+        bundle = self.payload/'BCM-Remote'
         self.assertEqual((bundle/'guide.txt').read_text(encoding='utf-8'),guide)
 
     def test_bundled_component_imports_local_tls_and_preserves_original(self):
@@ -1100,10 +1048,10 @@ class RemoteTests(unittest.TestCase):
         original_chain.write_bytes(self.certificate.read_bytes())
         original_key.write_bytes(self.key.read_bytes())
         original_key.chmod(0o600)
-        bundled = Path(access.__file__).parent / 'BSM-Remote'
+        bundled = self.payload/'BCM-Remote'
         core = runpy.run_path(str(self.manager.CORE_INSTALLER))
-        self.assertEqual(self.manager.plan_install(['bsm-remote'],'none'), (['bsm-remote'],'none'))
-        self.assertEqual(core['expand']({'bsm-remote'}), ['bsm-remote'])
+        self.assertEqual(self.manager.plan_install(['bcm-remote'],'none'), (['bcm-remote'],'none'))
+        self.assertEqual(core['expand']({'bcm-remote'}), ['bcm-remote'])
         with patch.object(access, 'LETS_ENCRYPT_LIVE', live):
             self.assertTrue(access.install_addon(bundled))
         self.assertTrue(access.addon_installed())
@@ -1114,37 +1062,24 @@ class RemoteTests(unittest.TestCase):
         self.assertTrue(original_chain.is_file() and original_key.is_file())
         self.assertFalse(access.SETTINGS.exists())
 
-    def test_legacy_web_service_migrates_and_keeps_https_configurations(self):
+    def test_clean_remote_service_preserves_connected_configuration_on_update(self):
         manager, access = self.manager, self.access
-        core = runpy.run_path(str(manager.CORE_INSTALLER))
-        setup = core['setup_remote_service']
+        setup = runpy.run_path(str(manager.CORE_INSTALLER))['setup_remote_service']
         home = Path.home()
-        app = home/'installed-payload'
-        backend = app/'backend'
-        backend.mkdir(parents=True)
-        for name in ('lan_server.py','lan_auth.py','mobile.html'):
-            (backend/name).touch()
-        legacy = manager.release_manager.lan_http_marker(home)
-        legacy.parent.mkdir(parents=True)
-        legacy.write_text('installed')
-        credentials = access.ROOT/'lan-credentials.json'
-        credentials.touch()
         access.SETTINGS.unlink()
         network = {'address':'192.168.10.2','interface':'fixture','prefix':24}
-        with patch.dict(setup.__globals__,{'APP':app,'HOME':home,'CONF':access.ROOT,'run':lambda *_:None}), \
+        with patch.dict(setup.__globals__,{'HOME':home,'run':lambda *_:None}), \
              patch.object(access,'network_for',return_value=network):
             setup()
             unit = home/'.config/systemd/user'/access.UNIT
             self.assertIn('remote_server.py',unit.read_text())
             self.assertTrue(importlib.import_module('selective_uninstall').unit_identity(unit))
-            self.assertEqual((access.connection('http')['mode'],access.connection('http')['endpoint']),
-                             ('http','http://192.168.10.2:8765'))
-            self.assertFalse(legacy.exists() or credentials.exists() or (backend/'lan_server.py').exists())
+            self.assertEqual(access.connection('http')['endpoint'],'http://192.168.10.2:8765')
+            self.assertFalse(access.connection('http')['enabled'])
+            self.assertFalse(access.DEVICES.exists())
             _, auth = self._device(self.config)
-            access.write(access.SETTINGS,{**self.config,'remoteOnly':False})
             setup()
             self.assertEqual(access.connection('https'),self.config)
-            self.assertFalse((access.ROOT/'remote-https-settings.json').exists())
             self.assertIn('configuration',access.authorize(auth)[1])
 
     def test_certificate_setup_checks_provider_and_local_address(self):
@@ -1221,7 +1156,7 @@ class RemoteTests(unittest.TestCase):
         unit = manager.HOME/'.config/systemd/user'/access.UNIT
         unit.parent.mkdir(parents=True)
         unit.touch()
-        access.write(access.SETTINGS,{'enabled':False,'name':'Saved PC name'})
+        access.save_connections({'https':{'enabled':False,'name':'Saved PC name'}})
         pem = manager.HOME/'issued.pem'
         pem.write_bytes(self.certificate.read_bytes()+self.key.read_bytes())
         pem.chmod(0o600)
@@ -1239,7 +1174,7 @@ class RemoteTests(unittest.TestCase):
         with patch.object(manager,'_REMOTE_SETUP',{}), patch.object(access,'DEFAULT_PORT',test_port), \
              patch.object(access,'private_ipv4',return_value=True), \
              patch.object(self.acme,'status',return_value={'available':True}), \
-             patch.object(self.acme,'local_address',return_value='127.0.0.1'), \
+             patch.object(self.acme,'resolve_address',return_value='127.0.0.1'), \
              patch.object(self.acme,'provision',return_value=pem) as issue, \
              patch.object(manager,'script_check',return_value={'code':0,'output':'disabled'}) as systemd, \
              patch.object(manager,'verify_remote_https') as verify:
@@ -1341,7 +1276,7 @@ class RemoteTests(unittest.TestCase):
             return subprocess.CompletedProcess(args,0,stdout='lego version v5.5.1 linux/amd64')
 
         def fake_issue(args, env, _directory, _progress):
-            self.assertEqual(args[1],'renew' if calls else 'run')
+            self.assertEqual(args[1],'run')
             self.assertIn(host,args)
             self.assertEqual(args[args.index('--http-timeout')+1],str(acme.HTTP_TIMEOUT))
             secret = Path(env['CF_DNS_API_TOKEN_FILE'])
@@ -1354,6 +1289,7 @@ class RemoteTests(unittest.TestCase):
             files.mkdir(exist_ok=True)
             (files/(host+'.crt')).write_bytes(cert.read_bytes())
             (files/(host+'.key')).write_bytes(key.read_bytes())
+            (files/(host+'.json')).write_text('{}')
 
         with patch.dict(os.environ,{'SSL_CERT_FILE':str(cert),'CF_DNS_API_TOKEN':'ignore-other-token'}), \
              patch.object(acme.shutil,'which',return_value='/bin/mock-lego'), \
@@ -1369,7 +1305,7 @@ class RemoteTests(unittest.TestCase):
 
         managed = {**self.config,'endpoint':f'https://{host}:8766',
                    'acmeProvider':'cloudflare','certificate':str(pem),'key':str(pem)}
-        access.write(access.SETTINGS,managed)
+        access.save_connections({'https':managed})
         old_pem = pem.read_bytes()
         subprocess.run(certificate_command,check=True,capture_output=True)
         with patch.dict(os.environ,{'SSL_CERT_FILE':str(cert)}), \
@@ -1381,11 +1317,11 @@ class RemoteTests(unittest.TestCase):
         self.assertNotEqual(pem.read_bytes(),old_pem)
         self.assertEqual(pem.read_bytes(),cert.read_bytes()+key.read_bytes())
 
-        bundled = Path(access.__file__).parent/'BSM-Remote'
+        bundled = self.payload/'BCM-Remote'
         with patch.object(access,'import_addon_tls') as manual:
             self.assertTrue(access.install_addon(bundled))
         manual.assert_not_called()
-        self.assertEqual(access.settings(),managed)
+        self.assertEqual(access.connection('https'),managed)
 
     def test_acme_progress_and_provider_error_never_expose_credential(self):
         acme = self.acme
@@ -1402,25 +1338,64 @@ class RemoteTests(unittest.TestCase):
 
     def test_acme_timeout_reports_the_dns_stage_and_releases_the_process(self):
         acme = self.acme
-        script = "import time; print('dns01: waiting for record propagation',flush=True); time.sleep(30)"
+        directory = Path.home()/'acme'
+        directory.mkdir()
+        script = ("import subprocess, sys, time; "
+                  "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+                  "open('pid','w').write(str(child.pid)); "
+                  "print('dns01: waiting for record propagation',flush=True); time.sleep(30)")
         with patch.object(acme,'REQUEST_TIMEOUT',.5), self.assertRaisesRegex(acme.SetupError,'did not propagate'):
-            acme._run_lego([sys.executable,'-c',script],dict(os.environ),Path.home(),None)
+            acme._run_lego([sys.executable,'-c',script],dict(os.environ),directory,None)
+        self.assertGreater(self.access.read(directory/'interrupted.json',{})['until'],time.time())
+        pid = (directory/'pid').read_text()
+        status = Path('/proc')/pid/'status'
+        for _ in range(50):
+            try:
+                if '\nState:\tZ' in status.read_text():
+                    break
+            except FileNotFoundError:
+                break
+            time.sleep(.02)
+        else:
+            self.fail('Certificate request left its child running')
+
+    def test_acme_phase_timeout_and_retry_after(self):
+        acme = self.acme
+        directory = Path.home()/'acme'
+        directory.mkdir()
+        command = [sys.executable,'-c',
+                   "import time; print('dns01: preparing to solve the challenge.',flush=True); time.sleep(30)"]
+        with patch.dict(acme.PHASE_TIMEOUTS,{acme.PUBLISHING:.2}), \
+                self.assertRaisesRegex(acme.SetupError,'DNS provider did not respond'):
+            acme._run_lego(command,dict(os.environ),directory,None)
+        with patch.object(acme,'_lego_supported',return_value=True), patch.object(acme,'_run_lego') as run:
+            with self.assertRaisesRegex(acme.SetupError,'interrupted certificate order'):
+                acme._lego_certificate('lego','duckdns','test.duckdns.org',directory,directory/'token')
+            run.assert_not_called()
+        command[-1] = "import sys; print('rateLimited\\nRetry-After: 500'); sys.exit(1)"
+        with self.assertRaisesRegex(acme.SetupError,'request limit'):
+            acme._run_lego(command,dict(os.environ),directory,None)
+        self.assertGreater(self.access.read(directory/'retry-after.json',{})['until'],time.time()+495)
+        command[-1] = "import sys; print('urn:ietf:params:acme:error:unauthorized'); sys.exit(1)"
+        with self.assertRaisesRegex(acme.SetupError,'could not verify the DNS'):
+            acme._run_lego(command,dict(os.environ),directory,None)
+
 
     def test_full_uninstall_removes_bundled_app_tls_copies_and_pairing_state(self):
         reset = importlib.import_module('reset_tool')
         home = Path.home()
-        user_config = home/'.config/bazzite-shortcuts-manager'
+        user_config = home/'.config/bazzite-companion-manager'
         data_dir = self.access.app_directory()
-        permanent = home/'.local/opt/bazzite-shortcuts-manager/Bazzite-Shortcuts-Manager.pyz'
-        unit = home/'.config/systemd/user/bazzite-shortcuts-lan.service'
+        permanent = home/'.local/opt/bazzite-companion-manager/Bazzite-Companion-Manager.pyz'
+        unit = home/'.config/systemd/user/bcm-remote.service'
         for path in (data_dir/'index.html',user_config/'remote-devices.json',
                      user_config/'remote-acme/cloudflare/pc.example.net/dns-token',
                      user_config/'lan-http-component',
                      user_config/'remote-tls/imported/privkey.pem',user_config/'remote-last-backup.json',
-                     home/'.cache/bazzite-shortcuts-manager/payload/web',unit,permanent):
+                     home/'.cache/bazzite-companion-manager/payload/web',unit,permanent):
             path.parent.mkdir(parents=True,exist_ok=True)
             path.touch()
-        unit.write_text('[Unit]\nDescription=Bazzite Shortcuts Manager - BSM Remote\n')
+        unit.write_text('[Unit]\nDescription=Bazzite Companion Manager - BCM Remote\n')
         with ZipFile(permanent, 'w') as archive:
             archive.writestr('release.json',json.dumps({'app_id':reset.APP_ID}))
         original = home/'untouched-original-key.pem'
@@ -1435,7 +1410,7 @@ class RemoteTests(unittest.TestCase):
                 self.assertEqual(reset.apply('complete',home,'example'),0)
         external.assert_not_called()
         command.assert_any_call('systemctl','--user','disable','--now',unit.name)
-        for path in (data_dir,user_config,permanent,unit,home/'.cache/bazzite-shortcuts-manager'):
+        for path in (data_dir,user_config,permanent,unit,home/'.cache/bazzite-companion-manager'):
             self.assertFalse(path.exists(),path)
         self.assertTrue(original.is_file())
         self.assertTrue(reset.host_dependencies.ledger_path(home).exists())
@@ -1443,8 +1418,8 @@ class RemoteTests(unittest.TestCase):
     def test_standard_uninstall_keeps_user_configuration_and_certificate(self):
         reset = importlib.import_module('reset_tool')
         home = Path.home()
-        config = home/'.config/bazzite-shortcuts-manager'
-        data = home/'.local/share/bazzite-shortcuts-manager'
+        config = home/'.config/bazzite-companion-manager'
+        data = home/'.local/share/bazzite-companion-manager'
         saved = (config/'remote-acme/certificate.pem',data/'actions/imported.sh')
         runtime = data/'remote-app/index.html'
         for path in (*saved,runtime):
@@ -1457,44 +1432,6 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(reset.apply('uninstall',home,'example'),0)
         self.assertTrue(all(path.is_file() for path in saved))
         self.assertFalse(runtime.exists())
-
-    def test_controller_choice_by_udev_age_ignores_virtual_hid_and_preserves_preferred(self):
-        manager = self.manager
-        root = Path.home()/'sys'
-        udev = Path.home()/'udev'
-        udev.mkdir()
-        def node(name,vendor,product,number,age,*,virtual=False,bluetooth=False):
-            path = root/'devices'/('virtual' if virtual else 'usb')/str(number)
-            if bluetooth:
-                path = root/'devices/virtual/misc/uhid'/str(number)
-            (path/'id').mkdir(parents=True)
-            if bluetooth:
-                (path/'id/bustype').write_text('0005')
-                (path/'uniq').write_text('02:00:00:00:00:01')
-            (path/'name').write_text(name)
-            (path/'id/vendor').write_text(vendor)
-            (path/'id/product').write_text(product)
-            event = path/f'event{number}'
-            event.mkdir()
-            (event/'dev').write_text(f'13:{number}')
-            (udev/f'c13:{number}').write_text(f'I:{age}\n')
-            return path
-        xbox = node('Xbox Controller','045e','0300',7,200)
-        sony = node('DualSense Controller','054c','0ce6',8,100,bluetooth=True)
-        mirror = node('Xbox Controller','28de','11ff',9,1,virtual=True)
-        nodes = [xbox,sony,mirror]
-        host = SimpleNamespace(sysfs=root,gamepad_inputs=lambda: nodes)
-        generic_reader = SRC_DIR/'bazzite-complete/bazzite-controller-shortcuts/src/bazzite-controller-gamepads.py'
-        with patch.object(manager,'controller_path',side_effect=lambda kind:
-                [None,None,None,root/'missing' if kind=='steam' else generic_reader]):
-            self.assertEqual(manager.connected_controller_kinds(host,udev),['dualsense','xbox'])
-            nodes.remove(sony)
-            self.assertEqual(manager.connected_controller_kinds(host,udev),['xbox'])
-            nodes.append(node('DualSense Controller','054c','0ce6',10,300))
-            self.assertEqual(manager.connected_controller_kinds(host,udev),['xbox','dualsense'])
-        with patch.object(manager,'connected_controller_kinds',return_value=[]), \
-             patch.object(manager,'preferred_controller',return_value='dualshock4'):
-            self.assertEqual(manager.initial_controller(),'dualshock4')
 
     def test_rate_limit_retry_after_and_certificate_reuse(self):
         acme = self.acme
@@ -1541,7 +1478,7 @@ class RemoteTests(unittest.TestCase):
     def test_external_failure_leaves_retry_ledger_but_removes_app_data(self):
         reset = importlib.import_module('reset_tool')
         home = Path.home()
-        data = home/'.local/share/bazzite-shortcuts-manager'
+        data = home/'.local/share/bazzite-companion-manager'
         data.mkdir(parents=True,exist_ok=True)
         reset.host_dependencies.write(home,{'packages':['lego']})
         with (patch.object(reset,'admin_removals',return_value=[]),

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Bazzite Shortcuts Manager</title>
+<title>Bazzite Companion Manager</title>
 <link rel="icon" type="image/png" href="/favicon.png">
 <style>
 :root{color-scheme:dark;font:87.5%/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;--bg:#10141c;--panel:#1a202b;--panel2:#222a37;--border:#333f4f;--fg:#f0f3fa;--muted:#a5afbf;--accent:#8bb8ff;--good:#72d4a4;--bad:#ffad97}
@@ -128,10 +128,10 @@
 #remoteQr{max-width:100%;height:auto;image-rendering:pixelated;background:#fff}
 </style></head>
 <body><div class="layout">
-<nav><div class="brand"><img src="/icon.png" alt="" width="48" height="48"><div><h1>Bazzite Shortcuts</h1><small>Controller &amp; System Shortcuts</small></div></div>
+<nav><div class="brand"><img src="/icon.png" alt="" width="48" height="48"><div><h1>Bazzite Companion</h1><small>Your all-in-one Bazzite companion.</small></div></div>
 <button class="active" data-tab="overview"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Overview</button>
 <button data-tab="install"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4"/><path d="M4 17v4h16v-4"/></svg> Install &amp; updates</button>
-<button data-tab="bsm-remote"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg> BSM Remote</button>
+<button data-tab="bcm-remote"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg> BCM Remote</button>
 <button data-tab="screens"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="19" height="14" rx="2"/><path d="M8 21h8m-4-3.5V21"/></svg> Displays</button>
 <button data-tab="controllers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8h10c2.5 0 4 2 4.5 6.5.3 2.3-1 4-3 3.5l-3.5-2H9l-3.5 2c-2 .5-3.3-1.2-3-3.5C3 10 4.5 8 7 8Z"/><path d="M7 11v5m-2.5-2.5h5m7.5-.5h.01m2 2h.01"/></svg> Controllers</button>
 <button data-tab="keyboard"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M5 8h.01M9 8h.01M13 8h.01M17 8h.01M5 11h.01M9 11h.01M13 11h.01M17 11h.01M6 15h12"/></svg> Keyboard shortcuts</button>
@@ -148,11 +148,11 @@
   <summary><span id="operationSummary">Operation log</span><button class="btn tiny" id="operationClose" type="button" aria-label="Close Operation Log" title="Close Operation Log">×</button></summary>
   <div class="command-body"><pre id="operationLog"></pre></div>
 </details>
-<section class="view visible" id="overview"><div class="topline"><div><h2>Shortcuts Manager</h2><p class="lead">Configure shortcuts for controllers, keyboard and SSH.</p></div><span class="chip" id="overviewMode">Local only · 127.0.0.1</span></div>
+<section class="view visible" id="overview"><div class="topline"><div><h2>Bazzite Companion Manager</h2><p class="lead">Manage your Bazzite PC, automate actions and control it remotely.</p></div><span class="chip" id="overviewMode">Local only · 127.0.0.1</span></div>
 <div id="selfUpdateBanner" class="panel" style="border-color:#658ed0;background:#1e2b3e" hidden><div class="topline"><div><h3 style="margin:0 0 4px">Update available</h3><p class="mini-note" id="selfUpdateBannerText" style="margin:0">Update the permanent KDE application and all installed components to this version while keeping your settings.</p></div><button class="btn primary" id="overviewSelfUpdate" type="button">Update Installed Manager</button></div></div>
 <p role="status">KDE application · <strong id="overviewAppStatus">Checking…</strong></p>
 <div class="controls"><button class="btn primary" data-goto="install">Install components</button><button class="btn warning" id="overviewReset">Cleanup &amp; Restore</button></div>
-<div class="panel"><h3>BSM Remote</h3><span id="overviewRemoteStatus">Checking…</span><div id="overviewRemoteConnections" class="controls" role="status"></div></div>
+<div class="panel"><h3>BCM Remote</h3><span id="overviewRemoteStatus">Checking…</span><div id="overviewRemoteConnections" class="controls" role="status"></div></div>
 <div class="topline service-heading"><h3>Services</h3><button class="btn tiny" id="refreshState">Refresh status</button></div>
 <div class="grid2 service-panels">
   <section class="panel" aria-labelledby="managedServicesTitle">
@@ -170,7 +170,7 @@
   <div class="topline"><div><h3>Application version</h3><p class="mini-note">Running Manager: <strong id="runningVersion">Loading…</strong> · Permanent KDE installation: <strong id="installedAppVersion">Checking…</strong></p></div></div>
   <p class="mini-note">Creates one permanent KDE application and launcher. You can delete the downloaded files afterward.</p>
   <div class="controls"><button class="btn primary" id="installKdeLauncher">Install KDE Application</button><button class="btn" id="refreshKdeMenu">Refresh KDE Menu</button><span id="kdeLauncherState" class="mini-note">Checking installation…</span></div>
-  <p class="mini-note" id="kdeInstallDetails">Installed app: ~/.local/opt/bazzite-shortcuts-manager/Bazzite-Shortcuts-Manager.pyz · KDE menu: search for Bazzite Shortcuts Manager. If it does not appear, use Refresh KDE Menu.</p>
+  <p class="mini-note" id="kdeInstallDetails">Installed app: ~/.local/opt/bazzite-companion-manager/Bazzite-Companion-Manager.pyz · KDE menu: search for Bazzite Companion Manager. If it does not appear, use Refresh KDE Menu.</p>
 </div>
 <div class="panel"><h3>Update the complete Manager</h3>
   <p class="mini-note">Update from a release ZIP or PYZ. Installed components are updated and your settings are kept.</p>
@@ -198,10 +198,10 @@
 <label class="component-choice"><input id="controllerInstall" type="checkbox"><span><strong>Controllers</strong><small>Shortcut readers for Steam Controller, DualSense, DualShock 4 and Xbox controllers.</small></span><em data-installed="controllers">Optional</em></label>
 </div>
 </div>
-<div class="panel" data-install-group="interfaces"><div class="topline"><h3>Optional interfaces</h3><div class="controls"><button class="btn tiny" type="button" data-select-group="interfaces">Select All</button><button class="btn tiny ghost" type="button" data-clear-group="interfaces">Clear Selection</button></div></div><p class="mini-note">Decky and BSM Remote share saved Manager settings and update with the Manager.</p>
+<div class="panel" data-install-group="interfaces"><div class="topline"><h3>Optional interfaces</h3><div class="controls"><button class="btn tiny" type="button" data-select-group="interfaces">Select All</button><button class="btn tiny ghost" type="button" data-clear-group="interfaces">Clear Selection</button></div></div><p class="mini-note">Decky and BCM Remote share saved Manager settings and update with the Manager.</p>
 <div class="component-grid optional-interface-list">
-<label class="component-choice"><input type="checkbox" data-component="bsm-remote"><span><strong>BSM Remote</strong><small>Open the Manager through any combination of Local HTTP, Local HTTPS and Tailscale HTTPS.</small></span><em data-installed="bsm-remote">Not installed</em></label>
-<label class="component-choice"><input type="checkbox" data-component="remote-desktop"><span><strong>Remote Desktop Streaming</strong><small>Stream and control the local desktop through BSM Remote. Includes BSM Remote if needed.</small></span><em data-installed="remote-desktop">Not installed</em></label>
+<label class="component-choice"><input type="checkbox" data-component="bcm-remote"><span><strong>BCM Remote</strong><small>Open the Manager through any combination of Local HTTP, Local HTTPS and Tailscale HTTPS.</small></span><em data-installed="bcm-remote">Not installed</em></label>
+<label class="component-choice"><input type="checkbox" data-component="remote-desktop"><span><strong>Remote Desktop Streaming</strong><small>Stream and control the local desktop through BCM Remote. Includes BCM Remote if needed.</small></span><em data-installed="remote-desktop">Not installed</em></label>
 <div class="optional-interface-row"><label class="component-choice"><input type="checkbox" data-component="decky"><span><strong>Decky Loader Plugin</strong><small>View and edit controller shortcuts in Steam Game Mode. Requires Decky Loader.</small></span><em data-installed="decky">Not installed</em></label></div>
 </div></div>
 <div class="panel"><div id="componentSelectionNote" class="notice">No optional components selected.</div><div class="controls"><button class="btn" id="installPreview">Preview selected components</button><button class="btn primary" id="installNow" disabled>Install selected components</button><button class="btn" id="installAll">Install All</button></div><p class="mini-note">The installation opens in Konsole. Unselected components are unchanged.</p><pre id="installLog" hidden></pre></div>
@@ -218,12 +218,12 @@
   <button id="resetNow" class="btn warning" disabled>Confirm Component Reset</button>
 </div>
 </div></section>
-<section class="view" id="bsm-remote">
-<h2>BSM Remote</h2>
+<section class="view" id="bcm-remote">
+<h2>BCM Remote</h2>
 <div class="panel" id="remotePanel">
-<div class="header-bar"><h3>Connection Status</h3><div class="toolbar"><button class="btn tiny" type="button" data-doc="remote" data-doc-jump="diagnostics">BSM Remote guide</button></div></div>
+<div class="header-bar"><h3>Connection Status</h3><div class="toolbar"><button class="btn tiny" type="button" data-doc="remote" data-doc-jump="diagnostics">BCM Remote guide</button></div></div>
 <p class="mini-note" id="remoteConnectionState" role="status"></p>
-<div class="notice" id="remoteInstallNotice" hidden>Install BSM Remote under Optional interfaces.</div>
+<div class="notice" id="remoteInstallNotice" hidden>Install BCM Remote under Optional interfaces.</div>
 <div class="remote-connections" id="remoteConnections">
  <article class="remote-connection" data-remote-connection="http">
   <div class="topline"><h4>Local HTTP</h4><span class="chip" data-connection-state>Checking</span></div>
@@ -274,7 +274,7 @@
 <label class="field">PC name<input id="remoteName" maxlength="64" placeholder="Bazzite PC"></label>
 <label class="field">LAN IPv4 bind address<input id="remoteBind" spellcheck="false" placeholder="Private IPv4 address of this PC"></label>
 <label class="field">HTTPS API origin<input id="remoteEndpoint" spellcheck="false"></label>
-<label class="field">BSM Remote app URL<input id="remoteApp" spellcheck="false"></label>
+<label class="field">BCM Remote app URL<input id="remoteApp" spellcheck="false"></label>
 <label class="field">Certificate chain path<input id="remoteCertificate" spellcheck="false"></label>
 <label class="field">Private key path<input id="remoteKey" spellcheck="false"></label>
 <label class="field">App directory (same-origin only)<input id="remoteStaticDirectory" spellcheck="false"></label>
@@ -310,7 +310,7 @@
 </div>
 <div class="panel" id="lanWakePanel">
  <div class="header-bar"><h3>Wake-on-LAN (Ethernet)</h3><button class="btn tiny" type="button" id="lanWakeRefresh">Refresh Adapters</button></div>
- <p class="mini-note">View your wired Ethernet MAC address and enable Magic Packet wake. Use a dedicated Wake-on-LAN app or your router to wake this PC, then control it with BSM Remote once online.</p>
+ <p class="mini-note">View your wired Ethernet MAC address and enable Magic Packet wake. Use a dedicated Wake-on-LAN app or your router to wake this PC, then control it with BCM Remote once online.</p>
  <div id="lanWakeDiagnostics" role="status"></div>
  <div id="lanWakeAdapters" class="wake-devices" aria-live="polite"></div>
  <p class="mini-note" id="lanWakeMessage" role="status" hidden></p>
@@ -340,7 +340,7 @@
    </details>
   </div>
   <div class="wake-adapters" id="wakeAdapters" hidden>
-   <h4>Bluetooth adapters and USB hubs</h4>
+   <h4>Bluetooth adapters</h4>
    <div id="wakeAdapterRows" class="wake-devices"></div>
   </div>
   <p class="mini-note" id="wakeMessage" role="status" hidden></p>
@@ -382,20 +382,20 @@
 <div class="field" id="actionTestTextArea" hidden><label for="actionTestText">Clipboard test text (not saved)</label><textarea id="actionTestText" rows="3" placeholder="Type text to send to the focused field on this PC"></textarea><small>This field is for a local test. On a phone, pass the clipboard using your SSH app as explained in SSH Commands.</small></div>
 <div class="controls"><button class="btn" id="actionTestRefresh">Refresh actions</button><button class="btn primary" id="actionTestPreview">Preview selected action</button><button class="btn warning" id="actionTestExecute">Execute selected action</button></div>
 <hr class="muted-sep"><h3>Test a complete command</h3><p class="mini-note">Paste an alias or registered command to preview and run it. Arbitrary shell commands are not accepted.</p>
-<div class="field"><label for="actionTestCommand">Command</label><input id="actionTestCommand" spellcheck="false" autocomplete="off" placeholder="~/.local/share/bazzite-shortcuts-manager/bin/audio-control volume-up"></div>
+<div class="field"><label for="actionTestCommand">Command</label><input id="actionTestCommand" spellcheck="false" autocomplete="off" placeholder="~/.local/share/bazzite-companion-manager/bin/audio-control volume-up"></div>
 <div class="controls"><button class="btn primary" id="actionTestCommandPreview">Preview command</button><button class="btn warning" id="actionTestCommandExecute">Execute command</button></div><p class="mini-note">Ordinary actions run immediately. Only Display Manager restart, power-off and reboot ask for confirmation in the browser. Preview never runs a command.</p><pre id="actionTestLog" hidden></pre></div></section>
 <section class="view" id="diagnostics"><h2>Diagnostics &amp; documentation</h2><p class="lead">Review the dependencies, systemd services and installed scripts. Run safe checks without changing your system.</p><div class="panel"><h3>Diagnostics</h3><div class="controls"><button class="btn primary" id="runDiagnostic">Run checks</button><button class="btn" id="refreshDiagnosticState">Refresh services</button></div><pre id="diagnosticLog" hidden></pre></div>
-<div class="panel"><h3>Guides</h3><div class="controls"><button class="btn" data-doc="start">Installation quick start</button><button class="btn" data-doc="iphone">iPhone SSH guide</button><button class="btn" data-doc="android">Android SSH guide</button><button class="btn" data-doc="controllers">Controller guide</button><button class="btn" data-doc="remote">BSM Remote guide</button></div><pre id="docLog" hidden></pre></div><div class="panel"><h3>Safety</h3><p>The KDE interface is local to this PC. Use Local HTTP on trusted networks. Install or update from trusted release ZIPs.</p></div></section>
+<div class="panel"><h3>Guides</h3><div class="controls"><button class="btn" data-doc="start">Installation quick start</button><button class="btn" data-doc="iphone">iPhone SSH guide</button><button class="btn" data-doc="android">Android SSH guide</button><button class="btn" data-doc="controllers">Controller guide</button><button class="btn" data-doc="remote">BCM Remote guide</button></div><pre id="docLog" hidden></pre></div><div class="panel"><h3>Safety</h3><p>The KDE interface is local to this PC. Use Local HTTP on trusted networks. Install or update from trusted release ZIPs.</p></div></section>
 </main></div><div class="toast" id="toast"></div>
 <script>
 __DISPLAY_LAYOUT__
-// Shared 32x32 controller glyphs: the same vectors are used in KDE, BSM Remote,
+// Shared 32x32 controller glyphs: the same vectors are used in KDE, BCM Remote,
 // printable PDF; avoid font-dependent View/Menu symbols.
-const BSM_GLYPHS = __CONTROLLER_GLYPHS__;
-function bsmGlyphOps(which,key){return (BSM_GLYPHS[which]||{})[key]||[['r',5,9,22,14],['t',String(key)]]}
-function bsmSvgGlyph(which,key,size=25){
+const BCM_GLYPHS = __CONTROLLER_GLYPHS__;
+function bcmGlyphOps(which,key){return (BCM_GLYPHS[which]||{})[key]||[['r',5,9,22,14],['t',String(key)]]}
+function bcmSvgGlyph(which,key,size=25){
  const escGlyph=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const ops=bsmGlyphOps(which,key).map(op=>{
+ const ops=bcmGlyphOps(which,key).map(op=>{
   if(op[0]==='l')return `<line x1="${op[1]}" y1="${op[2]}" x2="${op[3]}" y2="${op[4]}"/>`;
   if(op[0]==='r')return `<rect x="${op[1]}" y="${op[2]}" width="${op[3]}" height="${op[4]}" rx="2"/>`;
   if(op[0]==='c')return `<circle cx="${op[1]}" cy="${op[2]}" r="${op[3]}"/>`;
@@ -503,7 +503,7 @@ document.addEventListener('change',trackDraft);
 function resetSection(which){
  if(!which)return;
  if(which==='install')resetInstallDraft();
- if(which==='bsm-remote'){
+ if(which==='bcm-remote'){
   clearTimeout(remoteStatusTimer);
   $('remoteConnectionError').hidden=true;
   clearRemoteInvite();
@@ -548,7 +548,7 @@ function tab(which){
  if(which==='keyboard')run(loadKeyboard);
  if(which==='overview'||which==='install')run(loadState);
  scheduleRemoteStatus();
- if(which==='bsm-remote'){
+ if(which==='bcm-remote'){
   run(async()=>{await loadState();await refreshRemote();await watchRemoteSetup();});
   run(refreshLanWake);
  }
@@ -585,7 +585,7 @@ async function loadState(){
  const appInstalled=Boolean(s.application?.installed);
  $('overviewAppStatus').textContent=appInstalled?'Installed':'Not installed';
  $('overviewAppStatus').classList.toggle('success',appInstalled);
- if($('runningVersion'))$('runningVersion').textContent=s.version;
+ if($('runningVersion'))$('runningVersion').textContent=s.versionLabel||s.version;
  if($('installedAppVersion'))$('installedAppVersion').textContent=s.application?.version||(s.installedCoreVersion?s.installedCoreVersion+' (core only)':'Not installed');
  if($('kdeLauncherState'))$('kdeLauncherState').textContent=appInstalled?'Installed (menu entry registered)':'Not installed';
  if($('selfUpdateBanner')){
@@ -601,7 +601,7 @@ async function loadState(){
   el.textContent=found?'Installed':'Not installed';
   el.classList.toggle('installed',found);
  });
- $('overviewRemoteStatus').textContent=s.interfaces?.['bsm-remote']||'Unknown';
+ $('overviewRemoteStatus').textContent=s.interfaces?.['bcm-remote']||'Unknown';
  renderServices(s.services);
  if(currentTab==='overview')await refreshConnectionStatus();
  return s;
@@ -625,17 +625,15 @@ const SERVICE_LABELS={
  'pulseaudio.service':'PulseAudio',
  'plasma-kwin_wayland.service':'Plasma compositor (Wayland)',
  'plasma-kwin_x11.service':'Plasma compositor (X11)',
- 'bazzite-shortcuts-ydotoold.service':'ydotool · Clipboard and input',
- 'bazzite-keyboard-hotkeys.service':'Keyboard shortcuts',
- 'bazzite-audio-hotkey.service':'Audio hotkey (legacy)',
- 'bazzite-session-hotkey.service':'Session hotkey (legacy)',
- 'bazzite-controller-steam.service':'Steam Controller shortcuts',
- 'bazzite-controller-gamepads.service':'Gamepad shortcuts',
- 'bazzite-shortcuts-lan.service':'BSM Remote service',
+ 'bcm-ydotoold.service':'ydotool · Clipboard and input',
+ 'bcm-keyboard-hotkeys.service':'Keyboard shortcuts',
+ 'bcm-controller-steam.service':'Steam Controller shortcuts',
+ 'bcm-controller-gamepads.service':'Gamepad shortcuts',
+ 'bcm-remote.service':'BCM Remote service',
 };
 const ALTERNATIVE_SERVICE_PAIRS=[
  ['system:sshd.service','system:sshd.socket'],
- ['system:ydotool.service','system:bazzite-shortcuts-ydotoold.service'],
+ ['system:ydotool.service','system:bcm-ydotoold.service'],
  ['system:plugin_loader.service','user:plugin_loader.service'],
  ['user:pipewire-pulse.service','user:pulseaudio.service'],
  ['user:plasma-kwin_wayland.service','user:plasma-kwin_x11.service'],
@@ -692,7 +690,7 @@ function remoteHostname(value){
 let remoteInviteTimeout, remoteInviteVersion=0, remoteInviteBusy=false;
 let remoteInviteConnection='',remoteInviteAddress='';
 let remoteIdleStatus='';
-window.addEventListener('pagehide',()=>{if(currentTab==='bsm-remote')clearRemoteInvite();});
+window.addEventListener('pagehide',()=>{if(currentTab==='bcm-remote')clearRemoteInvite();});
 let remoteProvisionTimer;
 let remoteConnection;
 let remoteDesktopOperation='',remoteDesktopError='';
@@ -700,9 +698,9 @@ let remoteConnectionBusy='';
 let remoteStatusTimer,remoteStatusGeneration=0;
 const connectionLabels={http:'Local HTTP',https:'Local HTTPS',tailscale:'Tailscale HTTPS'};
 async function refreshConnectionStatus(){
- if(remoteConnectionBusy||!['overview','bsm-remote'].includes(currentTab))return;
+ if(remoteConnectionBusy||!['overview','bcm-remote'].includes(currentTab))return;
  const view=currentTab, generation=++remoteStatusGeneration;
- const live=await api('/api/lan/remote/status'+(view==='bsm-remote'?'?streaming=1':''));
+ const live=await api('/api/lan/remote/status'+(view==='bcm-remote'?'?streaming=1':''));
  if(view!==currentTab||generation!==remoteStatusGeneration)return;
  if(view==='overview'){
   $('overviewRemoteStatus').textContent=live.installed?'Backend · '+(live.backend||'unknown'):'Component not installed';
@@ -747,12 +745,12 @@ function renderConnections(){
   const changed=kind==='http'&&$('remoteNetwork').value!==data.interface;
   enable.disabled=!current.installed||current.compatible===false||!!remoteConnectionBusy||setup||
    (kind==='https'&&!data.configured)||(kind==='http'&&!$('remoteNetwork').options.length)||
-   (data.state==='Active'&&!changed&&!data.legacy);
+   (data.state==='Active'&&!changed);
   disable.disabled=!current.installed||current.compatible===false||!!remoteConnectionBusy||setup||!data.enabled;
   if(kind==='http')enable.textContent=changed&&data.enabled?'Apply network':'Enable';
   if(kind==='tailscale')item.querySelector('[data-connection-action=reconfigure-tailscale]').disabled=
    !current.installed||current.compatible===false||!!remoteConnectionBusy||!data.configured;
-  if(kind==='tailscale')enable.textContent=data.legacy?'Migrate to Serve':data.configured?'Enable':'Set up Tailscale HTTPS';
+  if(kind==='tailscale')enable.textContent=data.configured?'Enable':'Set up Tailscale HTTPS';
   if(current.compatible!==false&&data.state==='Active'&&data.address)options.push([kind,connectionLabels[kind]+' · '+data.address]);
  }
  $('remoteConfigureHttps').disabled=!current.installed||current.compatible===false||remoteProvisionRunning||!!remoteConnectionBusy;
@@ -770,7 +768,7 @@ function renderConnections(){
 }
 function scheduleRemoteStatus(){
  clearTimeout(remoteStatusTimer);
- if(!['overview','bsm-remote'].includes(currentTab)||document.hidden)return;
+ if(!['overview','bcm-remote'].includes(currentTab)||document.hidden)return;
  remoteStatusTimer=setTimeout(()=>run(async()=>{
   try{
    await refreshConnectionStatus();
@@ -803,7 +801,7 @@ $('remoteConnections').onclick=event=>{
   try{
    const result=await api('/api/lan/remote',{operation,confirmed,interface:$('remoteNetwork').value});
    if(result.jobToken){
-    const status=await watchComponentOperation(result,'BSM Remote connection',{announce:false,refresh:false});
+    const status=await watchComponentOperation(result,'BCM Remote connection',{announce:false,refresh:false});
     if(!status?.success){
      const detail=status?.output?.trim().split('\n').at(-1)?.slice(0,320);
      throw Error(detail||'Connection setup has not completed. Check Konsole and the operation log.');
@@ -811,7 +809,7 @@ $('remoteConnections').onclick=event=>{
    }
   }catch(error){output('remoteConnectionError',error.message);}
   finally{
-   try{if(currentTab==='bsm-remote')await refreshRemote();}
+   try{if(currentTab==='bcm-remote')await refreshRemote();}
    finally{remoteConnectionBusy='';renderConnections();}
   }
  });
@@ -863,14 +861,14 @@ function refreshHostnamePreview(infer=false){
  hostnameTimer=setTimeout(async()=>{
   try{
    const result=await api('/api/lan/remote/hostname',{provider,hostname,suffix,infer});
-   if(generation!==hostnameRequest||currentTab!=='bsm-remote')return;
+   if(generation!==hostnameRequest||currentTab!=='bcm-remote')return;
    if(infer&&result.hostname&&[...$('remoteSuffix').options].some(option=>option.value===result.suffix)){
     $('remoteSuffix').value=result.suffix;
    }
    verifiedHostname=result.hostname;
    renderHostnamePreview();
   }catch(_){
-   if(generation===hostnameRequest&&currentTab==='bsm-remote')$('remoteDnsPreviewError').hidden=false;
+   if(generation===hostnameRequest&&currentTab==='bcm-remote')$('remoteDnsPreviewError').hidden=false;
   }
  },140);
 }
@@ -946,7 +944,7 @@ function clearRemoteInvite(){
 async function refreshRemote(){
  const {connections={},status={},backend,compatible,httpsConfig={},defaults={},setupHints=[],devices,
    qrAvailable,installed,automaticSetup,streaming={},networks=[],tailscale={}}=await api('/api/lan/remote');
- if(currentTab!=='bsm-remote')return;
+ if(currentTab!=='bcm-remote')return;
  $('remoteInstallNotice').hidden=installed;
  remoteConnection={connections,status,backend,compatible,installed,tailscale,httpsConfig,streaming,devices};
  for(const [id,kind] of [['remoteNetwork','http'],['remoteHttpsNetwork','https']]){
@@ -1039,8 +1037,8 @@ function renderRemoteDesktop(){
  };
  status.textContent=remoteDesktopError||(busy
   ? (remoteDesktopOperation==='desktop-stop'?'Stopping streaming services…':'Checking Sunshine and its pairing. Approve screen capture on this PC if prompted.')
-  : !streaming.configured?'Configure Sunshine and pair it with BSM Remote.'
-  : 'Sunshine is paired. '+(streaming.available?next[remoteDesktopPermission()]:'Enable BSM Remote to connect from a browser.'));
+  : !streaming.configured?'Configure Sunshine and pair it with BCM Remote.'
+  : 'Sunshine is paired. '+(streaming.available?next[remoteDesktopPermission()]:'Enable BCM Remote to connect from a browser.'));
  $('remoteDesktopDiagnostics').textContent=[
   streaming.session==='game'?'Game Mode':streaming.session==='unavailable'?'No active graphical session':'Desktop Mode',
   ...streaming.gpu||[],
@@ -1068,7 +1066,7 @@ for(const [id,operation] of [['remoteDesktopSetup','desktop-configure'],['remote
    password.value='';
    remoteDesktopOperation='';
   }
-  if(currentTab!=='bsm-remote')return;
+  if(currentTab!=='bcm-remote')return;
   renderRemoteDesktop();
   if(remoteDesktopError){notify(remoteDesktopError,true);return;}
   notify(operation==='desktop-stop'?'Streaming services stopped.':'Sunshine pairing verified.');
@@ -1081,9 +1079,10 @@ for(const [id,operation] of [['remoteDesktopSetup','desktop-configure'],['remote
   await refreshRemote();
  });
 }
+let remoteProvisionOperation;
 async function watchRemoteSetup(){
  clearTimeout(remoteProvisionTimer);
- if(currentTab!=='bsm-remote')return;
+ if(currentTab!=='bcm-remote')return;
  const controller=new AbortController();
  const timeout=setTimeout(()=>controller.abort(),6000);
  let result;
@@ -1094,27 +1093,40 @@ async function watchRemoteSetup(){
   if(Date.now()>=remoteProvisionDeadline){
    remoteProvisionRunning=false;
    updateRemoteProvisionButton();
-   $('remoteProvisionStatus').textContent='Certificate progress is unavailable. Reopen BSM Remote in the Manager to check the request.';
+   $('remoteProvisionStatus').textContent='Certificate progress is unavailable. Reopen BCM Remote in the Manager to check the request.';
    return;
   }
   $('remoteProvisionStatus').textContent='Waiting for the Manager to report certificate progress…';
   remoteProvisionTimer=setTimeout(()=>run(watchRemoteSetup),2000);
   return;
  }finally{clearTimeout(timeout);}
- if(currentTab!=='bsm-remote')return;
+ if(currentTab!=='bcm-remote')return;
  const wasRunning=remoteProvisionRunning;
  remoteProvisionRunning=result.running===true;
- if(remoteProvisionRunning&&!wasRunning)remoteProvisionDeadline=Date.now()+300000;
+ if(remoteProvisionRunning&&!wasRunning)remoteProvisionDeadline=Date.now()+result.timeout*1000;
+ if(result.operation&&(remoteProvisionRunning||wasRunning)){
+  if(remoteProvisionOperation!==result.operation){
+   remoteProvisionOperation=result.operation;
+   beginOperationLog(result.operation);
+  }
+  if($('operationResult').dataset.operation===result.operation){
+   $('operationSummary').textContent='Local HTTPS '+(remoteProvisionRunning?'in progress':result.success?'ready':'setup failed')+' · Operation log';
+   output('operationLog',result.output);
+  }
+ }
  updateRemoteProvisionButton();
- $('remoteEnable').disabled=remoteProvisionRunning||!installedModules['bsm-remote']||remoteConnection?.compatible===false;
+ $('remoteEnable').disabled=remoteProvisionRunning||!installedModules['bcm-remote']||remoteConnection?.compatible===false;
  $('remoteProvisionStatus').textContent=result.message||(wasRunning?'Certificate setup ended. Start a new request to try again.':'');
  if(remoteProvisionRunning){
   renderConnections();
   remoteProvisionTimer=setTimeout(()=>run(watchRemoteSetup),1500);
  }else if(wasRunning){
-  if(result.success)remoteEdited.clear();
-  await refreshRemote();
-  if(result.success)notify(result.message);
+  if(result.success){
+   remoteEdited.clear();
+   remoteDnsEdited=false;
+   await refreshRemote();
+  }else renderConnections();
+  notify(result.message,!result.success);
  }
 }
 async function installRemoteCertificateSupport(){
@@ -1126,8 +1138,8 @@ async function installRemoteCertificateSupport(){
   const completed=await watchComponentOperation(result,'Certificate support installation',{announce:false});
   if(!completed?.success)remoteCertificateError=completed?
    'Certificate support installation failed. See the operation log above.':
-   'Could not confirm the installation. Check Konsole and reopen BSM Remote.';
-  return completed?.success && currentTab==='bsm-remote' && remoteCertificateSupport?.available;
+   'Could not confirm the installation. Check Konsole and reopen BCM Remote.';
+  return completed?.success && currentTab==='bcm-remote' && remoteCertificateSupport?.available;
  }catch(e){
   remoteCertificateError=e.message;
  }finally{
@@ -1153,11 +1165,14 @@ $('remoteProvision').onclick=()=>run(async()=>{
       interface:$('remoteHttpsNetwork').value,manageDns:$('remoteManageDns').checked});
   token.value='';
   $('remoteAgreement').checked=false;
-  remoteDnsEdited=false;
-  changedSections.delete('bsm-remote');
+  changedSections.delete('bcm-remote');
   remoteProvisionRunning=true;
-  remoteProvisionDeadline=Date.now()+300000;
+  remoteProvisionDeadline=Date.now()+result.timeout*1000;
   $('remoteProvisionStatus').textContent=result.message;
+  remoteProvisionOperation=result.operation;
+  beginOperationLog(result.operation);
+  $('operationSummary').textContent='Local HTTPS in progress · Operation log';
+  output('operationLog',result.output);
   await watchRemoteSetup();
  }finally{
   updateRemoteProvisionButton();
@@ -1170,11 +1185,11 @@ $('remoteEnable').onclick=()=>run(async()=>{
   throw Error('Enter the DNS name on your HTTPS certificate.');
  }
  fields.endpoint=remoteOrigin(fields.endpoint);
- if(!confirm('Apply these BSM Remote HTTPS settings?'))return;
+ if(!confirm('Apply these BCM Remote HTTPS settings?'))return;
  clearRemoteInvite();
  await api('/api/lan/remote',{operation:'enable',...fields});
  remoteEdited.clear();
- changedSections.delete('bsm-remote');
+ changedSections.delete('bcm-remote');
  await refreshRemote();
 });
 $('remoteCopyLink').onclick=()=>run(async()=>{
@@ -1201,7 +1216,7 @@ $('remoteInvite').onclick=()=>run(async()=>{
   remoteInviteBusy=false;
   renderConnections();
  }
- if(currentTab!=='bsm-remote'||version!==remoteInviteVersion||remoteConnection.status[connection]?.address!==address){
+ if(currentTab!=='bcm-remote'||version!==remoteInviteVersion||remoteConnection.status[connection]?.address!==address){
   await cancelRemoteInvite(invite.code);
   return;
  }
@@ -1212,7 +1227,7 @@ $('remoteInvite').onclick=()=>run(async()=>{
  $('remoteInviteField').hidden=$('remoteCopyLink').disabled=false;
  $('remoteStatus').textContent=(invite.qr?.length
   ? (connection==='http'?'Scan this QR with your device camera or use the link and code.':
-     'Scan this QR in BSM Remote or use the link and code.')
+     'Scan this QR in BCM Remote or use the link and code.')
   : 'QR generation is unavailable. Use the link and code.')+' Keep this section open until pairing finishes. The code expires in five minutes.';
  if(invite.qr?.length){
   const canvas=$('remoteQr'), moduleSize=6, margin=4, size=(invite.qr.length+2*margin)*moduleSize;
@@ -1233,7 +1248,7 @@ $('remotePairDevice').addEventListener('toggle',event=>{
 let lanWakeBusy=false;
 async function refreshLanWake(){
  const payload=await api('/api/lan/wake');
- if(currentTab!=='bsm-remote')return;
+ if(currentTab!=='bcm-remote')return;
  $('lanWakeDiagnostics').innerHTML=(payload.diagnostics||[]).map(message=>'<p class="mini-note">'+esc(message)+'</p>').join('');
  $('lanWakeAdapters').innerHTML=(payload.adapters||[]).map(adapter=>{
   const copy='<button class="btn tiny" type="button" data-copy-mac="'+esc(adapter.mac)+'">Copy MAC</button>';
@@ -1283,7 +1298,7 @@ $('lanWakeAdapters').onclick=event=>{
  });
 };
 $('refreshState').onclick=()=>run(loadState);
-$('restartManagedServices').onclick=()=>run(async()=>{if(!confirm('Restart installed Bazzite Shortcuts services?\n\nIntentionally disabled services will remain stopped. Controllers and BSM Remote may briefly disconnect. SSH, Steam and the display manager will not be restarted.'))return;const r=await api('/api/services/restart',{});notify(r.message+' Review the Konsole window for results.');});
+$('restartManagedServices').onclick=()=>run(async()=>{if(!confirm('Restart installed Bazzite Companion services?\n\nIntentionally disabled services will remain stopped. Controllers and BCM Remote may briefly disconnect. SSH, Steam and the display manager will not be restarted.'))return;const r=await api('/api/services/restart',{});notify(r.message+' Review the Konsole window for results.');});
 $('overviewReset').onclick=()=>{tab('install');$('resetPanel').scrollIntoView({behavior:'smooth'})};
 async function waitForComponentJob(token, progress){
  for(let i=0;i<240;i++){
@@ -1354,7 +1369,7 @@ async function watchComponentOperation(result,label,{announce=true,refresh=true}
  if(refresh){
   await loadState();
   if(currentTab==='install'&&epoch===installDraftEpoch)resetInstallDraft();
-  if(currentTab==='bsm-remote')await refreshRemote();
+  if(currentTab==='bcm-remote')await refreshRemote();
  }
  return status;
 }
@@ -1585,7 +1600,7 @@ function readScreen(){if(!screens||!screens.profiles[curScreen])return;screens.p
  document.querySelectorAll('[data-output]').forEach(row=>{const id=row.dataset.output;const p=screens.profiles[curScreen].outputs[id];p.enabled=row.querySelector('[data-f="enabled"]').checked;if(!p.enabled){screens.profiles[curScreen].outputs[id]={enabled:false};return}const v={enabled:true};let raw=row.querySelector('[data-f="mode"]').value.trim();if(raw)v.mode=canonicalScreenMode(id,raw);v.scale=Number(row.querySelector('[data-f="scale"]').value);v.orientation=row.querySelector('[data-f="orientation"]').value;v.position=`${Number(row.querySelector('[data-f="posX"]').value)||0},${Number(row.querySelector('[data-f="posY"]').value)||0}`;v.hdr=row.querySelector('[data-f="hdr"]').checked;v.primary=row.querySelector('[data-f="primary"]').checked;screens.profiles[curScreen].outputs[id]=v;})}
 
 function layoutPreview(){
- window.BSMDisplayLayout?.render($('displayLayoutSvg'),$('displayLayoutDetails'),
+ window.BCMDisplayLayout?.render($('displayLayoutSvg'),$('displayLayoutDetails'),
   screens?.profiles?.[curScreen]?.outputs,detectedDisplays,(id,x,y)=>{
    const row=[...$('screenOutputs').querySelectorAll('[data-output]')].find(item=>item.dataset.output===id);
    if(!row)return;
@@ -1638,7 +1653,7 @@ function arrangeScreens(vertical){
  let offset=0;
  for(const [id,output] of Object.entries(outputs)){
   if(!output.enabled)continue;
-  const geometry=window.BSMDisplayLayout.geometry(id,output,currentDisplay(id));
+  const geometry=window.BCMDisplayLayout.geometry(id,output,currentDisplay(id));
   output.position=vertical?'0,'+offset:offset+',0';
   offset+=vertical?geometry.h:geometry.w;
  }
@@ -1719,7 +1734,7 @@ const BUTTON_SYMBOLS={
  xbox:{MOD:['▣','View'],MENU:['≡','Menu'],L1:['LB','Bumper'],R1:['RB','Bumper'],L2:['LT','Trigger'],R2:['RT','Trigger'],L3:['L3','Left stick click'],R3:['R3','Right stick click']}
 };
 function buttonGlyph(button,which,symbol){
- return bsmSvgGlyph(which,button,25);
+ return bcmSvgGlyph(which,button,25);
 }
 function buttonVisual(button,which){
  const arrow={DPAD_UP:['↑','D-pad'],DPAD_DOWN:['↓','D-pad'],DPAD_LEFT:['←','D-pad'],DPAD_RIGHT:['→','D-pad']};
@@ -1827,19 +1842,18 @@ function renderWakeDevices(payload){
  $('wakeAdapters').hidden=!payload.adapters.length;
  $('wakeAdapterRows').innerHTML=payload.adapters.map(adapter=>{
   const enable=adapter.canEnable?'<button class="btn tiny" type="button" data-adapter-enable="'+esc(adapter.id)+
-   '">'+(adapter.id.startsWith('hub-')?'Enable Shared USB Wake':'Enable Adapter Wake')+'</button>':'';
+   '">Enable Adapter Wake</button>':'';
   const restore=adapter.canRestore?'<button class="btn tiny" type="button" data-adapter-restore="'+esc(adapter.id)+
    '">Restore Previous Setting</button>':'';
   return '<article class="wake-device"><div><strong>'+esc(adapter.name)+'</strong><p class="mini-note">'+
    esc(adapter.location||'Unavailable')+'</p><p class="mini-note">'+esc(adapter.diagnostic)+'</p></div>'+
    '<div class="controls"><span class="chip">'+esc(adapter.state)+'</span>'+enable+restore+'</div></article>';
  }).join('');
- const adaptersById=new Map(payload.adapters.map(adapter=>[adapter.id,adapter]));
  const renderDevice=device=>{
   const details=[device.connection,device.location,!device.present?'Unavailable':device.connected===false?'Disconnected':'']
    .filter(Boolean).join(' · ');
   const names=device.names.length?'<p class="mini-note">Detected inputs: '+device.names.map(esc).join(', ')+'</p>':'';
-  const gameModeLabel=state=>({disabled:'Game Mode disabled',skipped:'Game Mode skipped',failed:'Game Mode switch failed',
+  const gameModeLabel=state=>({'wake-disabled':'Wake disabled for this controller',disabled:'Game Mode disabled',skipped:'Game Mode skipped',failed:'Game Mode switch failed',returned:'Returned to Desktop Mode during startup',unconfirmed:'Game Mode startup unconfirmed',
    requested:'Game Mode requested',confirmed:'Game Mode confirmed'}[state]||'');
   const gameModeResult=gameModeLabel(device.lastWake?.gameMode);
   const observed=device.wakeVerified?'<p class="mini-note">Last verified wake · '+
@@ -1855,7 +1869,7 @@ function renderWakeDevices(payload){
   const test=testStatus?'<p class="mini-note">'+esc(testStatus)+'</p>':'';
   const verify=device.canTest&&setting?.canTest?'<button class="btn tiny" type="button" data-wake-test="'+esc(device.id)+
    '"'+(device.testStatus==='pending'?' disabled':'')+'>Verify wake</button>':'';
-  const gameMode=device.classification==='Controller'&&setting?.enabled?'<label><input type="checkbox" role="switch" aria-label="Game Mode after wake from '+
+  const gameMode=device.classification==='Controller'&&(setting?.enabled||device.hubWake&&setting?.available)?'<label><input type="checkbox" role="switch" aria-label="Game Mode after wake from '+
    esc(device.name)+'" data-wake-session="'+esc(device.id)+'"'+(device.gameModeEnabled?' checked':'')+'> Game Mode after wake</label>':'';
   const classifier=device.canClassify?'<label>Classification <select aria-label="Classification for '+esc(device.name)+
    '" data-wake-classify="'+esc(device.id)+'">'+['Automatic','Unclassified','Controller','Generic Device'].map(value=>
@@ -1866,20 +1880,19 @@ function renderWakeDevices(payload){
   const lastReconnect=device.lastReconnection?'<p class="mini-note">Last inferred wake or early reconnection · '+
    esc(new Date(device.lastReconnection.observed*1000).toLocaleString())+' · '+
    esc(gameModeLabel(device.lastReconnection.gameMode))+'</p>':'';
-  const hub=adaptersById.get(device.hub);
+  const hub=device.hubWake;
   const hubLabel=hub?'<p class="mini-note">'+
    esc(['USB hub',hub.name==='USB hub'?'':hub.name,hub.location].filter(Boolean).join(' · '))+'</p>':'';
-  const enableHub=device.classification==='Controller'&&hub?.canEnable?'<button class="btn tiny" type="button" data-wake-hub="'+esc(hub.id)+
-   '">Enable wake via USB hub</button>':'';
+  const confirmHub=hub?.shared&&!hub.enabled?' data-wake-confirm-shared="1"':'';
   const toggle=device.canToggle?'<label><input type="checkbox" role="switch" aria-label="Enable wake for '+esc(device.name)+
-   '" data-wake-toggle="'+esc(device.id)+'"'+(device.enabled?' checked':'')+'> Enable wake</label>':'';
+   '" data-wake-toggle="'+esc(device.id)+'"'+confirmHub+(device.enabled?' checked':'')+'> Enable wake</label>':'';
   const restore=device.canRestore?'<button class="btn tiny" type="button" data-wake-restore="'+esc(device.id)+
    '">Restore Previous Setting</button>':'';
   return '<article class="wake-device"><div><strong>'+esc(device.name)+'</strong><p class="mini-note">'+esc(details+' · '+(device.manualClassification?'Manual':'Automatic')+' '+(device.classification||'Controller'))+
    '</p>'+(device.alias?'<p class="mini-note">Detected as '+esc(device.originalName)+'</p>':'')+names+
    hubLabel+'<p class="mini-note">'+esc(device.diagnostic)+'</p>'+observed+lastReconnect+test+
    '</div><div class="controls"><span class="chip">'+esc(device.state)+'</span>'+
-   toggle+restore+enableHub+gameMode+verify+rename+classifier+'</div></article>';
+   toggle+restore+gameMode+verify+rename+classifier+'</div></article>';
  };
  const group=(type,title)=>{
   const devices=payload.devices.filter(device=>device.classification===type);
@@ -1969,28 +1982,25 @@ $('wakeDevices').onchange=event=>{
  if(!id)return;
  const action=event.target.checked?'enable':'disable';
  event.target.checked=!event.target.checked;
- run(()=>runWakeOperation('/api/controller/wake',{id,action}));
+ const shared=action==='enable'&&event.target.dataset.wakeConfirmShared==='1';
+ if(shared&&!confirm('Enable wake on this shared USB hub? Other devices on the hub may also be able to wake the PC.'))return;
+ run(()=>runWakeOperation('/api/controller/wake',{id,action,confirmed:shared}));
 };
 $('wakeDevices').onclick=event=>{
- const {wakeRestore,wakeTest,wakeHub,wakeRename,name}=event.target.dataset;
+ const {wakeRestore,wakeTest,wakeRename,name}=event.target.dataset;
  if(wakeRename){
-  const label=prompt('Controller name in BSM. Leave empty to restore the detected name.',name);
+  const label=prompt('Controller name in BCM. Leave empty to restore the detected name.',name);
   if(label!==null)run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeRename,action:'rename',name:label}));
  }
  if(wakeRestore)run(()=>runWakeOperation('/api/controller/wake',{id:wakeRestore,action:'restore'}));
  if(wakeTest)run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeTest,action:'test'}));
- if(wakeHub)enableSharedWake(wakeHub);
 };
-function enableSharedWake(id){
- const message=id.startsWith('hub-')?
-  'Enable wake on this shared USB hub? Other devices on the hub may also be able to wake the PC.':
-  'Enable wake on this Bluetooth adapter? Any paired device that BlueZ allows to wake the PC may then wake it.';
- if(confirm(message))run(()=>runWakeOperation('/api/controller/wake',{id,action:'enable',confirmed:true}));
-}
 $('wakeAdapterRows').onclick=event=>{
  const {adapterEnable,adapterRestore}=event.target.dataset;
  if(adapterEnable){
-  enableSharedWake(adapterEnable);
+  if(confirm('Enable wake on this Bluetooth adapter? Any paired device that BlueZ allows to wake the PC may then wake it.')){
+   run(()=>runWakeOperation('/api/controller/wake',{id:adapterEnable,action:'enable',confirmed:true}));
+  }
  }else if(adapterRestore){
   run(()=>runWakeOperation('/api/controller/wake',{id:adapterRestore,action:'restore'}));
  }
@@ -2012,7 +2022,7 @@ $('controllerSelect').onchange=()=>run(async()=>{
  changedSections.delete('controllers');
  await loadController();
 });
-$('controllerPreferred').onchange=()=>run(async()=>{const which=$('controllerPreferred').value;const result=await api('/api/controller/preference',{which});preferredController=which;const order=result.controllerOrder;reorderControllerSelect($('controllerSelect'),order);reorderControllerSelect($('controllerPreferred'),order);notify('Preferred controller saved. It will appear first in KDE, BSM Remote, Decky and PDF.');});
+$('controllerPreferred').onchange=()=>run(async()=>{const which=$('controllerPreferred').value;const result=await api('/api/controller/preference',{which});preferredController=which;const order=result.controllerOrder;reorderControllerSelect($('controllerSelect'),order);reorderControllerSelect($('controllerPreferred'),order);notify('Preferred controller saved. It will appear first in KDE, BCM Remote, Decky and PDF.');});
 $('controllerAdd').onclick=()=>run(async()=>{
  const defaultAction=aliasOptions()[0];
  if(!defaultAction)throw Error('Create an action alias before adding a shortcut.');
@@ -2086,7 +2096,7 @@ async function loadCustomActions(){
  await loadAliasData();
  customRegistry=await api('/api/actions');
  const entries=Object.entries(customRegistry.actions||{});
- $('customActionsList').innerHTML=entries.length?entries.map(([id,value])=>{const entry=customEntry(value);return `<div class="topline" style="padding:10px 0;border-bottom:1px solid #354759"><span><strong>${esc(id)}</strong><span class="mini-note"> · Category: ${esc(entry.category||'Custom')} · Alias: ${esc(aliasTargets().find(t=>t.target==='custom:'+id)?.aliases?.join(', ')||'Not assigned')} · ~/.local/share/bazzite-shortcuts-manager/actions/${esc(entry.script)}${entry.args.length?' '+esc(customArgPreview(entry.args)):''}</span></span><button class="btn tiny warning" data-remove-custom="${esc(id)}">Unregister</button></div>`}).join(''):'<div class="empty">No custom actions registered.</div>';
+ $('customActionsList').innerHTML=entries.length?entries.map(([id,value])=>{const entry=customEntry(value);return `<div class="topline" style="padding:10px 0;border-bottom:1px solid #354759"><span><strong>${esc(id)}</strong><span class="mini-note"> · Category: ${esc(entry.category||'Custom')} · Alias: ${esc(aliasTargets().find(t=>t.target==='custom:'+id)?.aliases?.join(', ')||'Not assigned')} · ~/.local/share/bazzite-companion-manager/actions/${esc(entry.script)}${entry.args.length?' '+esc(customArgPreview(entry.args)):''}</span></span><button class="btn tiny warning" data-remove-custom="${esc(id)}">Unregister</button></div>`}).join(''):'<div class="empty">No custom actions registered.</div>';
  const scripts=[...new Set(entries.map(([_,value])=>customEntry(value).script))].sort();
  const preferred=$('variantScript').value;
  $('variantScript').innerHTML=scripts.length?scripts.map(f=>`<option value="${esc(f)}">${esc(f)}</option>`).join(''):'<option value="">Import or register a script first</option>';
@@ -2121,7 +2131,7 @@ $('importCustom').onclick=()=>run(async()=>{
 });
 async function loadSshCatalog(){
  const catalog=await api('/api/ssh-commands');
- $('sshCatalog').innerHTML=catalog.groups.map(group=>`<details class="command-section"><summary>${esc(group.title)} <span class="mini-note">(${group.entries.length})</span></summary><div class="command-body">${group.entries.length?group.entries.map(entry=>`<div class="ssh-entry"><div><strong>${esc(entry.name)}</strong><p class="mini-note">${esc(entry.description)}</p>${`<p class="mini-note">Required module: ${esc(entry.component)}</p>`}${entry.input?`<p class="mini-note"><strong>SSH input:</strong> ${esc(entry.input)}</p>`:''}${entry.risk?`<p class="mini-note">⚠ ${esc(entry.risk)}</p>`:''}${entry.shortCommand?`<code class="ssh-command">${esc(entry.shortCommand)}</code><p class="mini-note">Use this alias directly over SSH if the Manager's bin directory is on PATH. Full path: <code>~/.local/share/bazzite-shortcuts-manager/bin/${esc(entry.shortCommand)}</code> · Underlying command: <code>${esc(entry.command)}</code></p>`:`<code class="ssh-command">${esc(entry.command)}</code><p class="mini-note">No alias assigned. Create one under Action aliases to use a short command.</p>`}</div><button class="btn" type="button" data-copy-ssh="${esc(entry.shortCommand||entry.command)}">Copy</button></div>`).join(''):'<p class="mini-note">No custom actions registered yet.</p>'}</div></details>`).join('');
+ $('sshCatalog').innerHTML=catalog.groups.map(group=>`<details class="command-section"><summary>${esc(group.title)} <span class="mini-note">(${group.entries.length})</span></summary><div class="command-body">${group.entries.length?group.entries.map(entry=>`<div class="ssh-entry"><div><strong>${esc(entry.name)}</strong><p class="mini-note">${esc(entry.description)}</p>${`<p class="mini-note">Required module: ${esc(entry.component)}</p>`}${entry.input?`<p class="mini-note"><strong>SSH input:</strong> ${esc(entry.input)}</p>`:''}${entry.risk?`<p class="mini-note">⚠ ${esc(entry.risk)}</p>`:''}${entry.shortCommand?`<code class="ssh-command">${esc(entry.shortCommand)}</code><p class="mini-note">Use this alias directly over SSH if the Manager's bin directory is on PATH. Full path: <code>~/.local/share/bazzite-companion-manager/bin/${esc(entry.shortCommand)}</code> · Underlying command: <code>${esc(entry.command)}</code></p>`:`<code class="ssh-command">${esc(entry.command)}</code><p class="mini-note">No alias assigned. Create one under Action aliases to use a short command.</p>`}</div><button class="btn" type="button" data-copy-ssh="${esc(entry.shortCommand||entry.command)}">Copy</button></div>`).join(''):'<p class="mini-note">No custom actions registered yet.</p>'}</div></details>`).join('');
  document.querySelectorAll('[data-copy-ssh]').forEach(b=>b.onclick=()=>run(async()=>{let value=b.dataset.copySsh;if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(value);notify('SSH command copied.');}else{const t=document.createElement('textarea');t.value=value;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();const copied=document.execCommand('copy');t.remove();if(!copied)throw Error('Clipboard is unavailable: select and copy the visible command manually.');notify('SSH command copied.')}}));
 }
 $('refreshSsh').onclick=()=>run(async()=>{await loadSshCatalog();notify('SSH catalog refreshed from the saved configuration.')});
@@ -2149,9 +2159,9 @@ async function loadReference(){
 // Configuration archives are JSON, separate from printable Shortcut Reference.
 // Only SAVED settings are exported. Unsaved form changes are intentionally not included.
 const PROFILE_FILENAMES={
- displays:'Bazzite-Shortcuts-Display-Profiles.json',
- controllers:'Bazzite-Shortcuts-Controllers.json',
- keyboard:'Bazzite-Shortcuts-Keyboard.json'
+ displays:'Bazzite-Companion-Display-Profiles.json',
+ controllers:'Bazzite-Companion-Controllers.json',
+ keyboard:'Bazzite-Companion-Keyboard.json'
 };
 async function exportConfiguration(section){
  const filename=PROFILE_FILENAMES[section];
@@ -2159,7 +2169,7 @@ async function exportConfiguration(section){
  // retains the user gesture required for showSaveFilePicker().
  let handle=null;
  if(typeof window.showSaveFilePicker==='function'){
-   try{handle=await window.showSaveFilePicker({suggestedName:filename,types:[{description:'Bazzite Shortcuts configuration (JSON)',accept:{'application/json':['.json']}}]})}
+   try{handle=await window.showSaveFilePicker({suggestedName:filename,types:[{description:'Bazzite Companion configuration (JSON)',accept:{'application/json':['.json']}}]})}
    catch(e){if(e.name==='AbortError')return;if(e.name!=='SecurityError'&&e.name!=='NotSupportedError')throw e;}
  }
  const doc=await api('/api/profile/export?section='+encodeURIComponent(section));
@@ -2184,7 +2194,7 @@ async function importConfiguration(section){
  if(file.size>500000)throw Error('Configuration file is too large. Maximum 500 KB.');
  let doc;
  try{doc=JSON.parse(await file.text())}catch(e){throw Error('Not a valid JSON configuration file.')}
- if(doc.format!=='bazzite-shortcuts-manager-profile'||doc.schema!==1||doc.section!==section)throw Error('This file is not a '+section+' configuration archive.');
+ if(doc.format!=='bazzite-companion-manager-profile'||doc.schema!==1||doc.section!==section)throw Error('This file is not a '+section+' configuration archive.');
  const description=section==='controllers'?'ALL FOUR controllers':section==='displays'?'ALL saved display profiles':'ALL keyboard shortcuts';
  if(!confirm('Import '+file.name+'?\n\nThis REPLACES '+description+' on this computer. Existing settings in this section will be overwritten.\n\nExport your current settings first if you want a copy.'))return;
  const response=await api('/api/profile/import',{section,document:doc});
@@ -2319,7 +2329,7 @@ document.querySelectorAll('[data-doc]').forEach(button=>button.onclick=()=>run(a
  output('docLog',result.text);
  if(button.dataset.docJump)$('docLog').scrollIntoView({block:'start'});
 }));
- $('quit').onclick=()=>run(async()=>{if(!confirm('Close Bazzite Shortcuts Manager?'))return;await api('/api/stop',{});document.body.innerHTML='<main style="padding:4rem;color:white;font:20px system-ui">Manager closed. You can close this window.</main>';try{window.close()}catch(_){}});
+ $('quit').onclick=()=>run(async()=>{if(!confirm('Close Bazzite Companion Manager?'))return;await api('/api/stop',{});document.body.innerHTML='<main style="padding:4rem;color:white;font:20px system-ui">Manager closed. You can close this window.</main>';try{window.close()}catch(_){}});
 run(async()=>{
  const state=await loadState();
  if(!state.installed.core&&!state.installed.controllers)tab('install');

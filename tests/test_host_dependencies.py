@@ -60,17 +60,18 @@ class HostDependencyTests(unittest.TestCase):
                 dependencies.remove(self.home,shown,runner=run)
         run.assert_not_called()
 
-    def test_remove_stops_owned_service_before_unlayering_its_package(self):
-        dependencies.write(self.home,{'packages':['ydotool']})
-        dependencies.remember_service(self.home,'ydotool.service',started=True)
-        run = Mock(return_value=subprocess.CompletedProcess([],0,stdout=b'loaded\n'))
+    def test_shared_ydotool_survives_legacy_activation_record(self):
+        dependencies.write(self.home,{'packages':['ydotool'],
+                                      'services':{'ydotool.service':{'started':True}}})
+        run = Mock()
         with (patch.object(dependencies,'requested_layers',return_value={'ydotool'}),
               patch.object(dependencies,'rpm_present',return_value=False)):
-            dependencies.remove(self.home,dependencies.plan(self.home),runner=run)
-        calls = [args[0] for args,_ in run.call_args_list]
-        self.assertIn(['sudo','systemctl','stop','ydotool.service'],calls)
-        self.assertNotIn(['sudo','systemctl','disable','ydotool.service'],calls)
-        self.assertEqual(calls[-1],['sudo','rpm-ostree','uninstall','ydotool'])
+            shown = dependencies.plan(self.home)
+            self.assertEqual(shown['known'],[])
+            self.assertEqual(shown['preserved'],['ydotool'])
+            self.assertEqual(shown['services'],{})
+            dependencies.remove(self.home,shown,runner=run)
+        run.assert_not_called()
 
     def test_shared_tailscale_survives_external_cleanup(self):
         dependencies.write(self.home,{'packages':['tailscale']})

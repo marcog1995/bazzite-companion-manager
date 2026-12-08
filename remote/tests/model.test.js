@@ -7,7 +7,7 @@ import {referencePDF} from '../public/pdf.js';
 import '../public/display-layout.js';
 
 test('uses fractional scaled portrait geometry, negative coordinates and directional edge snapping', () => {
-  const {geometry,snap} = globalThis.BSMDisplayLayout;
+  const {geometry,snap} = globalThis.BCMDisplayLayout;
   const portrait = geometry('DP-1',{mode:'2560x1440@60',orientation:'left',scale:1.5,position:'-960,0'});
   const landscape = geometry('DP-2',{mode:'1920x1080@60',scale:1,position:'0,0',primary:true});
   const third = geometry('DP-3',{mode:'1920x1080@60',position:'1920,-100'});
@@ -64,7 +64,7 @@ test('recognizes the same applied changes after reconnecting', () => {
 });
 
 test('keeps logical portrait centering across repeated moves and config reload', () => {
-  const {geometry,snap} = globalThis.BSMDisplayLayout;
+  const {geometry,snap} = globalThis.BCMDisplayLayout;
   const display = {enabled:true,mode:'2560x1440@60',orientation:'right',scale:1.5,position:'-960,-314'};
   const wide = geometry('DP-2',{mode:'1920x1080@60',position:'0,0',primary:true});
   const third = geometry('DP-3',{mode:'3840x2160@60',scale:2,position:'1920,200'});
@@ -106,7 +106,7 @@ test('blocks local duplicate shortcuts and validates backups without credentials
   assert.ok(equal(importBackup(archive,config,snapshot),config));
   assert.throws(() => importBackup({...archive,token:'secret'},config,snapshot),/Invalid configuration format/);
   assert.throws(() => importBackup({...archive,schema:2},config,snapshot),/Unsupported/);
-  const manager = {format:'bazzite-shortcuts-manager-profile',schema:1,section:'keyboard',
+  const manager = {format:'bazzite-companion-manager-profile',schema:1,section:'keyboard',
     data:{version:2,bindings:[{...config.keyboard.a,key:'B'}]}};
   assert.equal(importBackup(manager,config,snapshot).keyboard.a.key,'B');
 });
@@ -117,7 +117,7 @@ test('enforces HTTPS origins and handles authentication or version rejection', a
   assert.throws(() => httpsAddress('https://192.168.0.10'));
   const pc = {endpoint:'https://pc.example.org:8766',device:id,token:'dedicated-token'};
   const ok = await request(pc,'status',undefined,async (url, options) => {
-    assert.equal(url,'https://pc.example.org:8766/remote/v1/status');
+    assert.equal(url,'https://pc.example.org:8766/bcm/v1/status');
     assert.equal(options.headers.Authorization,'Bearer ' + id + '.dedicated-token');
     assert.equal(options.credentials,'omit');
     assert.equal(options.redirect,'error');
@@ -146,13 +146,13 @@ test('limits Local HTTP to the current app origin and rejects paths and credenti
 test('builds a searchable PDF with controller vectors and correct cross-reference positions', () => {
   const pdf = referencePDF({name:'Test PC',snapshot,draft:config}, ['steam','keyboard']);
   assert.ok(pdf.startsWith('%PDF-1.4'));
-  assert.match(pdf,/BAZZITE SHORTCUTS/);
+  assert.match(pdf,/BAZZITE COMPANION/);
   assert.match(pdf,/Steam Controller/);
   assert.match(pdf,/\(Audio\)/);
   assert.match(pdf,/ re S/);
   const xref = Number(pdf.match(/startxref\n(\d+)/)[1]);
   assert.equal(pdf.slice(xref,xref+4),'xref');
-  if (process.env.BSM_PDF_TEST_OUTPUT) writeFileSync(process.env.BSM_PDF_TEST_OUTPUT,pdf);
+  if (process.env.BCM_PDF_TEST_OUTPUT) writeFileSync(process.env.BCM_PDF_TEST_OUTPUT,pdf);
 });
 
 test('installs, updates and serves only the allowlisted offline shell', async () => {
@@ -162,7 +162,7 @@ test('installs, updates and serves only the allowlisted offline shell', async ()
   const self = {registration:{scope:'https://app.example.org/remote/'}, clients:{claim:async () => {claimed = true;}},
     addEventListener:(name,handler) => {events[name] = handler;}, skipWaiting:async () => {update = true;}};
   const cache = {addAll:async requests => {installed = requests;}, match:async key => 'cached ' + key};
-  const caches = {open:async () => cache, keys:async () => ['other-site','bsm-remote:/remote/:old'],
+  const caches = {open:async () => cache, keys:async () => ['other-site','bcm-remote:/remote/:old'],
     delete:async key => {removed.push(key);}};
   const LocalRequest = class { constructor(url, options) {this.url = String(url); this.options = options;} };
   const LocalURL = URL;
@@ -173,49 +173,38 @@ test('installs, updates and serves only the allowlisted offline shell', async ()
   assert.ok(installed.some(asset => asset.url.endsWith('/scanner.js')));
   assert.ok(installed.some(asset => asset.url.endsWith('/guide.txt')));
   assert.ok(installed.some(asset => asset.url.endsWith('/vendor/jsQR-1.4.0.js')));
-  assert.ok(installed.every(asset => asset.options.cache === 'reload' && !asset.url.includes('/remote/v1/')));
+  assert.ok(installed.every(asset => asset.options.cache === 'reload' && !asset.url.includes('/bcm/v1/')));
   await new Promise(resolve => events.activate({waitUntil:value => value.then(resolve)}));
   assert.ok(claimed);
-  assert.equal(removed.join(','),'bsm-remote:/remote/:old');
+  assert.equal(removed.join(','),'bcm-remote:/remote/:old');
   await new Promise(resolve => events.message({data:'apply-update',waitUntil:value => value.then(resolve)}));
   assert.ok(update);
   let reply;
   events.fetch({request:{mode:'navigate',method:'GET',url:self.registration.scope},respondWith:value => {reply = value;}});
   assert.equal(await reply,'cached https://app.example.org/remote/index.html');
   reply = undefined;
-  events.fetch({request:{mode:'cors',method:'POST',url:'https://app.example.org/remote/v1/clipboard'},respondWith:value => {reply = value;}});
+  events.fetch({request:{mode:'cors',method:'POST',url:'https://app.example.org/bcm/v1/clipboard'},respondWith:value => {reply = value;}});
   assert.equal(reply,undefined);
 });
 
 
-test('migrates a local PC draft without losing changes or device preferences', async () => {
-  const snapshot = {controllers:{}};
-  const previous = {id:'pc1',draft:snapshot,token:'device-token',autoSync:false,mac:'obsolete',wake:{relayToken:'obsolete'},favorites:[{id:'one'},{id:'wake'}]};
-  let updated;
-  const cursor = {value:previous, update:value => {updated = value;}, continue() {}};
-  const cursorRequest = {result:cursor};
-  const db = {result:cursor, close() {}};
-  const openRequest = {result:db, transaction:{objectStore:() => ({openCursor:() => cursorRequest})}};
+test('creates fresh BCM Remote storage for paired PCs and settings', async () => {
+  const stores = [];
+  const db = {createObjectStore(name, options) { stores.push([name, options]); }, close() {}};
+  const openRequest = {result:db};
   const indexedDB = {open(name,version) {
-    assert.equal(name,'bsm-remote');
-    assert.equal(version,3);
+    assert.equal(name,'bcm-remote');
+    assert.equal(version,1);
     Promise.resolve().then(() => {
-      openRequest.onupgradeneeded({oldVersion:1});
-      cursorRequest.onsuccess();
+      openRequest.onupgradeneeded({oldVersion:0});
       openRequest.onsuccess();
     });
     return openRequest;
   }};
   const source = readFileSync(new URL('../public/storage.js',import.meta.url),'utf8').replace(/^export /gm,'');
   const connect = Function('indexedDB',source + '\nreturn connect;')(indexedDB);
-  await connect();
-  assert.equal(updated.draft,snapshot);
-  assert.equal(updated.token,previous.token);
-  assert.equal(updated.autoSync,false);
-  assert.deepEqual(updated.favorites,[{id:'one'}]);
-  assert.equal(updated.mac,undefined);
-  assert.equal(updated.wake,undefined);
-  assert.equal(updated.serial,0);
+  assert.equal(await connect(),db);
+  assert.deepEqual(stores,[['pcs',{keyPath:'id'}],['settings',undefined]]);
 });
 
 test('keeps Quick Access ordering and hidden links independently from Favorites', () => {
@@ -227,7 +216,7 @@ test('keeps Quick Access ordering and hidden links independently from Favorites'
 
 test('searches actions by alias, category, description and permission', () => {
   const groups = [{id:'audio',title:'Playback',entries:[
-    {id:'play',name:'Resume music',description:'Toggle media',shortCommand:'bsm playnow',runnable:true},
+    {id:'play',name:'Resume music',description:'Toggle media',shortCommand:'bcm playnow',runnable:true},
     {id:'custom',name:'Resume custom music',custom:true,shortCommand:'ResumeCustom',runnable:true},
     {id:'disabled',name:'Resume unused',installed:false,shortCommand:'Unused',runnable:true},
   ]}];

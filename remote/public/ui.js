@@ -574,7 +574,7 @@ export function displaysPage(pc, state, h) {
     const [snapLabel, snap] = check('Snap to edges', true);
     const redrawLayout = () => {
       const current = Object.fromEntries([...outputs].map(([key,output]) => [key,output.collect()]).filter(([,value]) => value));
-      globalThis.BSMDisplayLayout.render(canvas,hint,current,inventory,(id,x,y) => {
+      globalThis.BCMDisplayLayout.render(canvas,hint,current,inventory,(id,x,y) => {
         outputs.get(id).position.value = x + ',' + y;
         redrawLayout();
       },() => snap.checked);
@@ -670,7 +670,7 @@ export function settingsPage(pc, state, h, pcs) {
   const manual = node('div', {class:'stack'}, field('Pairing link', invite),
     row(button('Continue', () => h.invitation(invite.value.trim()))));
   const pair = card(node('div', {class:'toolbar spread'}, node('h2', {}, 'Pair a PC'),
-    node('a', {class:'btn', href:'./guide.txt', target:'_blank', rel:'noopener'}, 'BSM Remote guide')),
+    node('a', {class:'btn', href:'./guide.txt', target:'_blank', rel:'noopener'}, 'BCM Remote guide')),
     invitation ? node('div', {class:'stack'},
       notice('Pair with ' + invitation.name),
       !invitation.code && field('Pairing code', code), field('Device name', device),
@@ -681,7 +681,7 @@ export function settingsPage(pc, state, h, pcs) {
         submit.disabled = false;
       }, {kind:'primary', disabled:state.pairing}), button('Use another invitation', () => h.invitation(null))))
       : node('div', {class:'stack'},
-        notice('In the desktop Manager, open BSM Remote and create a pairing invitation. Keep that section open until pairing finishes.'),
+        notice('In the desktop Manager, open BCM Remote and create a pairing invitation. Keep that section open until pairing finishes.'),
         scanner && row(button('Scan QR code', h.scan, {kind:'primary', symbol:'clipboard'})),
         !scanner && notice('Scan the Manager QR with your device camera or QR reader and open its link. For an installed web app, paste the pairing link here if the scan opens a separate browser.'),
         secure ? node('details', {}, node('summary', {}, 'Use a pairing link and code'), manual) : manual));
@@ -692,9 +692,9 @@ export function settingsPage(pc, state, h, pcs) {
     pc && pcSettings(pc),
     pc && wakeInfo(pc,state,h),
     card(node('h2', {}, 'Appearance'), field('Theme',theme),
-      notice('BSM Remote __REMOTE_VERSION__'), state.offlineReady && notice('Offline interface ready on this device.'),
+      notice('BCM Remote __REMOTE_VERSION__'), state.offlineReady && notice('Offline interface ready on this device.'),
       state.update && button('Install update', h.update, {kind:'primary'}),
-      state.install && button('Install BSM Remote',h.install)));
+      state.install && button('Install BCM Remote',h.install)));
 
   function pcSettings(pc) {
     const name = input(pc.name, {maxlength:64});

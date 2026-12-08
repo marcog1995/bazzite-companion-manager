@@ -1,0 +1,16 @@
+[Unit]
+Description=BCM Controller Shortcuts - bcm-controller-gamepads
+After=default.target
+StartLimitIntervalSec=90
+StartLimitBurst=12
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/share/bazzite-companion-manager/bin/bcm-controller-gamepads.py --run --config %h/.config/bazzite-companion-manager/controllers/generic.json
+Restart=on-failure
+RestartSec=15
+MemoryAccounting=true
+MemoryHigh=96M
+MemoryMax=192M
+TasksMax=32
+NoNewPrivileges=yes
+[Install]
+WantedBy=default.target

@@ -1,4 +1,4 @@
-/* Shared by KDE Manager and BSM Remote. Positions use KScreen logical pixels. */
+/* Shared by KDE Manager and BCM Remote. Positions use KScreen logical pixels. */
 (() => {
   const svgNS = 'http://www.w3.org/2000/svg';
   const position = /^(-?\d+),(-?\d+)$/;
@@ -155,5 +155,5 @@
     }
   }
 
-  globalThis.BSMDisplayLayout = {geometry,snap,render};
+  globalThis.BCMDisplayLayout = {geometry,snap,render};
 })();

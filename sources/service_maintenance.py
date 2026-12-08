@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Restart installed, enabled/active Bazzite Shortcuts services once each.
+"""Restart installed, enabled/active Bazzite Companion services once each.
 
 No SSH, Steam, display manager, or other third-party system units are touched.
 """
 from pathlib import Path
+
+import bcm_paths
 import argparse
 import os
 import subprocess
@@ -11,9 +13,9 @@ import sys
 
 from release_manager import KEYBOARD_UNITS
 
-USER_UNITS = ('bazzite-controller-steam.service', 'bazzite-controller-gamepads.service',
-              'bazzite-shortcuts-lan.service')
-SYSTEM_UNITS = (*KEYBOARD_UNITS, 'bazzite-shortcuts-ydotoold.service')
+USER_UNITS = (bcm_paths.STEAM_UNIT, bcm_paths.GAMEPAD_UNIT,
+              bcm_paths.REMOTE_UNIT)
+SYSTEM_UNITS = (*KEYBOARD_UNITS, bcm_paths.YDOTOOL_UNIT)
 
 
 def call(command):
@@ -39,8 +41,8 @@ def restart_managed(home=Path.home()):
             content=path.read_text(encoding='utf-8',errors='replace')
         except OSError as exc:
             errors.append(unit+': '+str(exc));continue
-        if ('bazzite-shortcuts-manager' not in content and
-            'Bazzite Toolkit' not in content and 'Bazzite Controller Shortcuts' not in content):
+        if ('bazzite-companion-manager' not in content and
+            'BCM Toolkit' not in content and 'BCM Controller Shortcuts' not in content):
             errors.append(unit+': installed file identity is not recognized');continue
         prefix=['sudo','systemctl'] if system else ['systemctl','--user']
         enabled=call(prefix+['is-enabled','--quiet',unit])
@@ -69,7 +71,7 @@ def restart_managed(home=Path.home()):
     return 0
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description='Restart installed Bazzite Shortcuts services')
+    parser=argparse.ArgumentParser(description='Restart installed Bazzite Companion services')
     parser.add_argument('--restart-managed',action='store_true',required=True)
     args=parser.parse_args()
     try:sys.exit(restart_managed())

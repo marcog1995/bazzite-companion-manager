@@ -280,7 +280,7 @@ def main():
           window.clipboardRequests = [];
           const original = window.fetch;
           window.fetch = (url, opts) => {
-            if (!url.endsWith('/remote/v1/clipboard')) return original(url, opts);
+            if (!url.endsWith('/bcm/v1/clipboard')) return original(url, opts);
             const body = JSON.parse(opts.body);
             window.clipboardRequests.push(body);
             return Promise.resolve(new Response(JSON.stringify(body.operation === 'read' ?
@@ -416,7 +416,7 @@ def main():
           const catalog = {...pc.snapshot.catalog,groups:[{id:'power',title:'Power',entries:[power]},{id:'clipboard',title:'Clipboard',entries:[clipboard]}]};
           const original = window.fetch;
           window.fetch = (url, opts) => {
-            if (!url.startsWith(pc.endpoint + '/remote/v1/')) return original(url, opts);
+            if (!url.startsWith(pc.endpoint + '/bcm/v1/')) return original(url, opts);
             const route = url.split('/').at(-1);
             if (route === 'wake-on-lan') return Promise.resolve(Response.json({observed:true,adapters:[
               {interface:'eno1',mac:'02:00:00:00:00:07',supported:true,enabled:true}
@@ -656,7 +656,7 @@ def main():
           const tab = stage.querySelector('#desktop-tools-tab');
           const area = stage.querySelector('#desktop-tools-area');
           area.getBoundingClientRect = () => ({left:0,top:0,width:400,height:700});
-          localStorage.removeItem('bsm-stream-tools-position');
+          localStorage.removeItem('bcm-stream-tools-position');
           const aborter = new AbortController();
           const tools = trackDesktopTools(stage,aborter.signal);
           const emit = (type,x,y,pointerType='touch') => tab.dispatchEvent(new PointerEvent(type,{

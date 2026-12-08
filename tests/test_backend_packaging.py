@@ -17,13 +17,13 @@ class BackendPackagingTests(unittest.TestCase):
     def test_bundled_remote_assets_are_required_and_checked(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         archive = build_pyz(current_version(), directory)
-        for asset, error in (('index.html','Missing BSM Remote'), ('app.js','integrity mismatch'),
+        for asset, error in (('index.html','Missing BCM Remote'), ('app.js','integrity mismatch'),
                              ('scanner.js','integrity mismatch'), ('vendor/jsQR-1.4.0.js','integrity mismatch')):
             with self.subTest(asset=asset), ZipFile(archive) as source:
                 candidate=directory/(Path(asset).name+'.pyz')
                 with ZipFile(candidate,'w') as target:
                     for member in source.infolist():
-                        if member.filename == 'BSM-Remote/'+asset:
+                        if member.filename == 'BCM-Remote/'+asset:
                             if asset != 'index.html':
                                 target.writestr(member,b'Invalid web app bytes')
                         else:
@@ -42,7 +42,7 @@ class BackendPackagingTests(unittest.TestCase):
                     for member in source.infolist():
                         if member.filename != helper:
                             package.writestr(member,source.read(member))
-                with self.assertRaisesRegex(ValueError,'Missing.*'+label):
+                with self.assertRaisesRegex(ValueError,'missing required'):
                     release_manager.inspect_pyz(candidate)
 
     def test_zip_launcher_uses_extracted_wake_helper(self):
@@ -94,13 +94,11 @@ with patch.dict(os.environ, {'HOME': home}), patch.object(runpy, 'run_path', exe
         release_manager.extract_payload(archive, payload)
         home = directory / 'home'
         home.mkdir()
-        backend = home / '.local/share/bazzite-shortcuts-manager/backend'
+        backend = home / '.local/share/bazzite-companion-manager/backend'
         wake_helper = backend / 'wake_on_lan.py'
         backend.mkdir(parents=True)
         wake_helper.write_text('obsolete version')
-        legacy = backend / 'wake_on_controller.py.bsm-wake-original'
-        legacy.touch()
-        installer = payload / 'Bazzite-Complete/Bazzite-Toolkit/install-components.py'
+        installer = payload / 'BCM-Components/BCM-Toolkit/install-components.py'
         subprocess.run([
             sys.executable, '-I', '-B', '-c',
             'from pathlib import Path\n'
@@ -110,7 +108,6 @@ with patch.dict(os.environ, {'HOME': home}), patch.object(runpy, 'run_path', exe
             '    runpy.run_path(sys.argv[1])["setup_shared_backend"]()\n',
             str(installer), str(home),
         ], check=True)
-        self.assertFalse(legacy.exists())
         self.assertEqual(wake_helper.read_bytes(), (payload / 'wake_on_lan.py').read_bytes())
         subprocess.run([
             sys.executable, '-I', '-B', '-c',
@@ -152,7 +149,7 @@ with patch.object(Path,'home',return_value=home):
     assert 'remote_access' not in sys.modules
     conf = install_selected.CONF
     conf.mkdir(parents=True)
-    (conf/'version').write_text('1.7.0')
+    (conf/'version').write_text('1.0.0')
     state = {
         conf/'remote-devices.json': b'{"device":"fixture"}',
         conf/'remote-invite.json': b'{"invitation":"fixture"}',
@@ -174,7 +171,7 @@ with patch.object(Path,'home',return_value=home):
             return subprocess.CompletedProcess(argv,0)
         return run(argv,**kwargs)
 
-    parts = ['bsm-remote','decky','remote-desktop']
+    parts = ['bcm-remote','decky','remote-desktop']
     with (patch.object(update_install,'installed_components',return_value=parts),
           patch.object(install_selected,'snapshot_services',return_value=[]),
           patch.object(subprocess,'run',side_effect=run_update),
@@ -197,7 +194,7 @@ def verify_staged(launcher, title, *, on_completion):
     staged = launcher.parent
     try:
         assert {file.name for file in staged.iterdir()} == {
-            'release.pyz','release_manager.py','update_install.py','install_selected.py',
+            'release.pyz','release_manager.py','bcm_paths.py','update_install.py','install_selected.py',
             'decky_installer.py','run-update.sh',
         }
         subprocess.run([sys.executable,'-I','-B','-c',script,str(staged),str(staged/'release.pyz'),
@@ -262,9 +259,9 @@ for code in (0, 7):
     assert stopped.is_set() == (code == 0)
 
     def inspect_handoff(command, **options):
-        descriptor = int(options['env']['BSM_UPDATE_REPORT_FD'])
+        descriptor = int(options['env']['BCM_UPDATE_REPORT_FD'])
         assert descriptor in options['pass_fds']
-        with patch.dict(os.environ, {'BSM_UPDATE_REPORT_FD':str(os.dup(descriptor))}):
+        with patch.dict(os.environ, {'BCM_UPDATE_REPORT_FD':str(os.dup(descriptor))}):
             assert manager.inherit_update_report() == http.update_report
     if report['success']:
         with patch.object(manager.subprocess,'Popen',side_effect=inspect_handoff):

@@ -115,7 +115,7 @@ export function toolsShortcut(event) {
   return event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.code === 'F10';
 }
 
-const TOOLS_POSITION = 'bsm-stream-tools-position';
+const TOOLS_POSITION = 'bcm-stream-tools-position';
 const EDGES = ['left','right','top','bottom'];
 const clamp = (value, min, max) => Math.min(Math.max(value,min),max);
 
@@ -409,7 +409,7 @@ export function attachDesktopViewer(frame, handlers) {
     }
     #sidebar-root,.video-stats {display:none!important}
     .stream-keyboard-native button {display:none!important}
-    .bsm-keyboard-proxy {
+    .bcm-keyboard-proxy {
       position:fixed;top:8px;left:8px;width:2px;height:2px;margin:0;padding:0;
       min-width:0;min-height:0;font-size:16px;opacity:.01;pointer-events:none;
     }

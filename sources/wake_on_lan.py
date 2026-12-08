@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+
+import bcm_paths
 import re
 import shutil
 import subprocess
@@ -110,7 +112,7 @@ def ethernet_flags(output):
 
 
 def state_file(home):
-    return home/'.config/bazzite-shortcuts-manager/wake-on-lan.json'
+    return bcm_paths.config_dir(home)/'wake-on-lan.json'
 
 
 def records(home):

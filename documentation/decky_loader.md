@@ -1,14 +1,14 @@
 # Decky Loader — Controller shortcuts
 
 1. Install **Controllers** and **Decky Loader Plugin** from **Install & updates** in the KDE Manager. Decky Loader must already be installed.
-2. Open Decky in Steam Game Mode and choose **Bazzite Shortcuts Manager**.
+2. Open Decky in Steam Game Mode and choose **Bazzite Companion Manager**.
 3. Open **View Mappings** to see saved shortcuts, including disabled ones. Scroll with D-pad up/down or touch. Change controller profiles with L1/R1 (LB/RB), D-pad left/right or the two arrows beside the controller name. Press B or Circle to go back.
 4. Choose **Open Mapping Editor** to add or edit shortcuts. A new shortcut uses the chosen action's name until you edit it. Select **Save changes** to apply your edits.
 
-Both mapping pages start with the first connected recognized physical controller reported by Linux. Decky uses the oldest udev initialization timestamp available for each controller family. Where no timestamp is available, family order is Steam Controller, DualSense, DualShock 4, then Xbox. Steam Input virtual mirrors are ignored. If no physical controller can be identified, Decky uses **Preferred Controller** from the KDE Manager. This preference and any open edits stay independent of controller connections. Manual selection stays available in each page.
+Both pages open on **Preferred Controller** from the KDE Manager. Switch profiles using the navigation controls in each page. An in-progress editor draft remains available when returning from a picker. Changing profiles in Decky leaves the saved preference intact.
 
-This one-shot detection uses the Manager's installed Linux readers. The Steamworks Steam Input API requires an initialized app and its own frame updates. Gamescope provides the compositor and the Decky navigation handles buttons. Neither supplies the connection order used by this feature. [Steam Input API](https://partner.steamgames.com/doc/api/ISteamInput) · [Gamescope](https://github.com/ValveSoftware/gamescope)
+Both **Uninstall Manager** and **Complete Cleanup** remove the BCM plugin files and preserve Decky Loader, its active and enabled state, Steam integration and other plugins. If the plugin is currently open, Decky can keep its existing entry in memory until its next startup. For immediate removal from an active Decky session, use Decky's own uninstall action for **Bazzite Companion Manager** before running the Manager cleanup.
 
-### Initial controller selection
+If Decky is absent from Steam's Quick Access menu, use `systemctl status plugin_loader.service` in Desktop Mode and inspect `journalctl -b -u plugin_loader.service`. Use `--user` on those commands if Decky was installed as a user service. If the service is inactive and its unit is installed, an authorized administrator can start that existing service with `sudo systemctl start plugin_loader.service` (or `systemctl --user start plugin_loader.service`). If it is already active, return to Game Mode through the normal session controls and check whether the Steam frontend attaches. Keep `~/homebrew/plugins`, `~/homebrew/settings` and the global loader configuration in place. A live Quick Access check and opening another plugin verify more than Bazzite Portal's installation status. [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader)
 
-**View Mappings** and **Open Mapping Editor** detect the physical controller when opened. BlueZ Bluetooth gamepads can use Linux UHID. Steam Input virtual mirrors are excluded. If several supported controllers are connected, the oldest udev initialization timestamp takes precedence. Ties and missing timestamps use a stable family order. The original connection order may be unavailable after a driver or receiver reset. If recognition is unavailable, the plugin uses **Preferred Controller** without changing the saved preference or mappings. The selection stays in place during editing.
+[Steam Game Mode compatibility](GAMEMODE.md)

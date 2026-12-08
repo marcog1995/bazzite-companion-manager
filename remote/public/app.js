@@ -293,7 +293,7 @@ function closeDesktopOverlay() {
 
 async function openDesktop(stream, options) {
   const result = await request(stream.pc,'desktop-start',options);
-  if (typeof result.path !== 'string' || !result.path.startsWith('/desktop/stream.html?') ||
+  if (typeof result.path !== 'string' || !result.path.startsWith('/bcm-desktop/stream.html?') ||
       typeof result.lease !== 'string') throw Error('The streaming service returned an invalid session.');
   if (stream !== desktopStream) {
     return request(stream.pc,'desktop-stop',{lease:result.lease});
@@ -614,7 +614,7 @@ function decodeInvite(value) {
   const sameLocalPort = location.protocol === 'http:' && url.protocol === 'http:' && url.port && url.port === location.port;
   if ((url.origin !== location.origin && !sameLocalPort) || url.username || url.password ||
       url.pathname !== '/' || url.search || !/^#pair=[A-Za-z0-9_-]{1,2294}$/.test(url.hash)) {
-    throw Error('Use a pairing link created for this BSM Remote address.');
+    throw Error('Use a pairing link created for this BCM Remote address.');
   }
   const encoded = url.hash.slice(6).replaceAll('-', '+').replaceAll('_','/');
   try {
@@ -907,7 +907,7 @@ const handlers = {
   profile: safe(async (section,file) => {
     if (!file) {
       const profile = await online('profile-exchange',{section});
-      download('bsm-'+section+'.json',JSON.stringify(profile,null,2),'application/json');
+      download('bcm-'+section+'.json',JSON.stringify(profile,null,2),'application/json');
       return;
     }
     if (file.size > 490_000) throw Error('This profile file is too large.');
@@ -1108,12 +1108,12 @@ const handlers = {
   }),
   backup: safe(() => {
     const {draft,autoSync,favorites,quickAccess} = current();
-    download('bsm-remote-backup.json',JSON.stringify(backup(draft,{theme,autoSync,favorites,quickAccess}),null,2),'application/json');
+    download('bcm-remote-backup.json',JSON.stringify(backup(draft,{theme,autoSync,favorites,quickAccess}),null,2),'application/json');
   }),
   restore: safe(async file => {
     const done = completionNotice({returnToTop:true});
     const page = pageRevision;
-    if (!file || file.size > 512_000) throw Error('Choose a BSM Remote JSON backup under 512 KB.');
+    if (!file || file.size > 512_000) throw Error('Choose a BCM Remote JSON backup under 512 KB.');
     const pc = current();
     const data = JSON.parse(await file.text());
     const draft = importBackup(data,pc.draft,pc.snapshot);
@@ -1133,7 +1133,7 @@ const handlers = {
   }),
   pdf: safe(sections => {
     if (!sections.length) throw Error('Choose at least one PDF section.');
-    download('bsm-remote-reference.pdf', referencePDF(current(),sections),'application/pdf');
+    download('bcm-remote-reference.pdf', referencePDF(current(),sections),'application/pdf');
   }),
   review: () => go('conflict'),
   resolve: safe(async choices => {

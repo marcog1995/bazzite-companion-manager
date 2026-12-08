@@ -7,7 +7,7 @@
 To send clipboard text using Termux and Termux:API:
 
 ```bash
-termux-clipboard-get | ssh USER@PC_ADDRESS '~/.local/share/bazzite-shortcuts-manager/bin/ClipboardSend'
+termux-clipboard-get | ssh USER@PC_ADDRESS '~/.local/share/bazzite-companion-manager/bin/ClipboardSend'
 ```
 
 Replace `USER` and `PC_ADDRESS` with your values. If a short alias is unavailable in your SSH shell, use its full command as listed in the Manager. Use SSH only on trusted connections.

@@ -84,7 +84,7 @@ export class DesktopAudio {
         // Keep one output and the browser's native Opus decoder. The upstream
         // player still owns the track and its lifetime.
         source.srcObject = null;
-        const sync = () => this.setTrack(this.source?.getAudioTracks()[0],frame.contentWindow?.bsmDesktopPeer,signal);
+        const sync = () => this.setTrack(this.source?.getAudioTracks()[0],frame.contentWindow?.bcmDesktopPeer,signal);
         this.source.addEventListener('addtrack',sync,{signal});
         this.source.addEventListener('removetrack',sync,{signal});
         observer.disconnect();

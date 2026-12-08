@@ -1,4 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-# Receives iPhone clipboard via argv or stdin, Android via stdin, and controller --copy/--paste.
-exec /usr/bin/python3 "$HOME/.local/share/bazzite-shortcuts-manager/bin/clipboard_bridge.py" "$@"

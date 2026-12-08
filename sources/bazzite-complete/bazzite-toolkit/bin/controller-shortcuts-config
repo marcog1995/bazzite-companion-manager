@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-exec /usr/bin/python3 "$HOME/.local/share/bazzite-shortcuts-manager/bin/controller_configurator.py" "$@"

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Apply a locally selected, validated full release update in a visible terminal.
 
-The KDE application copy is placed in ~/.local/opt/bazzite-shortcuts-manager.
+The KDE application copy is placed in ~/.local/opt/bazzite-companion-manager.
 """
 from __future__ import annotations
 import argparse
 import json
 import os
 from pathlib import Path
+
+import bcm_paths
 import subprocess
 import sys
 import tempfile
@@ -17,9 +19,9 @@ import release_manager as release
 from install_selected import component_transaction
 
 HOME=Path.home()
-CONF=HOME/'.config/bazzite-shortcuts-manager'
-APP=HOME/'.local/share/bazzite-shortcuts-manager'
-ALLOWED={'ssh','clipboard','audio','displays','session','steam','power','system','bsm-remote','remote-desktop','keyboard','display-manager','decky','controller-runtime'}
+CONF=bcm_paths.config_dir(HOME)
+APP=bcm_paths.data_dir(HOME)
+ALLOWED={'ssh','clipboard','audio','displays','session','steam','power','system','bcm-remote','remote-desktop','keyboard','display-manager','decky','controller-runtime'}
 
 
 def installed_components():
@@ -34,7 +36,7 @@ def installed_components():
     # modules manually. Never reactivate LAN, Decky or hotkey readers solely
     # because their old manifest entries remain.
     observed_optional = {
-        'bsm-remote': (APP/'remote-app/index.html').is_file(),
+        'bcm-remote': (APP/'remote-app/index.html').is_file(),
         'remote-desktop': (CONF/'remote-desktop/settings.json').is_file(),
         'keyboard': any((Path('/etc/systemd/system')/unit).is_file()
                         for unit in release.KEYBOARD_UNITS),
@@ -50,20 +52,20 @@ def installed_components():
     }
     for c,name in scripts.items():
         if (APP/'bin'/name).is_file():selection.add(c)
-    if observed_optional['bsm-remote'] or release.lan_web_installed(HOME):selection.add('bsm-remote')
+    if observed_optional['bcm-remote'] or release.lan_web_installed(HOME):selection.add('bcm-remote')
     if observed_optional['remote-desktop']:selection.add('remote-desktop')
     if observed_optional['keyboard']:selection.add('keyboard')
-    controller=(APP/'bin/steam_hid.py').is_file() and (APP/'bin/bazzite-controller-gamepads.py').is_file()
-    controller|=(HOME/'.config/systemd/user/bazzite-controller-steam.service').is_file()
+    controller=(APP/'bin/steam_hid.py').is_file() and (APP/'bin/bcm-controller-gamepads.py').is_file()
+    controller|=(HOME/'.config/systemd/user/bcm-controller-steam.service').is_file()
     if controller:selection.add('controller-runtime')
     if release.managed_ssh_installed():selection.add('ssh')
     else:selection.discard('ssh')
-    decky=HOME/'homebrew/plugins/BazziteShortcutsManager'
+    decky=HOME/'homebrew/plugins/BazziteCompanionManager'
     identity=decky/'plugin.json'
     try:
         if (not decky.is_symlink() and not identity.is_symlink() and
             (metadata:=json.loads(identity.read_text(encoding='utf-8'))) and
-            isinstance(metadata,dict) and metadata.get('name')=='BazziteShortcutsManager'):
+            isinstance(metadata,dict) and metadata.get('name')==bcm_paths.NAME):
             selection.add('decky')
             selection.add('controller-runtime')
     except (OSError,ValueError,TypeError):pass
@@ -90,36 +92,23 @@ def preview(path,mode):
     parts=installed_components()
     return {'version':info['version'],'currentVersion':current,'scope':'manager',
             'fullUpdate':True,'components':parts,'kind':info.get('kind','zip'),'sha256':info['sha256'],
-            'description':'Complete Manager update: update the permanent KDE app, BSM Remote and the installed components.'}
+            'description':'Complete Manager update: update the permanent KDE app, BCM Remote and the installed components.'}
 
 
 def apply(package,mode):
     if os.geteuid()==0:raise ValueError('Launch the update as your desktop user, not root')
     with release.installation_lock():
-        result = apply_locked(package,mode)
-    settings = CONF/'remote-settings.json'
-    manager = APP/'backend/manager.py'
-    if result == 0 and settings.is_file() and manager.is_file() and not settings.is_symlink() and not manager.is_symlink():
-        try:
-            config = json.loads(settings.read_text(encoding='utf-8'))
-            entries = config.get('connections',{})
-            tail = entries.get('tailscale',{}) if isinstance(entries,dict) else {}
-            if tail.get('enabled') and tail.get('tlsProvider') == 'tailscale':
-                print('Migrating the previous Tailscale listener to Serve…',flush=True)
-                subprocess.run([sys.executable,str(manager),'--migrate-tailscale'],check=True)
-        except (OSError,ValueError,TypeError,AttributeError,subprocess.CalledProcessError):
-            print('Tailscale Serve migration needs attention. Review the saved connection in BSM Remote.',flush=True)
-    return result
+        return apply_locked(package,mode)
 
 
 def apply_locked(package,mode):
     plan=preview(package,mode)
-    print('Bazzite Shortcuts Manager update',flush=True)
+    print('Bazzite Companion Manager update',flush=True)
     print('Current version:',plan['currentVersion'],'New version:',plan['version'])
     print('Mode:',plan['description'])
     print('Previously installed modules:',', '.join(plan['components']) or '(none)')
     print('Saved configuration, actions and custom scripts are preserved.')
-    with tempfile.TemporaryDirectory(prefix='bsm-release-') as workspace:
+    with tempfile.TemporaryDirectory(prefix='bcm-release-') as workspace:
         directory=Path(workspace)
         candidate=directory/'candidate.pyz'
         if plan.get('kind')=='pyz':
@@ -134,16 +123,16 @@ def apply_locked(package,mode):
         release.extract_payload(candidate,source)
         parts=set(plan['components'])
         with zipfile.ZipFile(candidate) as archive:
-            _,icon_path=release.icon_identity(archive.read('assets/bsm-icon.png'))
+            _,icon_path=release.icon_identity(archive.read('assets/bcm-icon.png'))
         launcher_paths=(release.APP_FILE,release.DESKTOP_FILE,icon_path)
         with component_transaction(parts,extra_paths=launcher_paths) as attempted:
             if parts or (CONF/'version').is_file() or (APP/'backend/manager.py').is_file():
-                core=source/'Bazzite-Complete/Bazzite-Toolkit/install-components.py'
+                core=source/'BCM-Components/BCM-Toolkit/install-components.py'
                 print('\n=== Update installed action modules and dependencies ===',flush=True)
                 subprocess.run([sys.executable,str(core),'--components',','.join(sorted(parts)),'--upgrade'],check=True)
                 if 'controller-runtime' in parts:
                     print('\n=== Update existing controller readers ===',flush=True)
-                    subprocess.run(['bash',str(source/'Bazzite-Complete/Bazzite-Controller-Shortcuts/install.sh'),'--upgrade'],check=True)
+                    subprocess.run(['bash',str(source/'BCM-Components/BCM-Controller-Shortcuts/install.sh'),'--upgrade'],check=True)
                 if 'decky' in parts:
                     attempted.add('decky')
                     print('\n=== Update installed Decky plugin ===',flush=True)

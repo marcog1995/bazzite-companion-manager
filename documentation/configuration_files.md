@@ -8,4 +8,4 @@ JSON exports contain saved profiles or mappings. Use **Apply this layout** to ac
 
 The release ZIP includes `profiles/controller-defaults.json`. A controller import replaces the four saved controller profiles together.
 
-Settings are under `~/.config/bazzite-shortcuts-manager/`. Executables and imported scripts are under `~/.local/share/bazzite-shortcuts-manager/`. Back up the managed `actions/` directory if your mappings use custom scripts.
+Settings are under `~/.config/bazzite-companion-manager/`. Executables and imported scripts are under `~/.local/share/bazzite-companion-manager/`. Back up the managed `actions/` directory if your mappings use custom scripts.

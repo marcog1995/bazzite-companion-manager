@@ -16,7 +16,7 @@ OUTPUT=re.compile(r"^\s*Output:\s*\d+\s+([A-Za-z0-9_-]+)\b",re.M)
 @contextmanager
 def display_operation_lock():
     runtime = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
-    with (runtime/'bsm-display.lock').open('a') as lock:
+    with (runtime/'bcm-display.lock').open('a') as lock:
         try:
             fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:

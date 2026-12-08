@@ -1,6 +1,6 @@
 const VERSION = '__REMOTE_VERSION__-__BUILD_ID__';
 const scope = new URL(self.registration.scope);
-const prefix = 'bsm-remote:' + scope.pathname + ':';
+const prefix = 'bcm-remote:' + scope.pathname + ':';
 const cacheName = prefix + VERSION;
 const assets = [
   'index.html', 'styles.css', 'app.js', 'model.js', 'storage.js', 'ui.js', 'pdf.js', 'scanner.js', 'qr-worker.js',

@@ -1,8 +1,8 @@
 {
-  "id": "./",
-  "name": "BSM Remote",
-  "short_name": "BSM Remote",
-  "description": "Manage Bazzite shortcuts and control your paired PCs.",
+  "id": "./bcm-remote",
+  "name": "BCM Remote",
+  "short_name": "BCM Remote",
+  "description": "Manage and control your Bazzite PC.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

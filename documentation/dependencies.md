@@ -10,7 +10,7 @@ The desktop Manager requires Bazzite with KDE Plasma, Python 3.11 or later and K
 | Displays | `kscreen-doctor` |
 | Steam | `xprop` |
 | System controls | `bluetoothctl`, `nmcli` |
-| BSM Remote | `lego` 5 (automatic HTTPS certificate setup), OpenSSL, `qrencode-libs` (pairing QR codes) |
+| BCM Remote | `lego` 5 (automatic HTTPS certificate setup), OpenSSL, `qrencode-libs` (pairing QR codes) |
 
 Use **Install & updates → Preview selected components** to see needed packages. The installer stages missing supported packages and tells you if a Bazzite reboot is needed. Install Decky Loader separately to use the optional plugin.
 
@@ -18,7 +18,7 @@ The desktop window uses Qt 6 WebEngine through PySide6 or PyQt6, or GTK 4 with W
 
 The installer uses systemd, sudo and GNU tar. Controller and keyboard readers need access to the corresponding Linux input devices. Display capture uses an active Plasma session. Game Mode switching needs the session tools supplied on compatible Bazzite images. Steam actions need Steam, and audio actions use `wpctl` when available.
 
-**Wake-on-LAN (Ethernet)** uses NetworkManager and the host's `ethtool` to configure and verify the wired adapter. The Manager reports a missing utility or unsupported driver in the desktop BSM Remote panel.
+**Wake-on-LAN (Ethernet)** uses NetworkManager and the host's `ethtool` to configure and verify the wired adapter. The Manager reports a missing utility or unsupported driver in the desktop BCM Remote panel.
 
 **Wake-on-Controller** uses host systemd tools, the system D-Bus, udev and Linux sysfs. Bluetooth wake uses BlueZ. The Manager also detects `bluetoothctl`, which is optional for wake. **Controllers → Wake-on-Controller** reports missing components and only offers **Install Missing Dependencies** if the system has a Bluetooth interface and the BlueZ package is confirmed missing. It uses the existing Bazzite package installer for that explicit request. An unavailable system bus, missing kernel wake interface or disabled adapter needs its own diagnostic. A normal uninstall keeps system packages. The full-uninstall preview lists the RPM layers eligible for optional removal.
 

@@ -1,4 +1,4 @@
-"""Configure and inspect the private Tailscale Serve route used by BSM Remote."""
+"""Configure and inspect the private Tailscale Serve route used by BCM Remote."""
 from __future__ import annotations
 
 from functools import lru_cache
@@ -95,7 +95,7 @@ def status(config=None):
             try:
                 port = (urlsplit(config.get('endpoint','')).port if config else None) or PORT
                 configured = _owned(_serve_status(),domain,port)
-                message = 'Private Tailscale Serve route is active.' if configured else 'Tailscale is ready to set up BSM Remote.'
+                message = 'Private Tailscale Serve route is active.' if configured else 'Tailscale is ready to set up BCM Remote.'
             except ValueError as error:
                 message = str(error)
     return {'available':installed,'daemon':daemon,'running':running,'state':state,'message':message,
@@ -167,7 +167,7 @@ def _serve(*args, interactive=False):
                 return
         except (OSError,subprocess.SubprocessError):
             break
-    raise ValueError('Tailscale Serve could not change the BSM Remote listener. Check Tailscale permissions.')
+    raise ValueError('Tailscale Serve could not change the BCM Remote listener. Check Tailscale permissions.')
 
 
 def _wait_for_daemon(info):
@@ -284,8 +284,8 @@ def _request_https_consent():
                 key.endswith(f':{port}') and enabled for key,enabled in _serve_map(routes,'AllowFunnel').items()):
             raise ValueError('The temporary Tailscale setup port is in use. Try setup again.')
         # Foreground Serve owns only the life of this CLI process. The target
-        # is harmless static text, with no BSM API, credentials or other data.
-        command = ['tailscale','serve',f'--https={port}','text:BSM Remote is preparing HTTPS.']
+        # is harmless static text, with no BCM API, credentials or other data.
+        command = ['tailscale','serve',f'--https={port}','text:BCM Remote is preparing HTTPS.']
         with subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT) as cli, selectors.DefaultSelector() as selector:
             selector.register(cli.stdout,selectors.EVENT_READ)
@@ -404,7 +404,7 @@ def configuration(current, *, interactive=False):
               'staticDirectory':str(access.app_directory())}
     try:
         if not _owned(_serve_status(),domain,port):
-            raise ValueError('Tailscale did not confirm the private BSM Remote Serve route.')
+            raise ValueError('Tailscale did not confirm the private BCM Remote Serve route.')
     except ValueError:
         if not owned:
             remove(config,interactive=interactive)
@@ -418,7 +418,7 @@ def remove(config, *, interactive=False):
     endpoint = urlsplit(config.get('endpoint',''))
     domain,port = ts_hostname(endpoint.hostname),endpoint.port
     if not domain or not port:
-        raise ValueError('The saved BSM Tailscale endpoint is invalid.')
+        raise ValueError('The saved BCM Tailscale endpoint is invalid.')
     if _owned(_serve_status(),domain,port):
         _serve(f'--https={port}','off',interactive=interactive)
         return True

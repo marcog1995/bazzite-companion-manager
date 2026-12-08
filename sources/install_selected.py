@@ -7,23 +7,25 @@ from contextlib import contextmanager
 import importlib.util
 import os
 from pathlib import Path
+
+import bcm_paths
 import pwd
 import shutil
 import subprocess
 import sys
 import tempfile
 
-from release_manager import (KEYBOARD_UNITS, LEGACY_KEYBOARD_UNITS, REMOTE_DEVICES_FILE,
-                             REMOTE_INVITE_FILE, installation_lock, lan_http_marker)
+from release_manager import (KEYBOARD_UNITS, REMOTE_DEVICES_FILE,
+                             REMOTE_INVITE_FILE, installation_lock)
 
 HOME = Path.home()
-APP = HOME / '.local/share/bazzite-shortcuts-manager'
-CONF = HOME / '.config/bazzite-shortcuts-manager'
+APP = bcm_paths.data_dir(HOME)
+CONF = bcm_paths.config_dir(HOME)
 USER_UNITS = HOME / '.config/systemd/user'
 SYSTEM_UNITS = Path('/etc/systemd/system')
-LAN_UNIT = 'bazzite-shortcuts-lan.service'
-CONTROLLER_UNITS = ('bazzite-controller-steam.service', 'bazzite-controller-gamepads.service')
-YDO_UNIT = 'bazzite-shortcuts-ydotoold.service'
+LAN_UNIT = bcm_paths.REMOTE_UNIT
+CONTROLLER_UNITS = (bcm_paths.STEAM_UNIT, bcm_paths.GAMEPAD_UNIT)
+YDO_UNIT = bcm_paths.YDOTOOL_UNIT
 TAR_METADATA = ['--acls', '--xattrs']
 
 
@@ -75,10 +77,10 @@ def snapshot_paths(parts, directory, system_backups, extra_paths=()):
     privileged = []
     if 'displays' in parts:
         user.append(CONF/'displays.json')
-    if 'bsm-remote' in parts:
-        user.extend([USER_UNITS/LAN_UNIT,lan_http_marker(HOME),CONF/'lan-credentials.json',
+    if 'bcm-remote' in parts:
+        user.extend([USER_UNITS/LAN_UNIT,
                      APP/'remote-app',CONF/'remote-tls/imported',CONF/'remote-settings.json',
-                     CONF/'remote-https-settings.json',CONF/REMOTE_DEVICES_FILE,CONF/REMOTE_INVITE_FILE])
+                     CONF/REMOTE_DEVICES_FILE,CONF/REMOTE_INVITE_FILE])
     if 'remote-desktop' in parts:
         user.extend([APP/'remote-desktop',CONF/'remote-desktop'])
     if 'controller-runtime' in parts:
@@ -87,17 +89,15 @@ def snapshot_paths(parts, directory, system_backups, extra_paths=()):
         user.extend(USER_UNITS/unit for unit in CONTROLLER_UNITS)
     if 'keyboard' in parts:
         user.append(CONF/'hotkeys.json')
-        privileged.append(Path('/usr/local/libexec/bazzite-shortcuts-manager/keyboard_hotkeys.py'))
+        privileged.append(Path('/usr/local/libexec/bazzite-companion-manager/keyboard_hotkeys.py'))
         privileged.extend(SYSTEM_UNITS/unit for unit in KEYBOARD_UNITS)
-        privileged.extend(SYSTEM_UNITS/(unit+'.d')/'zzzz-bazzite-shortcuts.conf'
-                          for unit in LEGACY_KEYBOARD_UNITS)
     if 'clipboard' in parts:
         privileged.append(SYSTEM_UNITS/YDO_UNIT)
     if 'power' in parts:
-        privileged.append(Path('/etc/sudoers.d')/('bazzite-shortcuts-power-'+username))
+        privileged.append(Path('/etc/sudoers.d')/('bcm-power-'+username))
     if 'display-manager' in parts:
         user.append(CONF/'display-manager-installed.json')
-        privileged.append(Path('/etc/sudoers.d')/('bazzite-shortcuts-display-manager-'+username))
+        privileged.append(Path('/etc/sudoers.d')/('bcm-display-manager-'+username))
     if 'decky' in parts:
         from decky_installer import DEST, PLUGINS
         owner = PLUGINS if PLUGINS.exists() else PLUGINS.parent
@@ -120,7 +120,7 @@ def snapshot_paths(parts, directory, system_backups, extra_paths=()):
         metadata = [*TAR_METADATA, '--selinux'] if prefix else TAR_METADATA
         existing = [path.relative_to('/') for path in paths if present(path, prefix)]
         if prefix:
-            result=run([*prefix,'mktemp','-d','/var/tmp/bsm-system-rollback.XXXXXXXXXX'],
+            result=run([*prefix,'mktemp','-d','/var/tmp/bcm-system-rollback.XXXXXXXXXX'],
                        capture_output=True,text=True)
             system_dir=Path(result.stdout.strip())
             system_backups.append(system_dir)
@@ -135,7 +135,7 @@ def snapshot_paths(parts, directory, system_backups, extra_paths=()):
 
 def snapshot_services(parts, *, installing):
     user, system = [], []
-    if 'bsm-remote' in parts:
+    if 'bcm-remote' in parts:
         user.append(LAN_UNIT)
     if 'controller-runtime' in parts:
         user.extend(CONTROLLER_UNITS)
@@ -204,7 +204,7 @@ def restore(snapshot, services, firewall, reload_decky):
 @contextmanager
 def component_transaction(parts, *, changes_firewall=False, extra_paths=()):
     """Restore component files and service state if maintenance fails."""
-    directory = Path(tempfile.mkdtemp(prefix='bsm-install-rollback-'))
+    directory = Path(tempfile.mkdtemp(prefix='bcm-install-rollback-'))
     keep_backup = False
     system_backups = []
     attempted = set()
@@ -243,7 +243,7 @@ def component_transaction(parts, *, changes_firewall=False, extra_paths=()):
 def install(steps, preferred):
     import manager
 
-    spec = importlib.util.spec_from_file_location('bsm_core_installer', manager.CORE_INSTALLER)
+    spec = importlib.util.spec_from_file_location('bcm_core_installer', manager.CORE_INSTALLER)
     core = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(core)
     expanded, _, packages = core.plan(set(steps))

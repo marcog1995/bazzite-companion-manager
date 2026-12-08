@@ -12,7 +12,7 @@ export function textEdit(previous, next) {
 }
 
 // Like the Moonlight native keyboard, this editable element opens the system
-// keyboard. BSM retains a short suffix so IMEs can replace already typed words.
+// keyboard. BCM retains a short suffix so IMEs can replace already typed words.
 export class DesktopKeyboard {
   constructor(doc, {send, state, error, forward, signal}) {
     this.doc = doc;
@@ -25,7 +25,7 @@ export class DesktopKeyboard {
     this.composing = false;
     this.active = false;
     this.input = doc.createElement('textarea');
-    this.input.className = 'bsm-keyboard-proxy';
+    this.input.className = 'bcm-keyboard-proxy';
     this.input.setAttribute('aria-label','Native keyboard for the remote desktop');
     this.input.autocomplete = 'off';
     this.input.tabIndex = -1;
