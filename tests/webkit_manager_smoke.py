@@ -14,6 +14,9 @@ const requests = [];
 const wakeRequests = [];
 let cleanupRequest;
 let wakeGameMode = true;
+let wakeAlias = '';
+let wakeReconnect = false;
+let wakePractice = null;
 let wakeTest = null;
 let delayInvitation = false;
 let failHostnamePreview = false;
@@ -49,19 +52,25 @@ window.fetch = async (path, opts = {}) => {
       mac:'02:00:00:00:00:01',state:'System default',canEnable:true}],diagnostics:[]});
   }
   if (path === '/api/controller/wake') return Response.json({
-    sessionSwitch:{enabled:true,available:true,canTest:true},
+    sessionSwitch:{enabled:true,available:true,canTest:true,reconnectAvailable:true},
     sleep:{states:['mem'],modes:['deep'],active:'deep'},diagnostics:[],packages:[],
     adapters:[{id:'hub-fixture',name:'USB hub fixture',state:'Enabled',location:'1-2.4',diagnostic:'Shared hub'}],
     devices:[{id:'usb-fixture',name:'GameSir Nova Lite',state:'Via USB hub',connection:'USB',location:'1-2.4.3',
       present:true,names:[],diagnostic:'Wake is available through the shared USB hub.',hub:'hub-fixture',
       canTest:true,wakeVerified:wakeTest==='verified',lastWake:{observed:1796580000,gameMode:'confirmed'},
-      gameModeEnabled:wakeGameMode,testStatus:wakeTest}]
+      gameModeEnabled:wakeGameMode,testStatus:wakeTest},
+      {id:'bt-fixture',name:wakeAlias||'Wireless Controller',originalName:'Wireless Controller',alias:wakeAlias,
+        state:'Enabled',connection:'Bluetooth',present:true,names:[],canTest:true,gameModeEnabled:true,
+        reconnectEnabled:wakeReconnect,testStatus:wakePractice,testKind:'practice'}]
   });
   if (path === '/api/controller/wake/device') {
     const body = JSON.parse(opts.body);
     wakeRequests.push(body);
     if (body.action === 'session') wakeGameMode = body.enabled;
     if (body.action === 'test') wakeTest = 'pending';
+    if (body.action === 'rename') wakeAlias = body.name;
+    if (body.action === 'reconnect') wakeReconnect = body.enabled;
+    if (body.action === 'practice') wakePractice = 'pending';
     return Response.json({message:'Wake setting saved.'});
   }
   if (path === '/api/state') return Response.json({
@@ -273,6 +282,16 @@ def exercise(html, origin, width):
     assert run("return wakeRequests[1].action") == 'test'
     run("wakeTest='verified';document.querySelector('#wakeRefresh').click();return true;")
     wait_for(lambda: 'Game Mode confirmed' in run("return document.querySelector('#wakeDevices').textContent"))
+    run("""
+      window.prompt = () => 'Living Room DS4';
+      document.querySelector('[data-wake-rename="bt-fixture"]').click();
+      return true;
+    """)
+    wait_for(lambda: 'Living Room DS4' in run("return document.querySelector('#wakeDevices').textContent"))
+    run("document.querySelector('[data-wake-reconnect]').click();return true;")
+    wait_for(lambda: run("return document.querySelector('[data-wake-reconnect]').checked") == 'true')
+    run("document.querySelector('[data-wake-practice]').click();return true;")
+    wait_for(lambda: 'Practice ready' in run("return document.querySelector('#wakeDevices').textContent"))
     run("""
       document.querySelector('#overviewReset').click();
       document.querySelector('#completeCleanupPreview').click();

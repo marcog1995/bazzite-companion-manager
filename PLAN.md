@@ -4,7 +4,7 @@
 >
 > **Integration baseline:** Alberto's `experimental` at `31251ca` and the local 1.6.8 checkpoint `519631d`.
 >
-> **Current milestone:** 1.9.0 Experimental Integration. Product integration and reproducible test coverage are in place. Live hardware and network acceptance remains open.
+> **Current milestone:** 1.9.1 Experimental Integration. Product integration and reproducible test coverage are in place. Live hardware and network acceptance remains open.
 
 ---
 
@@ -57,6 +57,9 @@ The local baseline `d188c74` and Alberto's baseline `3e5571f` have identical Git
 
 - [x] Keep Alberto’s Ethernet MAC, copy, enable and restore panel in the Manager. Show read-only physical adapter status and MAC addresses to approved Remote devices, with separately labeled saved observations. Configure the active NetworkManager Ethernet profile and check `ethtool` support. Keep the original flags for restoration on selective removal, component reset or full uninstall.
 - [x] Keep Wake-on-Controller independent, including USB and Bluetooth diagnostics and the per-device Game Mode option.
+- [x] Add per-controller display names and an optional Bluetooth reconnection fallback for Game Mode. Accept one newly enumerated paired Bluetooth gamepad in a four-second resume window. Retain kernel and adapter attribution priority and record fallback matches separately.
+- [x] Add an optional practice pass through the same bounded detector without switching sessions. Cover late and competing reconnects, known unrelated IRQs, an incomplete suspend and alias persistence in fixtures.
+- [ ] Verify the new reconnect fallback on the physical DualShock 4, including a separate wake initiated by another device.
 - [ ] Verify real Magic Packet wake with compatible adapter and firmware and verify rollback after a profile or hardware change. Recheck controller wake on supported hardware.
 
 ## Remote Desktop Streaming

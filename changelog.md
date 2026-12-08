@@ -1,5 +1,10 @@
 # Release notes
 
+## 1.9.1 — Experimental integration
+
+- Add optional Game Mode switching on early Bluetooth controller reconnection after suspend.
+- Add a wake practice test and local names for detected controllers.
+
 ## 1.9.0 — Experimental integration
 
 - Show live connection status in Overview, use one operation log and add verified Tailscale reconfiguration.

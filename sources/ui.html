@@ -1813,17 +1813,34 @@ function renderWakeDevices(payload){
   const details=[device.connection,device.location,!device.present?'Unavailable':device.connected===false?'Disconnected':'']
    .filter(Boolean).join(' · ');
   const names=device.names.length?'<p class="mini-note">Detected inputs: '+device.names.map(esc).join(', ')+'</p>':'';
-  const gameModeResult={disabled:'Game Mode disabled',skipped:'Game Mode skipped',failed:'Game Mode switch failed',
-   requested:'Game Mode requested',confirmed:'Game Mode confirmed'}[device.lastWake?.gameMode];
+  const gameModeLabel=state=>({disabled:'Game Mode disabled',skipped:'Game Mode skipped',failed:'Game Mode switch failed',
+   requested:'Game Mode requested',confirmed:'Game Mode confirmed'}[state]||'');
+  const gameModeResult=gameModeLabel(device.lastWake?.gameMode);
   const observed=device.wakeVerified?'<p class="mini-note">Last verified wake · '+
    esc(new Date(device.lastWake.observed*1000).toLocaleString())+' · '+esc(gameModeResult||'')+'</p>':'';
-  const testStatus={pending:'Test ready. Suspend the PC and wake it with this controller, then refresh.',
-   unverified:'The last test did not identify this controller as the wake source.'}[device.testStatus];
+  const testStatus={
+   pending:device.testKind==='practice'?'Practice ready. Wake the PC with this controller alone, then refresh.':
+    'Test ready. Suspend the PC and wake it with this controller, then refresh.',
+   reconnected:'Practice detected a unique reconnection within four seconds of resume.',
+   unverified:device.testKind==='practice'?'Practice did not detect a unique early reconnection.':
+    'The last test did not identify this controller as the wake source.',
+  }[device.testStatus];
   const test=testStatus?'<p class="mini-note">'+esc(testStatus)+'</p>':'';
   const verify=device.canTest&&setting?.canTest?'<button class="btn tiny" type="button" data-wake-test="'+esc(device.id)+
    '"'+(device.testStatus==='pending'?' disabled':'')+'>Verify wake</button>':'';
   const gameMode=device.present&&setting?.enabled?'<label><input type="checkbox" role="switch" aria-label="Game Mode after wake from '+
    esc(device.name)+'" data-wake-session="'+esc(device.id)+'"'+(device.gameModeEnabled?' checked':'')+'> Game Mode after wake</label>':'';
+  const canReconnect=device.present&&device.connection==='Bluetooth'&&
+   ((setting?.reconnectAvailable&&device.canTest)||device.reconnectEnabled);
+  const reconnect=canReconnect&&(setting?.enabled||device.reconnectEnabled)?'<label title="An early reconnection can also follow a wake caused by another device."><input type="checkbox" data-wake-reconnect="'+esc(device.id)+'"'+
+   (device.reconnectEnabled?' checked':'')+'> Game Mode on early reconnect</label>':'';
+  const practice=canReconnect&&device.canTest&&setting?.canTest&&setting?.reconnectAvailable?'<button class="btn tiny" type="button" data-wake-practice="'+esc(device.id)+
+   '"'+(device.testStatus==='pending'?' disabled':'')+'>Practice wake</button>':'';
+  const rename=device.present?'<button class="btn tiny" type="button" data-wake-rename="'+esc(device.id)+
+   '" data-name="'+esc(device.alias||device.name)+'">Rename</button>':'';
+  const lastReconnect=device.lastReconnection?'<p class="mini-note">Last early reconnection · '+
+   esc(new Date(device.lastReconnection.observed*1000).toLocaleString())+' · '+
+   esc(gameModeLabel(device.lastReconnection.gameMode))+'</p>':'';
   const hub=payload.adapters.find(adapter=>adapter.id===device.hub);
   const enableHub=hub?.canEnable?'<button class="btn tiny" type="button" data-wake-hub="'+esc(hub.id)+
    '">Enable wake via USB hub</button>':'';
@@ -1832,9 +1849,10 @@ function renderWakeDevices(payload){
   const restore=device.canRestore?'<button class="btn tiny" type="button" data-wake-restore="'+esc(device.id)+
    '">Restore Previous Setting</button>':'';
   return '<article class="wake-device"><div><strong>'+esc(device.name)+'</strong><p class="mini-note">'+esc(details)+
-   '</p>'+names+'<p class="mini-note">'+esc(device.diagnostic)+'</p>'+observed+test+
+   '</p>'+(device.alias?'<p class="mini-note">Detected as '+esc(device.originalName)+'</p>':'')+names+
+   '<p class="mini-note">'+esc(device.diagnostic)+'</p>'+observed+lastReconnect+test+
    '</div><div class="controls"><span class="chip">'+esc(device.state)+'</span>'+
-   toggle+restore+enableHub+gameMode+verify+'</div></article>';
+   toggle+restore+enableHub+gameMode+reconnect+verify+practice+rename+'</div></article>';
  }).join('')||'<p class="mini-note">No controllers detected. Pair a Bluetooth controller or connect a USB device, then refresh.</p>';
 }
 async function loadWakeDevices(){
@@ -1869,11 +1887,13 @@ $('controllerWake').ontoggle=()=>{
 $('wakeRefresh').onclick=()=>run(loadWakeDevices);
 $('wakeInstallDependencies').onclick=()=>run(()=>runWakeOperation('/api/controller/wake/dependencies',{}));
 $('wakeDevices').onchange=event=>{
- const session=event.target.dataset.wakeSession;
- if(session){
+ const {wakeSession,wakeReconnect}=event.target.dataset;
+ if(wakeSession||wakeReconnect){
   const enabled=event.target.checked;
   event.target.checked=!enabled;
-  run(()=>runWakeOperation('/api/controller/wake/device',{id:session,action:'session',enabled}));
+  if(wakeReconnect&&enabled&&!confirm('Use early Bluetooth reconnection to switch to Game Mode? The controller can also reconnect after another device wakes the PC.'))return;
+  run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeSession||wakeReconnect,
+   action:wakeReconnect?'reconnect':'session',enabled}));
   return;
  }
  const id=event.target.dataset.wakeToggle;
@@ -1883,7 +1903,12 @@ $('wakeDevices').onchange=event=>{
  run(()=>runWakeOperation('/api/controller/wake',{id,action}));
 };
 $('wakeDevices').onclick=event=>{
- const {wakeRestore,wakeTest,wakeHub}=event.target.dataset;
+ const {wakeRestore,wakeTest,wakeHub,wakePractice,wakeRename,name}=event.target.dataset;
+ if(wakeRename){
+  const label=prompt('Controller name in BSM. Leave empty to restore the detected name.',name);
+  if(label!==null)run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeRename,action:'rename',name:label}));
+ }
+ if(wakePractice)run(()=>runWakeOperation('/api/controller/wake/device',{id:wakePractice,action:'practice'}));
  if(wakeRestore)run(()=>runWakeOperation('/api/controller/wake',{id:wakeRestore,action:'restore'}));
  if(wakeTest)run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeTest,action:'test'}));
  if(wakeHub)enableSharedWake(wakeHub);

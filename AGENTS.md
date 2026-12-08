@@ -36,6 +36,8 @@ Prefer self-contained modules with small hooks in the Manager. Reuse the existin
 9. **Viewer geometry.** Keep the media element contained in the stream frame and apply Move View as a local transform. Use the actual transformed element rectangle for input mapping. Keep panning gestures outside the remote input iframe and move Statistics with the visible viewport. Leave Sunshine quality and physical display settings independent of keyboard visibility and panning.
 10. **ACME and controller discovery.** Use Lego's existing certificate and renewal state, enforce reported retry times and use isolated staging accounts or fixtures for development. Publish ownership before relying on DNS cleanup and compare the current provider record with the recorded result before restoring it. Decky uses one-shot HID and evdev discovery when opening an editor or reference. Use udev initialization timestamps when present, ignore virtual mirrors and preserve Preferred Controller as a separate fallback.
 
+11. **Controller wake.** Use verified kernel, USB and Bluetooth paths first. An early Bluetooth reconnect is a separately recorded, per-controller opt-in fallback. Scope it to an actual suspend and a bounded resume window. Require a uniquely re-enumerated paired gamepad and reject competing wake evidence. Keep practice and local display names separate from OS wake policy and controller mappings.
+
 ## 4. Verification Checklist
 
 Run these checks on the integration branch before packaging or proposing a public release:

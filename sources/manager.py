@@ -166,13 +166,18 @@ def _detect_lan_ip():
     return network['address'] if network else ''
 
 
-def connections_backend_ready():
+def installed_backend_at_least(minimum):
     metadata = HOME/'.local/share/bazzite-shortcuts-manager/backend/release.json'
     try:
         version = json.loads(metadata.read_text(encoding='utf-8'))['version']
-        return release_manager.version_tuple(version) >= (1, 8, 0)
+        return release_manager.version_tuple(version) >= minimum
     except (OSError,ValueError,TypeError,KeyError):
         return False
+
+
+def connections_backend_ready():
+    return installed_backend_at_least((1, 8, 0))
+
 
 
 def require_connections_backend():
@@ -2224,7 +2229,8 @@ def wake_inventory():
         except OSError:
             pass
     inventory['sessionSwitch'] = {'enabled':path.is_file(), 'available':wake_switch_available(),
-                                  'canTest':wake_reader_available(), 'last':last}
+                                  'canTest':wake_reader_available(),
+                                  'reconnectAvailable':installed_backend_at_least((1, 9, 1)), 'last':last}
     return inventory
 
 
@@ -2263,10 +2269,38 @@ def set_wake_switch(enabled, confirmed):
     return {'enabled':enabled}
 
 
-def wake_device_action(key, action, enabled=None):
+def wake_device_action(key, action, enabled=None, name=None):
     row = next((row for row in wake_inventory()['devices'] if row['id'] == key and row['present']), None)
     if row is None:
         raise ValueError('Choose a detected controller or receiver.')
+    if action == 'rename':
+        if not isinstance(name,str):
+            raise ValueError('Enter a controller name.')
+        name = name.strip()
+        if len(name) > 64 or (name and not name.isprintable()):
+            raise ValueError('Use up to 64 printable characters for the controller name.')
+        with wake_on_controller.edit_wake_monitor(HOME) as state:
+            aliases = state.setdefault('aliases',{})
+            if name:
+                aliases[key] = name
+            else:
+                aliases.pop(key,None)
+        return {'message':'Controller name saved.' if name else 'Original controller name restored.'}
+    if action == 'reconnect':
+        if row['connection'] != 'Bluetooth' or type(enabled) is not bool:
+            raise ValueError('Choose a Bluetooth controller for reconnect detection.')
+        if enabled and not installed_backend_at_least((1, 9, 1)):
+            raise ValueError('Update the installed Manager before enabling reconnect detection.')
+        if enabled and (not row['canTest'] or not wake_switch_available()):
+            raise ValueError('Enable wake and install session switching before enabling reconnect detection.')
+        with wake_on_controller.edit_wake_monitor(HOME) as state:
+            devices = set(state.get('reconnect', []))
+            if enabled:
+                devices.add(key)
+            else:
+                devices.discard(key)
+            state['reconnect'] = sorted(devices)
+        return {'message':'Reconnect detection preference saved.'}
     if action == 'session':
         if type(enabled) is not bool or not wake_switch_available():
             raise ValueError('Game Mode switching is unavailable for this controller.')
@@ -2278,13 +2312,19 @@ def wake_device_action(key, action, enabled=None):
                 excluded.add(key)
             state['excluded'] = sorted(excluded)
         return {'message':'Game Mode preference saved for this controller.'}
-    if action != 'test' or not row['canTest'] or not wake_reader_available():
-        raise ValueError('Enable a supported wake path and install controller support to verify this device.')
+    if action == 'practice' and not installed_backend_at_least((1, 9, 1)):
+        raise ValueError('Update the installed Manager before practicing reconnect detection.')
+    if (action not in ('test','practice') or (action == 'practice' and row['connection'] != 'Bluetooth')
+            or not row['canTest'] or not wake_reader_available()):
+        raise ValueError('Enable a supported wake path and install controller support to test this device.')
     unit = 'bazzite-controller-gamepads.service'
     if _fresh_status(unit,user=True) != 'active':
         raise ValueError('Start the controller reader before verifying wake.')
     test = {'id':key, 'status':'pending', 'started':time.time_ns(),
-            'device':{field:row[field] for field in ('name','connection','names')}}
+            'device':{'name':row.get('originalName',row['name']), 'connection':row['connection'],
+                      'names':row['names']}}
+    if action == 'practice':
+        test['kind'] = 'practice'
     with release_manager.installation_lock():
         with wake_on_controller.edit_wake_monitor(HOME) as settings:
             previous = settings.get('test')
@@ -2294,6 +2334,8 @@ def wake_device_action(key, action, enabled=None):
                 if settings.get('test') == test:
                     settings['test'] = previous
             raise ValueError('Could not reload the controller reader for the wake test.')
+    if action == 'practice':
+        return {'message':'Practice ready. Suspend the PC and wake it with this controller alone. Refresh Devices after resuming.'}
     return {'message':'Wake test ready. Save your work, suspend the PC, and turn on this controller. Refresh Devices after resuming.'}
 
 
@@ -3258,7 +3300,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/controller/wake':out=wake_change(data.get('id'),data.get('action'),data.get('confirmed'))
             elif path=='/api/controller/wake/dependencies':out=wake_install_dependencies()
             elif path=='/api/controller/wake/session':out=set_wake_switch(data.get('enabled'),data.get('confirmed'))
-            elif path=='/api/controller/wake/device':out=wake_device_action(data.get('id'),data.get('action'),data.get('enabled'))
+            elif path=='/api/controller/wake/device':out=wake_device_action(data.get('id'),data.get('action'),data.get('enabled'),data.get('name'))
             elif path=='/api/controller/defaults':out=restore_default_controllers(data.get('confirmed'))
             elif path=='/api/controller/test':out=test_controller(data['which'],data.get('seconds',30))
             elif path=='/api/hotkeys/save':out=save_hotkeys(data['hotkeys'])

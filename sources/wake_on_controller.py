@@ -34,6 +34,7 @@ PORT = re.compile(r'[A-Za-z0-9_.:+-]{1,240}')
 SERIAL = re.compile(r'[A-Za-z0-9_.:+-]{1,128}')
 RECEIVER = 'Wireless receiver'
 WAKE_VALUES = {'enabled': True, 'disabled': False}
+RECONNECT_WINDOW = 4
 OBSERVED = {}
 OBSERVED_LOCK = threading.Lock()
 
@@ -78,6 +79,31 @@ def edit_wake_monitor(home):
 def pending_wake_test(state):
     test = state.get('test')
     return test if test and test['status'] == 'pending' else None
+
+
+def bluetooth_gamepad_nodes(inputs, objects):
+    """Match paired physical gamepads to their currently enumerated HID inputs."""
+    nodes = {}
+    for node in inputs:
+        if read_text(node/'id/bustype') == '0005':
+            address = (read_text(node/'uniq') or '').lower()
+            nodes.setdefault(address,set()).add(node)
+    devices = {}
+    for interfaces in objects.values():
+        props = interfaces.get(DEVICE,{})
+        address = props.get('Address','')
+        if not (props.get('Paired') or props.get('Bonded')):
+            continue
+        key = bluetooth_device_key(objects,props.get('Adapter',''),address)
+        if key:
+            devices[key] = (nodes.get(address.lower(),set()) if props.get('Connected') else set(),
+                            props.get('WakeAllowed') is True)
+    return devices
+
+
+def reconnected_gamepads(before, after):
+    return {key for key, (nodes, _) in after.items() if key in before and nodes - before[key][0]}
+
 
 
 def wake_count(device):
@@ -387,23 +413,24 @@ def run_wake_switch(home, log):
                 GLib.source_remove(timer)
         wake_timer = game_timer = 0
 
-    def observation(key, result, observed):
+    def observation(key, result, observed, *, reconnected=False):
         if not key and not armed_test:
             return
         try:
             with edit_wake_monitor(home) as settings:
                 if key:
-                    reports = settings.setdefault('observations', {})
+                    reports = settings.setdefault('reconnections' if reconnected else 'observations', {})
                     reports.pop(key, None)
                     reports[key] = {'observed':observed, 'gameMode':result}
                     if len(reports) > 32:
                         del reports[next(iter(reports))]
                 if armed_test and pending_wake_test(settings) == armed_test:
-                    settings['test']['status'] = 'verified' if key == armed_test['id'] else 'unverified'
+                    settings['test']['status'] = (
+                        ('reconnected' if reconnected else 'verified') if key == armed_test['id'] else 'unverified')
         except (OSError,ValueError) as error:
             log.warning('Controller wake: Could not save the verification result: %s', error)
 
-    def check_game_mode(key, observed, deadline):
+    def check_game_mode(key, observed, deadline, reconnected=False):
         nonlocal game_timer
         try:
             running = command(str(switch),'status').strip() == 'Plasma: 0 | Game Mode: 1'
@@ -413,38 +440,44 @@ def run_wake_switch(home, log):
             return GLib.SOURCE_CONTINUE
         game_timer = 0
         if running:
-            observation(key, 'confirmed', observed)
+            observation(key, 'confirmed', observed, reconnected=reconnected)
         return GLib.SOURCE_REMOVE
 
-    def request_switch(session, source, key):
+    def request_switch(session, source, key, *, reconnected=False):
         nonlocal game_timer
         observed = int(time.time())
         settings = wake_monitor_settings(home)
+        if armed_test and armed_test.get('kind') == 'practice':
+            observation(key, 'skipped', observed, reconnected=reconnected)
+            record(source + '. Wake practice complete. Session left unchanged.')
+            return
+        if reconnected and key not in settings.get('reconnect', []):
+            return
         if not switch_on_wake_path(home).is_file() or key in settings.get('excluded', []):
-            observation(key, 'disabled', observed)
-            record(source + '. Wake verified. Game Mode switching is disabled for this controller.')
+            observation(key, 'disabled', observed, reconnected=reconnected)
+            record(source + '. Game Mode switching is disabled for this controller.')
             return
         current = active_desktop_session(switch)
         if current is None or current[0] != session[0]:
-            observation(key, 'skipped', observed)
+            observation(key, 'skipped', observed, reconnected=reconnected)
             record(source + '. Session or wake preference changed. Session left unchanged.')
             return
         context = source + '. Plasma after resume: ' + ('locked' if current[1] else 'unlocked') + '. '
         if current[1] and not shutil.which('steamosctl'):
-            observation(key, 'skipped', observed)
+            observation(key, 'skipped', observed, reconnected=reconnected)
             record(context + 'Supported Bazzite session switch unavailable while locked. Session left unchanged.')
             return
         record(context + 'Requesting Game Mode through session-switch.')
         try:
             command(str(switch), 'wake-game')
         except (OSError,ValueError,subprocess.SubprocessError) as error:
-            observation(key, 'failed', observed)
+            observation(key, 'failed', observed, reconnected=reconnected)
             record(context + 'Bazzite session switch failed: ' + str(error).strip()[-200:])
             return
-        observation(key, 'requested', observed)
+        observation(key, 'requested', observed, reconnected=reconnected)
         record(context + 'Bazzite accepted the session switch request. Game Mode startup is managed by the system.')
         if key:
-            game_timer = GLib.timeout_add(500,check_game_mode,key,observed,time.monotonic()+30)
+            game_timer = GLib.timeout_add(500,check_game_mode,key,observed,time.monotonic()+30,reconnected)
 
     def check_usb_hub(session, hub, ports, counters, deadline):
         nonlocal wake_timer
@@ -502,6 +535,39 @@ def run_wake_switch(home, log):
             return GLib.SOURCE_REMOVE
         return GLib.SOURCE_CONTINUE
 
+
+    def check_reconnections(session, prior, original, allowed, seen, counters, hubs, deadline):
+        nonlocal wake_timer
+        # A late Bluetooth peer report or USB wake event vetoes the fallback.
+        blocked = True
+        latest = {}
+        try:
+            blocked = (any(kind == 'resume' for kind, _, _ in management_events(bluetooth))
+                       or wake_event_changes(counters,wake_event_counters(host)) != set()
+                       or wake_event_changes(hubs,wake_event_counters(host,hubs=True)) != set())
+            if not blocked:
+                latest = bluetooth_gamepad_nodes(host.gamepad_inputs(),host.bluez())
+                if time.monotonic() <= deadline:
+                    seen.update(reconnected_gamepads(original,latest))
+                    # A device may disappear and return with the same HID path.
+                    for key,(old, permitted) in original.items():
+                        original[key] = (old & latest.get(key,(set(),False))[0],permitted)
+        except (OSError,ValueError,subprocess.SubprocessError):
+            if time.monotonic() < deadline:
+                return GLib.SOURCE_CONTINUE
+        if not blocked and time.monotonic() < deadline and len(seen) < 2:
+            return GLib.SOURCE_CONTINUE
+        wake_timer = 0
+        if not blocked and len(seen) == 1:
+            key = next(iter(seen))
+            if key in allowed and all(latest.get(key,(None,False))):
+                request_switch(session,prior + 'Bluetooth controller reconnected within the wake window',key,
+                               reconnected=True)
+                return GLib.SOURCE_REMOVE
+        observation(None,None,None)
+        record(prior + 'No unique eligible Bluetooth controller reconnected within the wake window.')
+        return GLib.SOURCE_REMOVE
+
     def on_sleep(_bus, _sender, _path, _interface, _member, args, _data=None):
         nonlocal before_sleep, inhibitor, wake_timer, armed_test
         sleeping, = args.unpack()
@@ -526,18 +592,27 @@ def run_wake_switch(home, log):
                     objects = host.bluez()
                 except (OSError,ValueError,subprocess.SubprocessError):
                     log.info('Controller wake: BlueZ inventory unavailable.')
+                allowed = set()
+                if armed_test and armed_test.get('kind') == 'practice':
+                    allowed.add(armed_test['id'])
+                elif not armed_test:
+                    preferences = wake_monitor_settings(home)
+                    allowed = set(preferences.get('reconnect', [])) - set(preferences.get('excluded', []))
+                gamepads = bluetooth_gamepad_nodes(inputs,objects) if allowed else {}
+                allowed.intersection_update(key for key, (_, permitted) in gamepads.items() if permitted)
                 counters = wake_event_counters(host)
                 hubs = wake_event_counters(host,hubs=True)
                 before_sleep = (offset, session, controller_wake_irq(host,eligible), usb_wake_evidence(host,eligible),
                                 bluetooth_wake_peers(host,objects,inputs), counters, eligible,
-                                bluetooth_connections(host,inputs,objects), objects, hubs, usb_hub_ports(host,hubs))
+                                bluetooth_connections(host,inputs,objects), objects, hubs, usb_hub_ports(host,hubs), gamepads, allowed)
                 return
 
             previous, before_sleep = before_sleep,None
             if previous is None or not monitoring():
                 return
+            resume_time = time.monotonic()
             after = wake_event_counters(host)
-            offset, session, direct, usb, peers, counters, eligible, connections, objects, hubs, ports = previous
+            offset, session, direct, usb, peers, counters, eligible, connections, objects, hubs, ports, gamepads, allowed = previous
             prior = 'Before suspend: Plasma (' + ('locked' if session[1] else 'unlocked') + '). '
             if sleep_offset()-offset < .02:
                 observation(None,None,None)
@@ -575,6 +650,12 @@ def run_wake_switch(home, log):
                         record(prior + f'USB hub {hub.name} reported a wake event. Checking its controller receivers.')
                         wake_timer = GLib.timeout_add(250,check_usb_hub,session,hub,ports,counters,time.monotonic()+3)
                         return
+            if (irq is None and allowed and not any(kind == 'resume' for kind, _, _ in events)
+                    and wake_event_changes(counters,after) == set()):
+                args = session,prior,gamepads,allowed,set(),counters,hubs,resume_time+RECONNECT_WINDOW
+                if check_reconnections(*args):
+                    wake_timer = GLib.timeout_add(250,check_reconnections,*args)
+                return
             observation(None,None,None)
             record(prior + 'No verified controller wake. Kernel IRQ: ' + (irq or 'unavailable') +
                    '. Event counters and Bluetooth evidence were unavailable, ambiguous or unrelated to a controller.')
@@ -1300,11 +1381,16 @@ def inventory(host, home, *, uid=None):
             row['diagnostic'] = ('Wake is available through the shared USB hub.' if hub.status == 'Enabled'
                                  else 'Check the shared USB hub wake settings.')
         observed = observations.get(target.key)
-        row.update(wakeVerified=bool(observed), lastWake=observed, hub=hub.key if hub else None,
+        alias = monitor.get('aliases',{}).get(target.key)
+        row.update(name=alias or target.name, originalName=target.name, alias=alias or '',
+                   reconnectEnabled=target.key in monitor.get('reconnect', []),
+                   lastReconnection=monitor.get('reconnections', {}).get(target.key),
+                   wakeVerified=bool(observed), lastWake=observed, hub=hub.key if hub else None,
                    canTest=bool(sleep['supported'] and target.present and
                                 (target.status == 'Enabled' or (hub and hub.status == 'Enabled'))),
                    gameModeEnabled=target.key not in monitor.get('excluded', []),
-                   testStatus=test.get('status') if test.get('id') == target.key else None)
+                   testStatus=test.get('status') if test.get('id') == target.key else None,
+                   testKind=test.get('kind') if test.get('id') == target.key else None)
         device_rows.append(row)
     return {
         'devices': device_rows,

@@ -59,6 +59,16 @@ With Plasma locked, the Manager requests Game Mode only through the supported Ba
 
 Some PCs keep the Bluetooth adapter or USB receiver powered during suspend and cut power to it after shutdown. Wake-on-Controller configures suspend wake. Power-on from shutdown and wake from hibernation are outside this feature. Automated tests use simulated devices and never change the PC's power state.
 
+### Early Bluetooth reconnection
+
+If a Bluetooth controller wakes your PC but **Verify wake** cannot identify it, enable **Game Mode on early reconnect** on its row. Keep **Switch to Game Mode on Controller Wake** and **Game Mode after wake** enabled. On resume from suspend, the Manager accepts a single paired, wake-enabled controller whose gamepad input reappears within four seconds. Known or competing wake evidence takes priority. A connection made later while the PC is awake is ignored.
+
+Use **Practice wake** for an optional rehearsal. Suspend the PC and wake it with the selected controller alone. Refresh the list after resume. Practice reports the observed early reconnection or verified wake and keeps the current desktop session. The reconnect option works without a practice run.
+
+A controller can reconnect early after another device wakes the PC. Enable this fallback only for controllers you want to use to start Game Mode in that situation. The row shows **Last early reconnection** separately from **Last verified wake**.
+
+Choose **Rename** to give a detected controller a name in BSM. Clear the name to restore the detected label. The name belongs to the Manager and leaves the Bluetooth pairing, hardware identity and mapping unchanged.
+
 ### Disable or restore wake
 
 Turn off **Enable wake** to disable wake for the device. This removes any USB enable rule created for it. If USB wake was already enabled before the Manager changed it, turning it off applies to the current connection and the kernel may re-enable it on reconnect or reboot.
