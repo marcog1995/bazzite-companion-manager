@@ -48,7 +48,7 @@ ARTIFACTS = bcm_paths.data_dir(HOME)/'remote-desktop'
 ARTIFACT = ARTIFACTS / BRIDGE_VERSION
 PORTABLE = ARTIFACTS / ('sunshine-' + SUNSHINE_VERSION)
 HOST_UNIT = 'bcm-remote-sunshine.service'
-BRIDGE_UNIT = 'bcm-remote-desktop.service'
+BRIDGE_UNIT = bcm_paths.REMOTE_DESKTOP_UNIT
 EXTERNAL_UNITS = (f'app-{APP_ID}.service', 'sunshine.service', 'sunshine-kms.service',
                   'homebrew.sunshine.service', 'homebrew.sunshine-beta.service')
 PREFIX = '/bcm-desktop/'

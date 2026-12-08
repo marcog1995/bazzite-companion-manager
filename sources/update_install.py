@@ -103,6 +103,14 @@ def apply(package,mode):
 
 def apply_locked(package,mode):
     plan=preview(package,mode)
+    if 'bcm-remote' in plan['components']:
+        try:
+            active = subprocess.run(['systemctl','--user','is-active','--quiet',bcm_paths.REMOTE_DESKTOP_UNIT],
+                                    capture_output=True, timeout=5)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError('Could not check the Remote Desktop Streaming service. Retry the Manager update.') from exc
+        if active.returncode == 0:
+            raise ValueError('Remote Desktop Streaming is active. Stop streaming before updating the Manager.')
     print('Bazzite Companion Manager update',flush=True)
     print('Current version:',plan['currentVersion'],'New version:',plan['version'])
     print('Mode:',plan['description'])

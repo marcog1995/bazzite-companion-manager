@@ -13,9 +13,9 @@ In Game Mode, use **Decky → View Mappings** to consult shortcuts or **Open Map
 
 ## Wake-on-Controller
 
-Hardware and firmware wake the suspended PC. Linux exposes independent USB wake settings when the device supports them. Bluetooth wake can also depend on a shared adapter and the BlueZ policy for the paired device. After resume, the reader checks which device woke the PC and whether an early physical reconnection corroborates the result. Classification gives that evidence a controller identity. **Game Mode after wake** authorizes the separate session switch.
+Hardware and firmware wake the suspended PC. Linux exposes wake controls according to the device, driver and USB topology. Bluetooth wake can also depend on a shared adapter and the BlueZ policy for the paired device. **Game Mode after wake** authorizes a separate software decision after resume. A controller can qualify through a physical reconnection even when its hardware wake status is **Unsupported**.
 
-A resume triggered by a mouse, keyboard, power button or Wake-on-LAN normally leaves the session where it was. The Manager vetoes credible competing wake evidence. If the hardware exposes no reliable wake source, an early reconnection can be ambiguous, so test generic-device wake with the controller nearby as well as controller-only wake.
+A mouse, keyboard, power button or Wake-on-LAN can wake the PC and still lead to Game Mode if an enabled controller reconnects within that window. Test this with your normal peripherals connected.
 
 
 In the desktop Manager, open **Controllers** and expand **Wake-on-Controller**. Pair a Bluetooth controller or connect its USB cable or receiver. The list updates when Linux reports hotplug events while the panel is open. Use **Refresh Devices** after changing the pairing or moving a receiver if the list has not updated. For each device, the panel shows its available wake control and any verification result. Use **Enable wake** where available and complete any authorization prompt in Konsole. The device's hardware wake setting is separate from the Manager's **Wake on Controller** switch.
@@ -25,17 +25,18 @@ Wake-on-Controller can let a button press, controller power-on or reconnection w
 | Connection | How it works |
 | --- | --- |
 | Bluetooth | The Manager changes the paired device's BlueZ **WakeAllowed** setting. BlueZ stores it with the pairing. The adapter and its USB or PCI path must support wake. Some gamepads only identify themselves as controllers while connected. Turn one on and refresh if it is missing. |
-| USB cable | The Manager uses the device's kernel wake control. When needed, a udev rule reapplies enabled wake on the identified USB port. If you move the device, remove the old setting and configure the new port. |
+| USB cable | BCM reads the physical USB device and associated interfaces for a usable wake control. A BCM rule can reapply hardware wake across ports when a reliable, unique hardware serial is available. |
 | Wireless receiver | Linux controls wake for the whole USB receiver. Controllers that share it use one switch. Some receivers become recognizable only after a controller connects. |
 
 | Status | Meaning |
 | --- | --- |
 | Enabled | The device's wake setting is enabled and the detected path is usable. A real wake still needs a practical test. |
-| Via USB hub | The controller uses a USB hub with wake enabled. Use **Verify wake** to check whether the Manager can identify this controller after suspend. |
+| Via USB hub or USB root hub | The hub exposes an enabled wake path. Use **Verify wake** to find out whether the receiver can wake the PC through that path. |
 | Disabled | The device's wake setting is off. |
 | Requires Configuration | Read the diagnostic for a missing host component, a permission issue, a blocked adapter or a saved setting that differs from the current value. |
-| Unsupported | The kernel, adapter or BlueZ exposes no required wake control, or the kernel reports no suspend state. |
-| Unknown | The device is temporarily unavailable or there is insufficient information to determine its wake state. |
+| Unsupported | The current device, driver or adapter exposes no applicable hardware wake control. Try **Retry Wake Setup** after connecting through another supported path. |
+| Disconnected or Detecting | The device is absent or Linux has yet to finish configuring its current connection. |
+| Unknown | BCM lacks enough information to verify the current hardware state. |
 
 ### Enable Bluetooth adapter wake
 
@@ -43,21 +44,21 @@ If the adapter blocks wake, look under **Bluetooth adapters**. Select **Enable A
 
 The adapter setting can let any paired device that BlueZ already allows wake the PC. The per-controller **Enable wake** switch still controls that controller's BlueZ policy. To undo both changes, restore the controller's previous setting first, then select **Restore Previous Setting** on the adapter.
 
-### Wake through a USB hub
+### Wake through a USB hub or host controller
 
-The controller and its USB hub wake settings appear in one row. The hub name and port are shown beneath the controller. Use **Enable wake** for that row. When enabling the physical setting on a shared hub, the Manager asks for confirmation because other devices may be able to wake the PC too.
+The controller and its wake path appear in one row. BCM checks the USB device and its USB or HID interfaces. It looks for a usable hub or USB root hub when the device lacks its own wake control. On an identified USB PCI host that blocks an otherwise usable path, **Retry Wake Setup** can enable that host's wake control with confirmation and verify the result. Shared paths can also wake the PC for other devices on that path. [Linux USB power management](https://docs.kernel.org/driver-api/usb/power-management.html#the-user-interface-for-dynamic-pm)
 
 On a shared hub, turning **Enable wake** off excludes the receiver from BCM's wake logic. The shared hardware may still resume the PC, but that receiver cannot trigger an automatic switch. Wake settings for other controllers, keyboards and mice stay with their respective devices. The row shows **Disabled for this controller** while hardware wake remains enabled on the hub.
 
-**Game Mode after wake** is a separate switch on the same row. Turn it off to keep hardware wake and resume to the current session. Changing **Enable wake** preserves the saved Game Mode preference. Both preferences follow the receiver on the same USB port across USB product ID changes. Turn on the controller once for initial detection if the receiver looks generic in standby. After detection, the same row can stay available when an identified receiver enters standby and keeps its USB port, vendor and serial identity.
+**Game Mode after wake** is a separate switch on the same row. Turn it off to keep hardware wake and resume to the current session. Changing **Enable wake** preserves the saved Game Mode preference. Turn on the controller once for initial detection if the receiver looks generic in standby. A previously identified receiver can stay configurable in a known standby mode. The monitor waits for a new physical gamepad connection or other verified wake evidence.
 
 If Linux confirms a single-port hub with only the controller attached, **Enable wake** also changes the dedicated hub's hardware wake setting when authorized. **Restore Previous Setting** returns that hub to its recorded policy. USB hardware can reset its wake setting on reconnect or reboot. The BCM exclusion remains saved, and the row reports when hardware wake is still enabled.
 
 ### Switch to Game Mode after waking with a controller
 
-The optional **Wake on Controller** setting is off by default. It requires the controller reader, the **Desktop / Game Mode Switch** component and kernel wake reporting. Once enabled, use **Game Mode after wake** on each listed controller or receiver to choose which ones may switch sessions. A switch can close open desktop programs and discard unsaved work.
+The optional **Wake on Controller** setting is off by default. It requires the controller reader and the **Desktop / Game Mode Switch** component. Once enabled, use **Game Mode after wake** on each listed controller or receiver to choose which ones may switch sessions. A switch can close open desktop programs and discard unsaved work.
 
-The controller reader captures the state before logind suspends the PC. It checks kernel wake IRQs, USB device and hub counters, and Bluetooth wake reports first. If the cause remains uncertain, it observes controller connections and physical gamepad button activity for about six seconds after resume. A single wake-enabled Bluetooth controller that was disconnected before suspend can qualify once its physical gamepad input appears. A controller already connected before suspend requires a button press or a new physical gamepad input corroborated by the adapter's wake counter. A competing hardware wake, a competing Bluetooth device or conflicting controller evidence leaves the session unchanged. If the controller consumed the power-on button and the adapter provided no usable evidence, press a gamepad button again shortly after resume.
+The controller reader captures the state before logind suspends the PC. It checks kernel wake IRQs, USB device and hub counters, and Bluetooth wake reports. A verified eligible controller wake can switch immediately. After a completed suspend, an authorized physical controller that reconnects within six seconds can switch to Game Mode even if Linux reports another wake source. A new Bluetooth gamepad or USB receiver input is sufficient on its own. BCM honors individual exclusions, ignores virtual inputs and duplicate interfaces, and makes one switch request per resume. A controller that stays connected throughout suspend can qualify through meaningful gamepad button activity if the wake evidence is unambiguous.
 
 The panel distinguishes a verified wake from an inference. It shows the last wake decision and whether the switch was requested, Steam started in Gamescope, or Bazzite returned to Desktop Mode during startup. For details, read the journal for the user service `bcm-controller-gamepads.service`. If wake is verified and the PC returns to Desktop Mode, also check the Gamescope session service journal. Bazzite can return to KDE when its short-session recovery is triggered.
 
@@ -71,7 +72,7 @@ Start with **Controllers → Wake-on-Controller** and locate the physical contro
 | --- | --- | --- |
 | Steam Controller, wireless receiver | Plug in the paired receiver, turn on the controller and look for the Steam Controller or receiver row. | Use **Enable wake** where available, or the hub option if offered. Prior Bazzite journal evidence confirms a wired receiver woke the PC and started Gamescope. |
 | Steam Controller, Bluetooth | If the controller firmware supports Bluetooth LE, pair in Desktop Mode and select its Bluetooth row. | Use the device's **Enable wake** and check the adapter if needed. Bluetooth wake for this controller still needs a hardware test. |
-| DualShock 4 | Pair in Desktop Mode or attach a USB data cable. Identify the Bluetooth **Wireless Controller** by pairing it with other controllers off. | Use the Bluetooth row or the USB row appropriate to the connection. Prior Bluetooth tests include both successful switches and an early wake that stayed in Plasma. USB wake still needs a hardware test. |
+| DualShock 4 | Pair in Desktop Mode or attach a USB data cable. Identify the Bluetooth **Wireless Controller** by pairing it with other controllers off. | Use the Bluetooth row or the USB row appropriate to the connection. Prior Bluetooth tests include successful switches and reconnections that were vetoed by competing wake evidence. Repeat the test on both DualShock 4 units under the new rule. USB wake still needs a hardware test. |
 | DualSense | Pair in Desktop Mode or attach a USB data cable, then look for the DualSense row. | Enable wake for the active connection and check the Bluetooth adapter if needed. Bluetooth hardware wake and a successful transition appear in the prior journal. USB wake still needs a hardware test. |
 | Xbox Controller, Bluetooth | Pair a Bluetooth-capable model in Desktop Mode and look for its Bluetooth row. | Use **Enable wake** if BlueZ exposes the paired device's control. The original controller's Bluetooth wake remains unverified. |
 | Xbox Controller, Xbox Wireless Adapter | Connect the supported adapter, pair the pad through the adapter, then locate the USB receiver while the pad is active. | Linux needs a working driver and a usable wake path for the receiver. Use **Enable wake** on the receiver row. Original Xbox Wireless Adapter wake remains unverified. |
@@ -88,6 +89,7 @@ Driver recognition of an XInput-compatible controller does not verify wake with 
 2. Save your work and make sure you can resume with the PC's power button. For a controller power-on test, turn off the controller before suspending the PC from the desktop. Leave its USB receiver connected.
 3. Wait until it is suspended. Try turning on the controller, pressing a button or reconnecting it. Use the power button if the PC stays asleep.
 4. Select **Refresh Devices** after resuming. The controller's row shows the wake result and whether the Manager requested or confirmed Game Mode. Repeat with the connection and suspend mode you plan to use.
+5. To verify switching after another wake source, resume with the power button and turn on the enabled controller immediately. Check that the journal records its reconnection and one Game Mode request.
 
 Some PCs keep the Bluetooth adapter or USB receiver powered during suspend and cut power to it after shutdown. Wake-on-Controller configures suspend wake. Power-on from shutdown and wake from hibernation are outside this feature. Automated tests use simulated devices and never change the PC's power state.
 
@@ -97,9 +99,17 @@ Some PCs keep the Bluetooth adapter or USB receiver powered during suspend and c
 
 Use **Generic Device** for an identified non-controller, such as a keyboard or a receiver used only for a mouse. Use **Unclassified** for a device you prefer to exclude while its role is uncertain. Correct an incorrect manual classification with the matching option, or select **Automatic** to restore normal detection.
 
-A USB receiver may be present while all its controllers are off. Classify the receiver as **Controller** if its identity is uncertain and it belongs to a gamepad. A shared receiver still needs controller-specific evidence when its USB wake report could describe another input function. If the receiver exposes only keyboard or mouse events, those events do not count as gamepad activity. A manual **Controller** override admits the device to the wake decision. It does not add a wake capability to the hardware. Overrides are stored across updates. Bluetooth uses the paired device identity. USB uses the device and physical port, including the serial where available. Devices without a unique serial on a different port or in a different USB mode may appear separately.
+A USB receiver may be present while all its controllers are off. Classify the receiver as **Controller** if its identity is uncertain and it belongs to a gamepad. The monitor requires controller-specific evidence when a shared receiver could report a wake from another function. Keyboard and mouse events do not count as gamepad activity. A manual **Controller** override uses the same resume rules as automatic classification. The kernel still determines hardware wake capability.
 
 Choose **Rename** to give a detected controller a name in BCM. Clear the name to restore the detected label. The name belongs to the Manager and leaves the Bluetooth pairing, hardware identity and mapping unchanged.
+
+### Move or remove a device
+
+BCM identifies a Bluetooth controller by its BlueZ pairing. For USB, it prefers a reliable hardware serial and falls back to a distinctive combination of USB descriptors. The current port and hub are rediscovered separately. A device with a strong or unambiguous descriptor match retains its classification, name and preferences across supported port moves. When multiple devices have indistinguishable identifiers, BCM keeps them separate and requires an explicit setting for the current connection. Conflicting saved preferences remain available for review.
+
+**Retry Wake Setup** reloads the device's current topology, saves the desired wake setting and attempts to apply it. BCM verifies Linux's readback and shows the outcome in the **Operation log**. A reliable serial lets an authorized USB rule follow the device. Other paths can require fresh authorization, especially when they involve a different shared hub or PCI host. The gamepad reader attempts to reapply a saved device wake setting through existing authorization when it detects a usable connection.
+
+**Remove Device** deletes the saved wake preferences, classification, name and diagnostic history and restores controls owned exclusively by the device when possible. Shared controls and Bluetooth pairings are preserved. A removed device can be detected again after reconnecting or choosing **Refresh Devices**. Removal leaves the controller's shortcut mappings available.
 
 ### Disable or restore wake
 

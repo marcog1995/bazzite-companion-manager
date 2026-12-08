@@ -4,6 +4,7 @@ export const MODIFIERS = ['CTRL', 'ALT', 'SHIFT'];
 export const KEYS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', ...Array.from({length:12}, (_, i) => 'F' + (i + 1))];
 const ID = /^[0-9a-f]{32}$/;
 const HOTKEY = /^[a-z][a-z0-9-]{0,40}$/;
+const FAVORITE_ID = /^[a-z]+-[a-f0-9]{12}$/;
 const AUDIO_TARGET = ['sink_name','port_name','port_description','port_type','card_name','card_profile',
   'card_description','alsa_card_name','product_name','node_nick','description','device_serial','vendor_id',
   'product_id','bus','display_output','label'];
@@ -58,6 +59,8 @@ export function merge(base, local, remote, choices = {}) {
     preferred: reconcile(base.preferred, local.preferred, remote.preferred, ['preferred'], conflicts, choices),
     controllerSync: reconcile(base.controllerSync, local.controllerSync, remote.controllerSync, ['controllerSync'], conflicts, choices),
   };
+  if (remote.favorites) config.favorites = collection(base.favorites ?? {},local.favorites ?? {},
+    remote.favorites,['favorites'],conflicts,choices);
   return {config, conflicts};
 }
 
@@ -97,7 +100,12 @@ function text(value, limit) { return typeof value === 'string' && value.length <
 function number(value, min, max) { return Number.isInteger(value) && value >= min && value <= max; }
 
 export function validateConfig(config, snapshot, previous) {
-  object(config, ['controllers', 'keyboard', 'displays', 'preferred', 'controllerSync']);
+  object(config, ['controllers', 'keyboard', 'displays', 'preferred', 'controllerSync', 'favorites']);
+  if (Object.hasOwn(config,'favorites')) {
+    object(config.favorites,null,256);
+    if (Object.entries(config.favorites).some(([id,label]) => !FAVORITE_ID.test(id) || !text(label,64)))
+      throw Error('Invalid action favorites.');
+  }
   object(config.controllers, KINDS);
   if (!KINDS.includes(config.preferred) || typeof config.controllerSync !== 'boolean') throw Error('Invalid controller preference.');
   const available = new Set(snapshot.catalog.supported ?? snapshot.catalog.selectable);
@@ -180,6 +188,16 @@ export function quickAccess(values) {
   return [...new Set(valid)];
 }
 
+export function favoriteEntries(pc) {
+  return pc?.draft?.favorites ? Object.entries(pc.draft.favorites).map(([id,label]) => ({id,label})) : pc?.favorites ?? [];
+}
+
+export function favoriteMap(entries) {
+  return Object.fromEntries((Array.isArray(entries) ? entries : []).filter(item =>
+    item && typeof item.id === 'string' && FAVORITE_ID.test(item.id) && text(item.label || '',64)
+  ).map(item => [item.id,item.label || '']));
+}
+
 export function searchActions(groups, query, scopes) {
   const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   if (!tokens.length) return [];
@@ -260,6 +278,9 @@ export function importBackup(file, current, snapshot) {
   for (const [name, profile] of Object.entries(candidate.displays)) {
     if (current.displays[name]?.audio !== undefined) profile.audio = current.displays[name].audio;
   }
+  if (current.favorites && !candidate.favorites) {
+    candidate.favorites = file.preferences?.favorites ? favoriteMap(file.preferences.favorites) : current.favorites;
+  } else if (!current.favorites) delete candidate.favorites;
   return validateConfig(candidate, snapshot, current);
 }
 
@@ -268,7 +289,7 @@ export class ApiError extends Error {
 }
 
 export async function request(pc, route, body, fetcher = fetch, signal) {
-  const headers = {'X-BCM-Remote':'1'};
+  const headers = {'X-BCM-Remote':'1','Accept':'application/json; bcm-favorites=1'};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (pc.token) headers.Authorization = 'Bearer ' + pc.device + '.' + pc.token;
   const controller = new AbortController();

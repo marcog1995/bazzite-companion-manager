@@ -1,5 +1,19 @@
 # Release notes
 
+## 1.0.2
+
+- Update BCM Remote automatically on launch and foreground return while preserving pairing and saved preferences.
+- Verify new offline resources before activation and defer reload while an app window is streaming or has unsaved changes.
+- Keep Manager updates from interrupting an active BCM Remote stream and preserve backend authentication records during rollback.
+
+## 1.0.1
+
+- Add a movable streaming overlay with Streaming Settings, Keyboard and Stop Streaming.
+- Consolidate connection details on the dashboard and add Favorites to the responsive action search.
+- Synchronize shared Favorites and configuration through Manager change notifications and foreground recovery.
+- Recognize authorized physical controller reconnections during the resume window and retain wake preferences across identifiable USB port moves.
+- Add Retry Wake Setup and Remove Device with current USB topology checks and ownership-aware restoration.
+
 ## 1.0
 
 First release of Bazzite Companion Manager. BCM uses the same application version on both branches. The package uses semantic version 1.0.0.

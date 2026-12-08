@@ -2145,8 +2145,8 @@ def reset_start(mode,confirmed,remove_dependencies=False):
     return terminal(launcher, {'uninstall':'Uninstall Manager','complete':'Complete Cleanup','reset':'Reset Components'}[mode],track_completion=True)
 
 
-def wake_inventory():
-    inventory = wake_on_controller.inventory(wake_on_controller.Host(), HOME)
+def wake_inventory(*, rescan=False):
+    inventory = wake_on_controller.inventory(wake_on_controller.Host(), HOME, rescan=rescan)
     path = wake_on_controller.switch_on_wake_path(HOME)
     status_path = wake_on_controller.switch_diagnostic(HOME)
     last = ''
@@ -2197,10 +2197,12 @@ def set_wake_switch(enabled, confirmed):
     return {'enabled':enabled}
 
 
-def wake_device_action(key, action, enabled=None, name=None):
+def wake_device_action(key, action, enabled=None, name=None, confirmed=False):
     row = next((row for row in wake_inventory()['devices'] if row['id'] == key), None)
     if row is None:
         raise ValueError('Choose a detected controller or receiver.')
+    if action in ('retry','remove'):
+        return wake_device_setup(key,action,confirmed)
     if action == 'rename':
         if not isinstance(name,str):
             raise ValueError('Enter a controller name.')
@@ -2230,7 +2232,8 @@ def wake_device_action(key, action, enabled=None, name=None):
     if action == 'session':
         if row['classification'] != wake_on_controller.CONTROLLER or type(enabled) is not bool or not wake_switch_available():
             raise ValueError('Game Mode switching is unavailable for this controller.')
-        wake_on_controller.set_game_mode_permission(HOME,key,row.get('usbReceiver'),enabled,
+        receiver = row.get('usbReceiver') if row.get('hardwareId') in (None,key) else None
+        wake_on_controller.set_game_mode_permission(HOME,key,receiver,enabled,
                                                      hub_receiver=row if row.get('hubWake') else None)
         return {'message':'Game Mode preference saved for this controller.'}
     if action != 'test' or not row['canTest'] or not wake_reader_available():
@@ -2259,36 +2262,23 @@ def wake_change(key, action, confirmed=False):
     if action not in ('enable', 'disable', 'restore'):
         raise ValueError('Choose a valid wake operation.')
     adapter = key.startswith('adapter-')
+    if not adapter:
+        return wake_device_setup(key,action,confirmed)
     if adapter and (action == 'disable' or (action == 'enable' and confirmed is not True)):
         raise ValueError('Confirm enabling wake on the selected shared device, or restore its previous setting.')
-    inventory = wake_inventory()
-    targets = inventory['adapters'] if adapter else inventory['devices']
-    row = next((device for device in targets if device['id'] == key), None)
-    if action == 'restore':
-        if not row or not row['canRestore']:
-            raise ValueError('No saved wake setting to restore for this device.')
-    elif not row or not row['canEnable' if adapter else 'canToggle']:
-        raise ValueError('This wake setting is unavailable. Refresh the devices and check the diagnostic.')
-    if row.get('hubWake'):
-        try:
-            with release_manager.installation_lock():
-                message = wake_on_controller.change_controller_hub_wake(HOME,row,action,confirmed=confirmed is True)
-            return {'message':message}
-        except wake_on_controller.PermissionNeeded:
-            return wake_terminal([sys.executable,str(WAKE_HELPER),'--desktop-hub',key,action,
-                                  *(['--confirm-shared'] if confirmed is True else [])])
-    if adapter or key.startswith('usb-'):
-        mode = '--desktop-usb'
-    else:
-        try:
-            with release_manager.installation_lock():
-                message = wake_on_controller.change_bluetooth(wake_on_controller.Host(), HOME, key, action)
-            return {'message': message}
-        except wake_on_controller.PermissionNeeded:
-            mode = '--bluetooth'
-        except subprocess.TimeoutExpired as exc:
-            raise ValueError('BlueZ did not respond. Refresh the devices before retrying.') from exc
-    return wake_terminal([sys.executable, str(WAKE_HELPER), mode, key, action])
+    row = next((device for device in wake_inventory()['adapters'] if device['id'] == key),None)
+    if not row or not row['canRestore' if action == 'restore' else 'canEnable']:
+        raise ValueError('This Bluetooth adapter wake setting is unavailable.')
+    return wake_terminal([sys.executable,str(WAKE_HELPER),'--desktop-usb',key,action])
+
+
+def wake_device_setup(key, action, confirmed):
+    try:
+        with release_manager.installation_lock():
+            return {'message':wake_on_controller.change_device(HOME,key,action,confirmed=confirmed is True)}
+    except wake_on_controller.PermissionNeeded:
+        return wake_terminal([sys.executable,str(WAKE_HELPER),'--desktop-device',key,action,
+                              *(['--confirm-shared'] if confirmed is True else [])])
 
 
 def wake_terminal(argv):
@@ -2548,6 +2538,40 @@ def is_display_manager_action(item):
     if item['name']=='Restart Display Manager':return True
     return any(a['name']==item['name'] and a['target']=='builtin:DisplayManagerRestart'
                for a in ALIASES.alias_listing()['aliases'])
+
+
+ACTIONS_FAVORITE_ID = re.compile(r'[a-z]+-[a-f0-9]{12}')
+
+
+def action_favorites():
+    import remote_access
+    return remote_access.read(CONF/'action-favorites.json', {})
+
+
+def save_action_favorites(favorites):
+    import remote_access
+    if (not isinstance(favorites, dict) or len(favorites) > 256 or any(
+            not isinstance(key, str) or not ACTIONS_FAVORITE_ID.fullmatch(key) or not isinstance(label, str) or
+            len(label) > 64 or any(ord(char) < 32 or ord(char) == 127 for char in label)
+            for key, label in favorites.items())):
+        raise ValueError('Invalid action favorites.')
+    remote_access.write(CONF/'action-favorites.json', favorites)
+
+
+@controller_config_lock()
+def toggle_action_favorite(action, enabled):
+    if not isinstance(action, str) or not ACTIONS_FAVORITE_ID.fullmatch(action) or type(enabled) is not bool:
+        raise ValueError('Choose an action and a favorite setting.')
+    favorites = action_favorites()
+    if enabled and action not in favorites:
+        if not any(item['id'] == action for group in actions_test_catalog()['groups'] for item in group['entries']):
+            raise ValueError('Choose an action from the menu.')
+        favorites[action] = ''
+        save_action_favorites(favorites)
+    elif not enabled and action in favorites:
+        del favorites[action]
+        save_action_favorites(favorites)
+    return {'favorites':favorites}
 
 
 def actions_test_catalog(source=None):
@@ -3077,7 +3101,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/screens/detect':data=detect_displays()
             elif path.path=='/api/screens/audio':data=screen_audio_outputs()
             elif path.path=='/api/controller/preference':data={'preferredController':preferred_controller(),'controllerOrder':controller_order()}
-            elif path.path=='/api/controller/wake':data=wake_inventory()
+            elif path.path=='/api/controller/wake':data=wake_inventory(rescan=path.query=='rescan=1')
             elif path.path=='/api/controller/wake/changes':data={'changed':wake_on_controller.wait_device_change()}
             elif path.path=='/api/controllers':
                 from urllib.parse import parse_qs
@@ -3090,7 +3114,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/supported-actions':data={'actions':supported_actions()}
             elif path.path=='/api/reference':data=shortcut_reference()
             elif path.path=='/api/ssh-commands':data=ssh_command_catalog()
-            elif path.path=='/api/actions-test':data=actions_test_catalog()
+            elif path.path=='/api/actions-test':data={**actions_test_catalog(),'favorites':action_favorites()}
+            elif path.path=='/api/action-favorites':data={'favorites':action_favorites()}
             else: return self._json(404,{'error':'Not found'})
             self._json(200,data)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, json.JSONDecodeError) as e:
@@ -3225,7 +3250,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/controller/wake':out=wake_change(data.get('id'),data.get('action'),data.get('confirmed'))
             elif path=='/api/controller/wake/dependencies':out=wake_install_dependencies()
             elif path=='/api/controller/wake/session':out=set_wake_switch(data.get('enabled'),data.get('confirmed'))
-            elif path=='/api/controller/wake/device':out=wake_device_action(data.get('id'),data.get('action'),data.get('enabled'),data.get('name'))
+            elif path=='/api/controller/wake/device':out=wake_device_action(data.get('id'),data.get('action'),data.get('enabled'),data.get('name'),data.get('confirmed'))
             elif path=='/api/controller/defaults':out=restore_default_controllers(data.get('confirmed'))
             elif path=='/api/controller/test':out=test_controller(data['which'],data.get('seconds',30))
             elif path=='/api/hotkeys/save':out=save_hotkeys(data['hotkeys'])
@@ -3269,6 +3294,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/update/self':out=start_self_update(self.server,data.get('confirmed'))
             elif path=='/api/update/start':out=start_release_update(self.server,data.get('token'),data.get('confirmed'))
             elif path=='/api/diagnose':out=diagnose()
+            elif path=='/api/action-favorites':out=toggle_action_favorite(data['action'],data['enabled'])
             elif path=='/api/actions-test/preview':out=preview_test_action(data['action'],data.get('text',''))
             elif path=='/api/actions-test/run':out=run_test_action(data['action'],data.get('text',''),data.get('confirmed'),data.get('confirmation'))
             elif path=='/api/actions-test/command/preview':out=preview_typed_action(data.get('command',''))

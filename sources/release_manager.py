@@ -26,7 +26,7 @@ def _xdg_root(variable, default, home):
     return path if path.is_absolute() and path.is_relative_to(home) else default
 
 
-VERSION = '1.0.0'
+VERSION = '1.0.2'
 CHANNEL = 'stable'
 VERSION_LABEL = VERSION.removesuffix('.0') if VERSION.count('.') == 2 else VERSION
 APP_ID = bcm_paths.APP_ID
@@ -73,7 +73,7 @@ MAX_TOTAL_UNCOMPRESSED = 70*1024*1024
 MAX_MEMBERS = 1800
 REMOTE_ASSETS = {
     'index.html': 'text/html; charset=utf-8', 'styles.css': 'text/css; charset=utf-8',
-    'app.js': 'text/javascript', 'model.js': 'text/javascript', 'storage.js': 'text/javascript',
+    'app.js': 'text/javascript', 'app-update.js': 'text/javascript', 'model.js': 'text/javascript', 'storage.js': 'text/javascript',
     'ui.js': 'text/javascript', 'pdf.js': 'text/javascript', 'sw.js': 'text/javascript',
     'manifest.webmanifest': 'application/manifest+json',
     'icons/icon-192.png': 'image/png', 'icons/icon-512.png': 'image/png',
@@ -178,13 +178,18 @@ def inspect_pyz(pyz):
                 raise ValueError('Invalid Manager or Decky release metadata')
             version=info.get('version')
             channel=release_channel(info)
-            remote = {'BCM-Remote/'+name for name in (*REMOTE_ASSETS,'LICENSE')}
+            # Maintenance validates the installed package as well as the candidate.
+            # The automatic update client first shipped in 1.0.2.
+            assets = REMOTE_ASSETS.keys()
+            if version_tuple(version) < (1,0,2):
+                assets = assets - {'app-update.js'}
+            remote = {'BCM-Remote/'+name for name in (*assets,'LICENSE')}
             if not remote.issubset(names):
                 raise ValueError('Missing BCM Remote component files')
             worker = z.read('BCM-Remote/sw.js').decode('utf-8')
             if f"const VERSION = '{version}-" not in worker:
                 raise ValueError('BCM Remote version does not match the Manager release')
-            for asset in REMOTE_ASSETS.keys() - {'sw.js'}:
+            for asset in assets - {'sw.js'}:
                 checksum = base64.b64encode(hashlib.sha256(z.read('BCM-Remote/'+asset)).digest()).decode('ascii')
                 if json.dumps(asset)+':'+json.dumps('sha256-'+checksum) not in worker:
                     raise ValueError('BCM Remote asset integrity mismatch: '+asset)

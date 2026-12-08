@@ -66,20 +66,31 @@ BCM uses Lego 5 with DNS-01. It reuses a still-trusted managed certificate, keep
 
 ## Daily use
 
+- The main PC card shows reachability, connection method, current desktop or Game Mode session, last sync and local configuration state.
 - **Quick Access** links to app sections. Select **Edit** on the Dashboard to show, hide or reorder links, then select **Save**. Preferences are stored with that PC on this device and included in configuration backups. An optional feature appears only when available. Hiding a link keeps the feature installed.
-- **Favorites** holds individual commands you chose to favorite. Add or remove them from **Actions**.
-- Open **Search Actions** using the magnifying glass in the main bar next to the menu. Search by an action's alias, name, category or description. It lists available actions with assigned aliases, including Clipboard and registered custom actions with fixed arguments. Use **Run** to perform an action. **Open Clipboard** opens the normal text field when an action needs text.
+- **Favorites** holds individual commands you chose to favorite. Use the star in **Actions** or **Search Actions**, or use **Add favorite** for the selected action in the Manager's **Actions Test**. Favorites follow the PC through synchronization. Quick Access follows this device.
+- Open **Search Actions** using the magnifying glass in the main bar. Search by an action's alias, name, category or description. Use the star without leaving the results. **Run** performs the action and **Open Clipboard** opens the normal text field when the action needs text.
 - **Controllers** and **Keyboard** edit shortcuts. **Save locally** keeps edits on your device. **Sync now** sends them to the PC. If both sides changed the same item, use **Sync Conflict** to choose which version to keep.
 - **Clipboard** can send typed or pasted text to the PC's focused field. On HTTPS, a compatible browser can read the phone clipboard directly. The browser may prompt for permission. Choose **Send Phone Clipboard** in a compatible browser or **Send Text to PC** to send text you entered manually. The **Clear text** button empties the web field and leaves clipboard contents on both devices intact.
 - **Displays** lets you detect displays, edit and save profiles, and apply a synchronized profile. **Audio** can scan outputs and choose playback devices. **System & Steam** shows the live commands available for this PC.
-- **Manager tools** reports host status and provides aliases and profile import or export. Use **Settings** for PC preferences, app updates, backups and PDF reference sheets.
+- **Manager tools** reports host status and provides aliases and profile import or export. Use **Settings** for PC preferences, backups, PDF reference sheets and the installed app version.
+
+With automatic synchronization enabled, the active app checks at launch, on returning to the foreground and when the network returns. The Manager's change notifications prompt a revision check after a save. An active browser checks periodically when notifications are unavailable. Unsaved fields and device preferences stay on the client. The PWA browser flow has automated coverage under WebKitGTK. Standalone acceptance on physical iOS and Android devices remains open.
+
+## Automatic app updates
+
+Open the existing BCM Remote app at the same address after updating the Manager. Over HTTPS, the app checks for a new build when it starts, returns to the foreground or gets back online. It verifies the complete new offline bundle before switching and waits for streams to finish stopping and for unsaved edits to be resolved in BCM Remote windows. The build switch removes older BCM Remote offline bundles. Pairing credentials, Favorites, Quick Access, saved edits and device preferences stay in their existing storage. The Home Screen icon stays in place. There is no Safari cache-clearing step.
+
+The first update from an older app that cannot report whether it is ready can wait until all copies of that app have been closed normally. Reopen BCM Remote from the same icon once the update is available. If the device is offline, the cached app remains usable for local work and the browser can fetch an update later. Local HTTP on the LAN uses online resources and checks for a replacement page if the local backend reports a different version or incompatible protocol.
+
+The installed app and its storage are scoped to the origin and browser profile. A different hostname, port or protocol can open a different app or pairing context. Browser or OS site-data deletion and explicit Manager revocation can remove access. Turn on the app or bring it to the foreground to run an update check on a suspended mobile app. [WebKit Home Screen apps](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) · [WebKit storage policy](https://webkit.org/blog/14403/updates-to-storage-policy/)
 
 ## Remote Desktop Streaming
 
 1. Install **Remote Desktop Streaming** in the Manager. Under **BCM Remote → Remote Desktop Streaming**, select **Configure and pair**. Approve capture locally if prompted. Pair the device with **View and control the desktop**, or grant **Desktop access** to an existing device. **Stop streaming services** stops Manager-owned streaming services and starts recovery when a temporary configuration needs restoration.
 2. In the web app, open **Remote Desktop** and choose a **Display Configuration**. **Adaptive Streaming** chooses a temporary single-display layout when supported. **Current Configuration** uses the current layout. **Display Profile** temporarily uses a saved profile.
-3. Choose quality and select **Start Streaming**. The browser requests fullscreen, with **Immersive Mode** as a fallback. Tap the translucent gear to open **Tools**. Press and hold the gear to drag it to another edge.
-4. Select **Keyboard** for direct typing. It overlays the video. Enable **Move View** and drag the video to see covered content. Toggle **Move View** off to resume remote input. **Reset View** returns to the center, and closing the keyboard resets a shift made while it was open. **Statistics** shows playback data over the visible area. **Switch Display** is available when more than one capture target is active.
+3. Choose quality and select **Start Streaming**. The browser requests fullscreen, with **Immersive Mode** as a fallback. Tap the floating **+** to open the controls. Tap it again or tap outside to close. Hold and drag **+** to dock at another edge. The browser remembers its position.
+4. Select **Keyboard** for direct typing. It overlays the video. Open **Streaming Settings** for **Move View**, **Statistics**, audio, quality and **Switch Display** when available. Toggle **Move View** off to resume remote input. **Reset View** returns to the center, and closing the keyboard resets a shift made while it was open.
 5. Select **Stop Streaming** to end the session. Managed temporary layouts restore automatically after capture stops. If an original screen is disconnected, reconnect it so the Manager can complete recovery. Supported Game Mode capture depends on Sunshine and DRM/KMS. KDE-specific layout changes require KDE Wayland. [Remote Desktop guide](remote_desktop.md) · [Steam Game Mode compatibility](GAMEMODE.md)
 
 ## Wake-on-LAN

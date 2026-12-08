@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+from collections import Counter
 from dataclasses import dataclass, field
 import errno
 import fcntl
@@ -43,6 +44,18 @@ OBSERVED = {}
 OBSERVED_LOCK = threading.Lock()
 
 
+@dataclass(frozen=True)
+class ResumeInput:
+    key: str
+    name: str
+    transport: str
+    path: Path
+    wake_allowed: bool
+    receiver: str | None = None
+    peer: str | None = None
+    slot: str = ''
+
+
 def switch_on_wake_path(home):
     return home/'.config/bazzite-companion-manager'/'controller-wake-game-mode'
 
@@ -76,9 +89,12 @@ def edit_wake_monitor(home):
     path = wake_monitor_path(home)
     with locked_directory(path.parent):
         state = wake_monitor_settings(home)
+        original = json.dumps(state)
         yield state
         state.pop("reconnect", None)
-        save_text(path, json.dumps(state), 0o600)
+        encoded = json.dumps(state)
+        if encoded != original:
+            save_text(path, encoded, 0o600)
 
 
 def pending_wake_test(state):
@@ -98,8 +114,142 @@ def usb_receiver_key(identity):
     return None
 
 
+def reliable_usb_serial(serial):
+    return bool(SERIAL.fullmatch(serial) and len(serial) >= 4
+                and len(set(serial.casefold())) > 2 and serial.casefold() not in
+                ('none','unknown','default','1234','123456','12345678','123456789','0123456789','0123456789abcdef'))
+
+
+def registered_usb_inventory(settings):
+    return {key: item['device'] for key,item in settings.get('usbDevices',{}).items()}
+
+
+def usb_device_instance(target):
+    try:
+        inode = target.path.stat().st_ino
+        generation = read_text(target.path/'devnum')
+        boot = read_text(Path('/proc/sys/kernel/random/boot_id'))
+    except OSError:
+        return None
+    return device_key('instance',target.hardware_key,inode,generation,boot)
+
+
+def bluetooth_instance(target, inputs):
+    address = str(target.path).rsplit('/dev_',1)[-1].replace('_',':').lower()
+    nodes = sorted(str(path) for path in inputs if read_text(path/'id/bustype') == '0005'
+                   and (read_text(path/'uniq') or '').lower() == address)
+    return device_key('instance',target.key,bool(target.connected),nodes)
+
+
+def legacy_usb_keys(target, records):
+    keys = [target.hardware_key]
+    if target.serial_key and target.usb:
+        keys += [key for key,record in records.items() if key.startswith('usb-') and
+                 tuple(record.get('identity',[])[2:]) == tuple(target.usb[2:])]
+    return list(dict.fromkeys(keys))
+
+
+def migrate_usb_preferences(settings, key, legacy, receiver, records):
+    candidates = [candidate for candidate in legacy if candidate != key]
+    maps = ('classifications','aliases','wakeDesired')
+    for field in maps:
+        values = settings.get(field,{})
+        selected = [values[entry] for entry in (key,*candidates) if entry in values]
+        comparable = [value['classification'] for value in selected] if field == 'classifications' else selected
+        if comparable and any(value != comparable[0] for value in comparable):
+            return False
+    desired = {record['desired'] for candidate in candidates if (record := records.get(candidate))}
+    if len(desired) > 1:
+        return False
+    for field in (*maps,'observations','reconnections'):
+        values = settings.get(field,{})
+        for candidate in candidates:
+            if candidate not in values:
+                continue
+            value = values.pop(candidate)
+            if key not in values or (field in ('observations','reconnections') and
+                    value.get('observed',0) > values[key].get('observed',0)):
+                values[key] = value
+    if desired and key not in settings.get('wakeDesired',{}):
+        settings.setdefault('wakeDesired',{})[key] = desired.pop()
+    legacy_receivers = {usb_receiver_key(records[candidate]['identity']) for candidate in candidates
+                        if candidate in records}
+    if receiver:
+        legacy_receivers.add(receiver)
+    if legacy_receivers.intersection(settings.get('wakeDisabledReceivers',[])):
+        settings.setdefault('wakeDesired',{})[key] = False
+    if (set(candidates).intersection(settings.get('excluded',[])) or
+            legacy_receivers.intersection(settings.get('excludedReceivers',[]))):
+        settings['excluded'] = sorted(set(settings.get('excluded',[])).difference(candidates) | {key})
+    for field in ('wakeDisabledReceivers','excludedReceivers'):
+        if field in settings:
+            settings[field] = sorted(set(settings[field]).difference(legacy_receivers))
+    test = settings.get('test')
+    if test and test['id'] in candidates:
+        test['id'] = key
+    return True
+
+
+def resolve_usb_targets(devices, settings, *, records=None):
+    """Keep the saved device ID separate from the current hardware selector."""
+    groups = Counter(target.serial_key or target.fingerprint for target in devices.values())
+    ambiguous = set(settings.get('ambiguousUSB',[]))
+    ambiguous.update(proof for proof,count in groups.items() if proof and count > 1)
+    registry = settings.get('usbDevices',{})
+    result, claimed = {}, set()
+    for legacy, target in devices.items():
+        proof = target.serial_key or target.fingerprint
+        instance = usb_device_instance(target) if target.path else None
+        key = device_key('usb',proof) if proof else legacy
+        if records is None and proof and key not in registry and (
+                any(legacy in settings.get(field,{}) for field in ('classifications','wakeDesired')) or
+                legacy in settings.get('excluded',[])):
+            key = legacy
+        if proof in ambiguous:
+            target.ambiguous = True
+            key = device_key('usb','ambiguous',instance or legacy)
+            target.note += ' Multiple devices share these identifiers. Saved settings are kept separate.'
+        removed = settings.get('removedDevices',{})
+        if instance and removed.get(key) == instance:
+            claimed.add(legacy)
+            continue
+        if records is not None:
+            removed.pop(key,None)
+        if records is not None and proof and not target.ambiguous:
+            aliases = legacy_usb_keys(target,records)
+            previous = registry.get(key,{})
+            evidence = 'hardware serial' if target.serial_key else 'distinctive USB descriptors'
+            if not migrate_usb_preferences(settings,key,aliases,usb_receiver_key(target.usb),records):
+                target.note += ' Conflicting saved preferences need review before consolidation.'
+                key = legacy
+                ambiguous.add(proof)
+                target.ambiguous = True
+            else:
+                claimed.update(aliases)
+                hardware = list(dict.fromkeys([legacy,*aliases,*previous.get('hardware',[])]))[:32]
+                if key not in registry:
+                    target.note += f' Registered using {evidence}.'
+                elif previous.get('hardware',[None])[0] != legacy:
+                    target.note += f' Matched the saved device using {evidence} on a different USB path.'
+                stable_summary = {**target.remembered(),'usbReceiver':None}
+                registry[key] = {'device':stable_summary,'hardware':hardware}
+        target.key = key
+        result[key] = target
+    if records is not None:
+        if registry:
+            settings['usbDevices'] = registry
+        if ambiguous:
+            settings['ambiguousUSB'] = sorted(ambiguous)
+    return result, claimed
+
+
 def receiver_wake_enabled(settings, receiver):
     return receiver not in settings.get('wakeDisabledReceivers', [])
+
+
+def allows_controller_wake(settings, key, receiver):
+    desired = settings.get('wakeDesired', {}).get(key)
+    return desired is not False and receiver_wake_enabled(settings,receiver)
 
 
 def remember_hub_receiver(settings, row):
@@ -211,11 +361,14 @@ def transport_irqs(host, device):
 
 
 def eligible_usb_wake(host, inputs, settings=None):
+    settings = settings or {}
     paths = {}
-    for target in host.usb_targets(inputs, classification_inventory(settings or {})).values():
+    known = classification_inventory(settings) | registered_usb_inventory(settings)
+    devices, _ = resolve_usb_targets(host.usb_targets(inputs,known),settings)
+    for target in devices.values():
         path = target.path
-        if (target.value is not True or path is None or
-                classification(settings or {}, target.key, target.automatic) != CONTROLLER):
+        if (target.value is not True or path is None or target.ambiguous or
+                classification(settings, target.key, target.automatic) != CONTROLLER):
             continue
         # A combined receiver can wake from a keyboard or mouse; its counter
         # cannot distinguish those inputs from a gamepad.
@@ -272,12 +425,16 @@ def wait_device_change():
                 packet, sender = events.recvfrom(16384)
             except TimeoutError:
                 break
-            fields = packet.split(b'\0')
-            if sender[0] == 0 and any(b'SUBSYSTEM='+group in fields
-                                       for group in (b'input',b'hid',b'usb',b'bluetooth')):
-                if b'ACTION=add' in fields or b'ACTION=remove' in fields:
-                    return True
+            if controller_uevent(packet,sender):
+                return True
     return False
+
+
+def controller_uevent(packet, sender):
+    fields = packet.split(b'\0')
+    return (sender[0] == 0 and any(b'SUBSYSTEM='+group in fields for group in
+            (b'input',b'hid',b'usb',b'bluetooth')) and
+            any(b'ACTION='+action in fields for action in (b'add',b'remove',b'bind',b'unbind')))
 
 
 def non_controller_events(host):
@@ -319,10 +476,9 @@ def advanced_usb_counters(before, after):
             if path in before and identity == before[path][0] and count > before[path][1]}
 
 
-def unrelated_wake_counter(before, after):
-    return any(value is not None and value.isdecimal() and previous.isdecimal()
-               and int(value) > int(previous)
-               for path, value in after.items() if (previous := before.get(path)) is not None)
+def advanced_local_counters(before, after):
+    return {path for path,value in after.items() if (previous := before.get(path)) is not None
+            and value is not None and value.isdecimal() and previous.isdecimal() and int(value) > int(previous)}
 
 
 def usb_hub_ports(host, hubs):
@@ -535,6 +691,16 @@ def run_wake_switch(home, log):
         if bluetooth is not None:
             bluetooth.close()
         bluetooth = None
+    topology_socket = None
+    try:
+        topology_socket = socket.socket(socket.AF_NETLINK,socket.SOCK_DGRAM | socket.SOCK_CLOEXEC,
+                                        getattr(socket,'NETLINK_KOBJECT_UEVENT',15))
+        topology_socket.bind((0,1))
+        topology_socket.setblocking(False)
+    except OSError:
+        if topology_socket is not None:
+            topology_socket.close()
+        topology_socket = None
 
     def record(message):
         log.info('Controller wake: %s',message)
@@ -551,9 +717,48 @@ def run_wake_switch(home, log):
 
     inhibitor = None
     wake_timer = game_timer = 0
+    topology_watch = topology_timer = 0
+    reconciling = threading.Lock()
+    attempted = set()
     armed_test = None
-    resume_inputs, resume_activity, resume_connections = {}, {}, set()
-    resume_bluetooth, competing_bluetooth = {}, set()
+    resume_inputs, resume_activity = {}, {}
+    refused, conflicts = set(), set()
+
+    def run_reconciliation():
+        try:
+            reconcile_usb_wake(host,home,log,attempted)
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            log.info('Controller wake: Could not refresh the saved USB wake configuration: %s',error)
+        finally:
+            reconciling.release()
+
+    def reconcile_when_idle():
+        nonlocal topology_timer
+        if wake_timer or before_sleep is not None:
+            return GLib.SOURCE_CONTINUE
+        topology_timer = 0
+        if reconciling.acquire(blocking=False):
+            threading.Thread(target=run_reconciliation,name='bcm-usb-wake-reconcile',daemon=True).start()
+        return GLib.SOURCE_REMOVE
+
+    def queue_reconciliation():
+        nonlocal topology_timer
+        if topology_socket is not None and not topology_timer:
+            topology_timer = GLib.timeout_add(850,reconcile_when_idle)
+
+    def topology_changed(_channel,_condition):
+        nonlocal topology_watch
+        for _ in range(64):
+            try:
+                packet, sender = topology_socket.recvfrom(16384)
+            except BlockingIOError:
+                break
+            except OSError:
+                topology_watch = 0
+                return GLib.SOURCE_REMOVE
+            if controller_uevent(packet,sender):
+                queue_reconciliation()
+        return GLib.SOURCE_CONTINUE
 
     def monitoring():
         return switch_on_wake_path(home).is_file() or pending_wake_test(wake_monitor_settings(home))
@@ -576,9 +781,8 @@ def run_wake_switch(home, log):
         wake_timer = game_timer = 0
         close_resume_inputs()
         resume_activity.clear()
-        resume_connections.clear()
-        resume_bluetooth.clear()
-        competing_bluetooth.clear()
+        refused.clear()
+        conflicts.clear()
 
     def observation(key, result, observed, *, reconnected=False):
         if not key and not armed_test:
@@ -634,206 +838,188 @@ def run_wake_switch(home, log):
         settings = wake_monitor_settings(home)
         origin = 'manual' if key in settings.get('classifications', {}) else 'automatic'
         source += f' [{origin} controller classification]'
-        if not receiver_wake_enabled(settings,receiver):
-            observation(key, 'wake-disabled', observed, reconnected=reconnected)
-            record(source + '. Wake is disabled for this receiver. Session left unchanged.')
-            return
+        if not allows_controller_wake(settings,key,receiver):
+            if key not in refused:
+                observation(key, 'wake-disabled', observed, reconnected=reconnected)
+                record(source + '. Wake is disabled for this controller.')
+                refused.add(key)
+            return False
         if armed_test and armed_test.get('kind') == 'practice':
             observation(key, 'skipped', observed, reconnected=reconnected)
             record(source + '. Wake practice complete. Session left unchanged.')
-            return
+            return True
         enabled = switch_on_wake_path(home).is_file()
         permitted = game_mode_enabled(settings, key, classification(settings, key, CONTROLLER), receiver)
         if not (enabled and permitted):
-            observation(key, 'disabled', observed, reconnected=reconnected)
-            reason = 'Wake on Controller is off' if not enabled else 'Game Mode switching is disabled for this controller'
-            record(source + f'. {reason}. Session left unchanged.')
-            return
+            if key not in refused:
+                observation(key, 'disabled', observed, reconnected=reconnected)
+                reason = 'Wake on Controller is off' if not enabled else 'Game Mode switching is disabled for this controller'
+                record(source + f'. {reason}.')
+                refused.add(key)
+            return False
         current = active_desktop_session(switch)
         if current is None or current[0] != session[0]:
             observation(key, 'skipped', observed, reconnected=reconnected)
             record(source + '. The original active Plasma session could not be verified after resume. No switch requested.')
-            return
+            return True
         context = source + '. Plasma after resume: ' + ('locked' if current[1] else 'unlocked') + '. '
         if current[1] and not shutil.which('steamosctl'):
             observation(key, 'skipped', observed, reconnected=reconnected)
             record(context + 'Supported Bazzite session switch unavailable while locked. Session left unchanged.')
-            return
+            return True
         record(context + 'Requesting Game Mode through session-switch.')
         try:
             command(str(switch), 'wake-game')
         except (OSError,ValueError,subprocess.SubprocessError) as error:
             observation(key, 'failed', observed, reconnected=reconnected)
             record(context + 'Bazzite session switch failed: ' + str(error).strip()[-200:])
-            return
+            return True
         observation(key, 'requested', observed, reconnected=reconnected)
         record(context + 'Bazzite accepted the session switch request. Game Mode startup is managed by the system.')
         if key:
             game_starting = False
             game_timer = GLib.timeout_add(500,check_game_mode,key,observed,time.monotonic()+30,session[0],reconnected)
-
-    def check_usb_hub(session, hub, ports, counters, deadline):
-        nonlocal wake_timer
-        try:
-            peer_wake = any(kind == 'resume' for kind, _, _ in management_events(bluetooth))
-            if not peer_wake and wake_event_changes(counters,wake_event_counters(host)) == set():
-                device = reconnected_usb_gamepad(host,hub,ports)
-                if device is not None:
-                    wake_timer = 0
-                    identity = host.usb_identity(device)
-                    if identity is None:
-                        record('The USB receiver could not be identified after resume. No switch requested.')
-                        return GLib.SOURCE_REMOVE
-                    key = device_key('usb',*identity)
-                    if classification(wake_monitor_settings(home),key,CONTROLLER) != CONTROLLER:
-                        observation(None,None,None)
-                        record('USB hub receiver is excluded by its device classification. Session left unchanged.')
-                        return GLib.SOURCE_REMOVE
-                    request_switch(session, 'USB gamepad (hub wake event and receiver re-enumeration)',key,
-                                   receiver=usb_receiver_key(identity))
-                    return GLib.SOURCE_REMOVE
-                if time.monotonic() < deadline:
-                    return GLib.SOURCE_CONTINUE
-        except (OSError,ValueError,subprocess.SubprocessError) as error:
-            log.warning('Controller wake: Could not check the USB receiver: %s',error)
-        wake_timer = 0
-        observation(None,None,None)
-        record('USB hub reported a wake event without a verified controller on its ports.')
-        return GLib.SOURCE_REMOVE
-
-    def check_bluetooth(session, transport, original, possible, deadline):
-        nonlocal wake_timer
-        try:
-            objects = host.bluez()
-            latest = bluetooth_connections(host, host.gamepad_inputs(), objects,wake_monitor_settings(home))
-        except (OSError,ValueError,subprocess.SubprocessError):
-            if time.monotonic() < deadline:
-                return GLib.SOURCE_CONTINUE
-            wake_timer = 0
-            observation(None,None,None)
-            record('Bluetooth wake evidence became unavailable. Session left unchanged.')
-            return GLib.SOURCE_REMOVE
-        connected = {key for key, (path, active, _, _) in latest.items()
-                     if path == transport and active and not original.get(key,(None,False))[1]}
-        if connected and (len(connected) > 1 or not connected <= possible):
-            wake_timer = 0
-            observation(None,None,None)
-            record('Bluetooth adapter reported a wake event with competing peer connections.')
-            return GLib.SOURCE_REMOVE
-        if connected:
-            peer = next(iter(connected))
-            _, _, allowed, gamepad = latest[peer]
-            if allowed and (gamepad or original[peer][3]):
-                wake_timer = 0
-                props = objects[peer][DEVICE]
-                key = bluetooth_device_key(objects,props['Adapter'],props.get('Address',''))
-                request_switch(session, 'Bluetooth gamepad (adapter wake event counter and paired controller connection)',key)
-                return GLib.SOURCE_REMOVE
-        if time.monotonic() >= deadline:
-            wake_timer = 0
-            observation(None,None,None)
-            record('Bluetooth adapter reported a wake event without a verified controller connection.')
-            return GLib.SOURCE_REMOVE
-        return GLib.SOURCE_CONTINUE
-
+        return True
 
     def close_resume_inputs():
-        for fd in resume_inputs.values():
+        for fd, _ in resume_inputs.values():
             os.close(fd)
         resume_inputs.clear()
 
-    def check_resume_activity(session, prior, original, original_inputs, connections, counters, hubs, blockers,
-                              deadline, earliest, latest):
+    def finish_resume():
         nonlocal wake_timer
-        reason = None
+        wake_timer = 0
+        close_resume_inputs()
+        return GLib.SOURCE_REMOVE
+
+    def evidence(read, fallback, *args, **kwargs):
         try:
+            return read(*args,**kwargs)
+        except (OSError,ValueError,subprocess.SubprocessError):
+            conflicts.add('Some hardware wake evidence was unavailable')
+            return fallback
+
+    def check_resume_activity(session, prior, retained_inputs, connections, counters, hubs, blockers,
+                              adapter, possible, hub, ports, deadline, earliest, latest):
+        current_counters, advanced, peer_wake = None, set(), False
+        live = {}
+        try:
+            current_counters = wake_event_counters(host)
             transports = {values[0] for values in connections.values()}
-            advanced = advanced_usb_counters(counters,wake_event_counters(host))
-            if any(kind == 'resume' for kind, _, _ in management_events(bluetooth)):
-                reason = 'Bluetooth reported another wake peer'
-            elif (advanced - transports or advanced_usb_counters(hubs,wake_event_counters(host,hubs=True))
-                  or unrelated_wake_counter(blockers,non_controller_events(host))):
-                reason = 'A competing hardware wake counter advanced'
-            if reason is None:
-                settings = wake_monitor_settings(home)
-                try:
-                    objects = host.bluez()
-                except (OSError,ValueError,subprocess.SubprocessError):
-                    objects = {}
-                inputs = host.gamepad_inputs()
-                live = host.resume_devices(objects,settings,inputs)
-                live_keys = {key for key, _, _ in live.values()}
-                new_hids = bluetooth_addresses(inputs - original_inputs)
-                for path, (transport, connected, allowed, gamepad) in bluetooth_connections(
-                        host,inputs,objects,settings).items():
-                    if path not in connections or not connected or not allowed:
-                        continue
-                    props = objects[path][DEVICE]
-                    address = props.get('Address','')
-                    was_connected = connections[path][1]
-                    adapter_woke = advanced == {transport}
-                    if was_connected and not (adapter_woke and address.lower() in new_hids):
-                        if adapter_woke and not gamepad:
-                            competing_bluetooth.add(path)
-                        continue
-                    key = bluetooth_device_key(objects,props['Adapter'],address)
-                    if gamepad and key in live_keys:
-                        if time.monotonic() <= deadline:
-                            evidence = ('adapter wake counter and a new physical gamepad input' if was_connected else
-                                        'new connection from a paired controller')
-                            resume_bluetooth[key] = (props.get('Alias') or 'Bluetooth controller', 'Bluetooth', evidence)
-                    elif not gamepad:
-                        competing_bluetooth.add(path)
-                resume_connections.update(details[0] for node,details in live.items()
-                                          if details != original.get(node))
-                for node in resume_inputs.keys() - live.keys():
-                    os.close(resume_inputs.pop(node))
-                for node, (key, name, transport) in live.items():
+            advanced = advanced_usb_counters(counters,current_counters)
+            peer_wake = any(kind == 'resume' for kind, _, _ in management_events(bluetooth))
+            if peer_wake:
+                conflicts.add('Bluetooth reported another wake peer')
+            hub_changes = advanced_usb_counters(hubs,wake_event_counters(host,hubs=True))
+            local = advanced_local_counters(blockers,non_controller_events(host))
+            competing = (advanced-transports) | (hub_changes-{hub}) | local
+            if competing:
+                details = ', '.join(sorted({path.name for path in competing})[:6])
+                conflicts.add(f'competing hardware wake counters ({details})')
+        except (OSError,ValueError):
+            conflicts.add('Wake counters could not be checked')
+
+        try:
+            settings = wake_monitor_settings(home)
+            if (hub is not None and current_counters is not None and not peer_wake
+                    and wake_event_changes(counters,current_counters) == set()):
+                device = reconnected_usb_gamepad(host,hub,ports)
+                identity = host.usb_identity(device) if device is not None else None
+                if identity is not None and time.monotonic() <= deadline:
+                    key = host.resume_usb_key(device,identity,settings)
+                    source = 'USB gamepad (hub wake event and receiver re-enumeration)'
+                    if conflicts:
+                        elapsed = time.monotonic() - (deadline-RESUME_WINDOW)
+                        source = f'USB controller reconnected {elapsed:.2f} s after resume and took priority over '
+                        source += ', '.join(sorted(conflicts))
+                    if key and classification(settings,key,CONTROLLER) == CONTROLLER and request_switch(
+                            session, prior + source,key,receiver=usb_receiver_key(identity),reconnected=True):
+                        return finish_resume()
+
+            try:
+                objects = host.bluez()
+            except (OSError,ValueError,subprocess.SubprocessError):
+                objects = {}
+            inputs = host.gamepad_inputs()
+            live = host.resume_devices(objects,settings,inputs)
+            current_connections = bluetooth_connections(host,inputs,objects,settings)
+            adapter_peers = {path for path, (transport, connected, _, _) in current_connections.items()
+                             if transport == adapter and connected and not connections.get(path,(None,False))[1]}
+            addresses = bluetooth_addresses(inputs)
+            if any(connected and allowed and not gamepad and
+                   bluetooth_class(objects[path][DEVICE],addresses) == GENERIC and
+                   (not connections.get(path,(None,False))[1] or advanced == {transport})
+                   for path, (transport, connected, allowed, gamepad) in current_connections.items()):
+                conflicts.add('A competing Bluetooth device connected')
+
+            # Keep only inputs that have stayed present since suspend, even
+            # when Linux reuses an evdev number for a new input instance.
+            for path, item in tuple(retained_inputs.items()):
+                props = objects.get(item.peer, {}).get(DEVICE, {}) if item else {}
+                if path not in inputs or props.get('Connected') is False:
+                    del retained_inputs[path]
+            connected_slots = {(item.key,item.slot) for item in retained_inputs.values() if item is not None}
+            for item in live.values():
+                now = time.monotonic()
+                if now > deadline:
+                    break
+                if (not item.wake_allowed or item.path in retained_inputs or
+                        (item.key,item.slot) in connected_slots):
+                    continue
+                elapsed = now - (deadline-RESUME_WINDOW)
+                source = f'{item.name} reconnected via {item.transport} {elapsed:.2f} s after resume'
+                if item.peer in possible and adapter_peers == {item.peer}:
+                    source += ' (Bluetooth adapter wake event counter)'
+                if conflicts:
+                    source += ' and took priority over ' + ', '.join(sorted(conflicts))
+                if request_switch(session,prior + source,item.key,receiver=item.receiver,reconnected=True):
+                    return finish_resume()
+
+            for node, (fd, path) in tuple(resume_inputs.items()):
+                if node not in live or live[node].path != path:
+                    os.close(fd)
+                    del resume_inputs[node]
+            if not conflicts:
+                for node, item in live.items():
                     try:
                         if node not in resume_inputs:
-                            resume_inputs[node] = os.open(node,os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+                            fd = os.open(node,os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+                            resume_inputs[node] = (fd, item.path)
+                        fd, _ = resume_inputs[node]
                         for _ in range(8):
-                            data = os.read(resume_inputs[node],INPUT_EVENT.size*64)
+                            data = os.read(fd,INPUT_EVENT.size*64)
                             if not data:
                                 break
                             if meaningful_input(data,earliest,latest):
-                                resume_activity[key] = (name, transport, 'gamepad button activity')
+                                resume_activity[item.key] = item
                     except OSError as error:
                         if error.errno not in (errno.EAGAIN,errno.EWOULDBLOCK) and node in resume_inputs:
-                            os.close(resume_inputs.pop(node))
-                if time.monotonic() < deadline and len(resume_activity.keys() | resume_bluetooth.keys()) < 2:
-                    return GLib.SOURCE_CONTINUE
+                            os.close(resume_inputs.pop(node)[0])
         except (OSError,ValueError,subprocess.SubprocessError):
-            reason = 'Wake evidence became unavailable'
-        wake_timer = 0
-        close_resume_inputs()
-        if competing_bluetooth:
-            reason = 'A competing Bluetooth device connected'
-        candidates = resume_bluetooth | resume_activity
-        key = resume_decision(candidates, reason is not None)
-        summary = (f'{len(resume_connections)} new controller connections, '
-                   f'{len(resume_activity)} controllers with button activity')
-        if key and any(peer == key for peer, _, _ in live.values()):
-            name, transport, evidence = candidates[key]
-            receiver = None
-            if key.startswith('usb-'):
-                target = host.usb_targets(inputs,classification_inventory(settings)).get(key)
-                if target is None:
-                    record(prior + 'The inferred USB device disappeared before its wake permission could be checked.')
-                    return GLib.SOURCE_REMOVE
-                receiver = usb_receiver_key(target.usb)
-            request_switch(session, prior + f'Inferred controller wake: {name} via {transport} ({evidence} · {summary})',
-                           key,receiver=receiver,reconnected=True)
-        else:
+            conflicts.add('Wake evidence became unavailable')
+        if time.monotonic() < deadline:
+            return GLib.SOURCE_CONTINUE
+
+        key = resume_decision(resume_activity, bool(conflicts))
+        item = next((entry for entry in live.values() if entry.key == key), None)
+        if item is not None and request_switch(
+                session, prior + f'Inferred controller wake: {item.name} via {item.transport} (gamepad button activity)',
+                item.key, receiver=item.receiver, reconnected=True):
+            return finish_resume()
+        if not refused:
             observation(None,None,None)
-            record(prior + f'{reason or "No single active controller"} ({summary}). Session left unchanged.')
-        return GLib.SOURCE_REMOVE
+            reason = ', '.join(sorted(conflicts)) or 'No eligible controller reconnected or provided unique button activity'
+            record(prior + f'{reason}. Session left unchanged.')
+        return finish_resume()
 
     def on_sleep(_bus, _sender, _path, _interface, _member, args, _data=None):
-        nonlocal before_sleep, inhibitor, wake_timer, armed_test
+        nonlocal before_sleep, inhibitor, wake_timer, armed_test, topology_timer
         sleeping, = args.unpack()
         try:
             if sleeping:
+                if topology_timer:
+                    GLib.source_remove(topology_timer)
+                    topology_timer = 0
                 cancel_pending()
                 before_sleep = None
                 preferences = wake_monitor_settings(home)
@@ -847,53 +1033,58 @@ def run_wake_switch(home, log):
                     observation(None,None,None)
                     record('No local active Plasma session before suspend. Session switching skipped.')
                     return
-                management_events(bluetooth)
+                evidence(management_events,[],bluetooth)
                 inputs = host.gamepad_inputs()
-                eligible = eligible_usb_wake(host,inputs,preferences)
+                eligible = evidence(eligible_usb_wake,{},host,inputs,preferences)
                 objects = {}
                 try:
                     objects = host.bluez()
                 except (OSError,ValueError,subprocess.SubprocessError):
                     log.info('Controller wake: BlueZ inventory unavailable.')
-                counters = wake_event_counters(host)
-                hubs = wake_event_counters(host,hubs=True)
+                counters = evidence(wake_event_counters,{},host)
+                hubs = evidence(wake_event_counters,{},host,hubs=True)
                 original = host.resume_devices(objects,preferences,inputs)
-                for node in original:
+                retained_inputs = dict.fromkeys(inputs)
+                for node, item in original.items():
+                    retained_inputs[item.path] = item
                     try:
-                        resume_inputs[node] = os.open(node,os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+                        fd = os.open(node,os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+                        resume_inputs[node] = (fd, item.path)
                     except OSError:
                         continue
                 before_sleep = (
-                    offset, time.time(), session, controller_wake_irq(host,eligible), usb_wake_evidence(host,eligible),
-                    bluetooth_wake_peers(host,objects,inputs,preferences), counters, eligible,
-                    bluetooth_connections(host,inputs,objects,preferences), objects, hubs, usb_hub_ports(host,hubs),
-                    original, set(inputs), non_controller_events(host))
+                    offset,time.time(),session,evidence(controller_wake_irq,{},host,eligible),
+                    evidence(usb_wake_evidence,({},{}),host,eligible),
+                    evidence(bluetooth_wake_peers,{},host,objects,inputs,preferences),counters,eligible,
+                    evidence(bluetooth_connections,{},host,inputs,objects,preferences),objects,hubs,
+                    evidence(usb_hub_ports,{},host,hubs),retained_inputs,evidence(non_controller_events,{},host))
                 return
 
             previous, before_sleep = before_sleep,None
+            queue_reconciliation()
             if previous is None or not monitoring():
                 close_resume_inputs()
                 if previous is None and monitoring():
                     log.info('Controller wake: Resume received without a saved suspend snapshot. No switch requested.')
                 return
             resume_time = time.monotonic()
-            after = wake_event_counters(host)
+            wall = time.time()
+            after = evidence(wake_event_counters,{},host)
             (offset, prepared, session, direct, usb, peers, counters, eligible, connections, objects, hubs,
-             ports, original, original_inputs, blockers) = previous
+             ports, retained_inputs, blockers) = previous
             prior = 'Before suspend: Plasma (' + ('locked' if session[1] else 'unlocked') + '). '
             if sleep_offset()-offset < .02:
                 close_resume_inputs()
                 observation(None,None,None)
                 record(prior + 'No completed suspend cycle was observed.')
                 return
-            irq = read_text(host.sysfs/'power/pm_wakeup_irq')
+            irq = evidence(read_text,None,host.sysfs/'power/pm_wakeup_irq')
             irq = irq if irq and irq.isdecimal() and int(irq) else None
-            events = management_events(bluetooth)
+            events = evidence(management_events,[],bluetooth)
             peer_report = any(kind == 'resume' for kind, _, _ in events)
-            detected = {} if peer_report else eligible_usb_wake(host,host.gamepad_inputs(),wake_monitor_settings(home))
-            source = wake_source(host, irq, direct, usb, peers, events,detected)
+            detected = {} if peer_report else evidence(eligible_usb_wake,{},host,host.gamepad_inputs(),wake_monitor_settings(home))
+            source = evidence(wake_source,None,host,irq,direct,usb,peers,events,detected)
             if source:
-                close_resume_inputs()
                 label, device = source
                 if isinstance(device,Path):
                     key = eligible[device].key
@@ -901,47 +1092,38 @@ def run_wake_switch(home, log):
                     index, address = device
                     key = bluetooth_device_key(objects,f'/org/bluez/hci{index}',address)
                 receiver = usb_receiver_key(eligible[device].usb) if isinstance(device,Path) else None
-                request_switch(session,prior + label,key,receiver=receiver)
-                return
-            adapter_irq = False
+                if request_switch(session,prior + label,key,receiver=receiver):
+                    close_resume_inputs()
+                    return
+
+            adapter = hub = None
+            possible = set()
             if not peer_report:
                 device = event_wake_device(counters, after)
                 if irq is None and device in eligible and device in detected:
-                    close_resume_inputs()
                     target = eligible[device]
-                    request_switch(session, prior + 'USB controller (unique device wake event counter)',
-                                   target.key,receiver=usb_receiver_key(target.usb))
-                    return
+                    if request_switch(session, prior + 'USB controller (unique device wake event counter)',
+                                      target.key,receiver=usb_receiver_key(target.usb)):
+                        close_resume_inputs()
+                        return
                 if device is not None and (irq is None or irq in transport_irqs(host,device)):
-                    possible = bluetooth_wake_candidates(connections, device)
-                    prior_peers = [row for row in connections.values() if row[0] == device]
-                    adapter_irq = bool(prior_peers)
-                    if possible and not any(active and allowed for _, active, allowed, _ in prior_peers):
-                        close_resume_inputs()
-                        record(prior + 'Bluetooth adapter wake event detected. Checking paired controller connections.')
-                        arguments = session,device,connections,possible,time.monotonic()+6
-                        if check_bluetooth(*arguments):
-                            wake_timer = GLib.timeout_add(250,check_bluetooth,*arguments)
-                        return
+                    if any(transport == device for transport, _, _, _ in connections.values()):
+                        adapter = device
+                        if not any(transport == adapter and active and allowed
+                                   for transport, active, allowed, _ in connections.values()):
+                            possible = bluetooth_wake_candidates(connections,adapter)
                 if ports and wake_event_changes(counters,after) == set():
-                    hub = event_wake_device(hubs,wake_event_counters(host,hubs=True))
-                    if hub is not None and (irq is None or irq in transport_irqs(host,hub)):
-                        close_resume_inputs()
-                        record(prior + 'A USB hub reported a wake event. Checking its controller receivers.')
-                        wake_timer = GLib.timeout_add(250,check_usb_hub,session,hub,ports,counters,time.monotonic()+3)
-                        return
-            if (irq is None or adapter_irq) and not peer_report:
-                wall = time.time()
-                args = (session,prior,original,original_inputs,connections,counters,hubs,blockers,resume_time+RESUME_WINDOW,
-                        max(prepared, wall-1),wall+RESUME_WINDOW)
-                if check_resume_activity(*args):
-                    wake_timer = GLib.timeout_add(350,check_resume_activity,*args)
-                return
-            close_resume_inputs()
-            observation(None,None,None)
-            reason = ('Bluetooth reported a wake peer that could not be verified' if peer_report else
-                      'The recorded kernel wake IRQ did not identify an eligible controller')
-            record(prior + f'{reason}. Kernel IRQ: {irq or "unavailable"}. Session left unchanged.')
+                    candidate = event_wake_device(hubs,evidence(wake_event_counters,{},host,hubs=True))
+                    if candidate is not None and (irq is None or irq in transport_irqs(host,candidate)):
+                        hub = candidate
+            if peer_report:
+                conflicts.add('Bluetooth reported a wake peer')
+            elif irq is not None and adapter is None:
+                conflicts.add(f'Kernel wake IRQ {irq} did not identify an eligible controller')
+            args = (session,prior,retained_inputs,connections,counters,hubs,blockers,adapter,possible,hub,ports,
+                    resume_time+RESUME_WINDOW,max(prepared,wall-1),wall+RESUME_WINDOW)
+            if check_resume_activity(*args):
+                wake_timer = GLib.timeout_add(250,check_resume_activity,*args)
         except (OSError,ValueError,subprocess.SubprocessError) as error:
             observation(None,None,None)
             close_resume_inputs()
@@ -957,12 +1139,22 @@ def run_wake_switch(home, log):
     bus.signal_subscribe('org.freedesktop.login1','org.freedesktop.login1.Manager',
         'PrepareForSleep','/org/freedesktop/login1',None,Gio.DBusSignalFlags.NONE,on_sleep)
     inhibitor = hold_sleep() if monitoring() else None
+    if topology_socket is not None:
+        channel = GLib.IOChannel.unix_new(topology_socket.fileno())
+        topology_watch = GLib.io_add_watch(channel,GLib.PRIORITY_DEFAULT,GLib.IO_IN,topology_changed)
+        queue_reconciliation()
     record('Watching logind suspend and resume events. Bluetooth Management socket: ' +
            ('open.' if bluetooth is not None else 'unavailable.'))
     try:
         GLib.MainLoop().run()
     finally:
         cancel_pending()
+        if topology_timer:
+            GLib.source_remove(topology_timer)
+        if topology_watch:
+            GLib.source_remove(topology_watch)
+        if topology_socket is not None:
+            topology_socket.close()
         if inhibitor is not None:
             os.close(inhibitor)
         if bluetooth is not None:
@@ -1060,6 +1252,10 @@ class Target:
     path: Path | None = None
     adapter: str | None = None
     automatic: str = CONTROLLER
+    hardware_key: str | None = None
+    fingerprint: str | None = None
+    serial_key: str | None = None
+    ambiguous: bool = False
 
     def summary(self):
         return {'name': self.name, 'connection': self.connection, 'names': self.names}
@@ -1094,7 +1290,7 @@ def configured_status(value):
 
 
 def unavailable(key, summary):
-    return Target(key, summary['name'], summary['connection'], None, 'Unknown',
+    return Target(key, summary['name'], summary['connection'], None, 'Disconnected',
                   'Device is unavailable. Reconnect it and select Refresh Devices.',
                   present=False, names=summary.get('names', []), automatic=summary.get('automatic', CONTROLLER))
 
@@ -1236,11 +1432,41 @@ class Host:
     def upstream_status(self, device):
         # PCI host controllers may gate the wake request. USB hub wake policy
         # can refer to hub events, so it alone does not establish a blocked path.
-        host = next((p for p in device.parents if p.is_relative_to(self.sysfs/'devices')
-                     and (p/'subsystem').resolve().name == 'pci'), None)
+        host = self.usb_host(device)
         if host is not None and read_text(host/'power/wakeup') == 'disabled':
             return 'Requires Configuration', 'Wake is disabled on the upstream PCI controller.'
         return None, ''
+
+    def usb_host(self, device):
+        return next((p for p in device.parents if p.is_relative_to(self.sysfs/'devices')
+                     and (p/'subsystem').resolve().name == 'pci'), None)
+
+    def host_identity(self, path):
+        if path is None or not re.fullmatch(r'[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]',path.name):
+            return None
+        if not (read_text(path/'class') or '').startswith('0x0c03'):
+            return None
+        values = [read_text(path/name) for name in ('vendor','device','subsystem_vendor','subsystem_device')]
+        return [path.name,*values] if all(re.fullmatch(r'0x[0-9a-f]{4}',value or '') for value in values) else None
+
+    def set_host_wake(self, identity, value):
+        path = self.resolved_device(self.sysfs/'bus/pci/devices'/identity[0])
+        if self.host_identity(path) != identity:
+            raise ValueError('The USB host controller changed before wake could be verified.')
+        fd = os.open(path,os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            wake = Path(f'/proc/self/fd/{fd}/power/wakeup')
+            current = read_text(wake)
+            if self.host_identity(path) != identity or not os.path.samestat(os.fstat(fd),path.stat()):
+                raise ValueError('The USB host controller changed before wake could be written.')
+            if current not in WAKE_VALUES:
+                raise ValueError('Linux exposes no writable wake control on the current USB host.')
+            if WAKE_VALUES[current] != value:
+                wake.write_text('enabled\n' if value else 'disabled\n',encoding='ascii')
+            if WAKE_VALUES.get(read_text(wake)) != value:
+                raise ValueError('Linux did not apply the USB host wake setting.')
+        finally:
+            os.close(fd)
 
     def usb_hub_targets(self, devices):
         hubs = {}
@@ -1251,7 +1477,7 @@ class Host:
             for hub in path.parents:
                 if not hub.is_relative_to(self.sysfs/'devices'):
                     break
-                if (read_text(hub/'bDeviceClass') != '09' or hub.name.startswith('usb')
+                if (read_text(hub/'bDeviceClass') != '09'
                         or read_text(hub/'power/wakeup') not in WAKE_VALUES):
                     continue
                 identity = self.usb_identity(hub)
@@ -1268,7 +1494,7 @@ class Host:
 
     def dedicated_usb_hub(self, hub, receiver):
         # A multi-port hub can also serve a peripheral that is temporarily unplugged.
-        return (receiver.parent == hub and read_text(hub/'maxchild') == '1'
+        return (not hub.name.startswith('usb') and receiver.parent == hub and read_text(hub/'maxchild') == '1'
                 and {path for path in self.usb_nodes() if hub in path.parents} == {receiver})
 
     def bluetooth_targets(self, objects, addresses, known):
@@ -1340,41 +1566,57 @@ class Host:
         return {path for path in paths if physical_input(path)}
 
     def resume_devices(self, objects, settings, inputs=None):
-        """Map physical joystick event nodes back to stable device keys."""
+        """Map evdev nodes to physical input instances and wake preferences."""
         if inputs is None:
             inputs = self.gamepad_inputs()
         bluetooth = {}
-        for interfaces in objects.values():
+        for peer, interfaces in objects.items():
             props = interfaces.get(DEVICE,{})
             address = props.get('Address','')
             if (props.get('Connected') and (props.get('Paired') or props.get('Bonded'))
                     and props.get('WakeAllowed') is not False):
                 key = bluetooth_device_key(objects,props.get('Adapter',''),address)
                 if key:
-                    bluetooth[address.lower()] = (key,props)
+                    bluetooth[address.lower()] = (key,props,peer)
         usb = self.usb_gamepads(inputs)
+        known = classification_inventory(settings) | registered_usb_inventory(settings)
+        known.update({entry['key']:entry['device'] for entry in settings.get('hubReceivers', {}).values()})
+        devices, _ = resolve_usb_targets(self.usb_targets(inputs,known),settings)
         result = {}
-        for device, nodes in usb.items():
-            identity = self.usb_identity(device)
-            if identity is None:
+        for key, target in devices.items():
+            nodes = usb.get(target.path)
+            if not nodes or classification(settings,key,target.automatic) != CONTROLLER:
                 continue
-            key = device_key('usb',*identity)
-            if classification(settings,key,CONTROLLER) == CONTROLLER:
-                for node, name in nodes.items():
-                    for entry in node.glob('event[0-9]*'):
-                        result[Path('/dev/input')/entry.name] = (key,name,'USB or wireless receiver')
+            receiver = usb_receiver_key(target.usb)
+            allowed = not target.ambiguous or settings.get('wakeDesired',{}).get(key) is True
+            for node, name in nodes.items():
+                slot = read_text(node/'uniq') or ''
+                for entry in node.glob('event[0-9]*'):
+                    result[Path('/dev/input')/entry.name] = ResumeInput(
+                        key,name,target.connection,node,allowed,receiver=receiver,slot=slot)
         for node in inputs:
             if read_text(node/'id/bustype') != '0005' or not physical_input(node):
                 continue
             peer = bluetooth.get((read_text(node/'uniq') or '').lower())
             if not peer:
                 continue
-            key, props = peer
+            key, props, peer_path = peer
             if classification(settings,key,CONTROLLER) == CONTROLLER:
                 for entry in node.glob('event[0-9]*'):
-                    result[Path('/dev/input')/entry.name] = (
-                        key,props.get('Alias') or props.get('Name') or 'Bluetooth controller','Bluetooth')
+                    result[Path('/dev/input')/entry.name] = ResumeInput(
+                        key,props.get('Alias') or props.get('Name') or 'Bluetooth controller','Bluetooth',
+                        node,True,peer=peer_path)
         return result
+
+    def resume_usb_key(self, device, identity, settings):
+        legacy = device_key('usb',*identity)
+        serial, fingerprint = self.usb_fingerprint(device)
+        proof = serial or fingerprint
+        if not proof:
+            return legacy
+        if proof in settings.get('ambiguousUSB',[]):
+            return None
+        return device_key('usb',proof)
 
     def usb_identity(self, path, *, property_name=None):
         vendor, product = read_text(path/'idVendor'), read_text(path/'idProduct')
@@ -1393,6 +1635,20 @@ class Host:
         if not PORT.fullmatch(port):
             return None
         return (prop, port, vendor, product, serial or '')
+
+    def usb_fingerprint(self, path):
+        vendor, product = read_text(path/'idVendor'), read_text(path/'idProduct')
+        if not (USB_ID.fullmatch(vendor or '') and USB_ID.fullmatch(product or '')):
+            return None, None
+        serial = read_text(path/'serial') or ''
+        if reliable_usb_serial(serial):
+            return device_key('serial',vendor,product,serial), None
+        manufacturer, name = read_text(path/'manufacturer'), read_text(path/'product')
+        revision = read_text(path/'bcdDevice')
+        device_class = read_text(path/'bDeviceClass')
+        if not (name and (manufacturer or revision)):
+            return None, None
+        return None, device_key('descriptor',vendor,product,revision,device_class,manufacturer,name)
 
     def usb_nodes(self):
         for link in (self.sysfs/'bus/usb/devices').glob('*'):
@@ -1472,7 +1728,8 @@ class Host:
                 note += ' One wake setting applies to all inputs on this USB device.'
             target = Target(key, name, RECEIVER if receiver else 'USB', value, status, note,
                             names=names if receiver or len(names) > 1 else [], usb=identity, path=path,
-                            location=identity[1] if identity else path.name, automatic=auto)
+                            location=identity[1] if identity else path.name, automatic=auto, hardware_key=key)
+            target.serial_key, target.fingerprint = self.usb_fingerprint(path)
             if key in devices:
                 target.value = None
                 target.usb = None
@@ -1481,27 +1738,40 @@ class Host:
             devices[key] = target
         return devices
 
+    def usb_wake_control(self, path):
+        nodes = [path]
+        if read_text(path/'bDeviceClass') != '09':
+            for interface in sorted(path.glob(path.name+':*')):
+                nodes.append(interface)
+                nodes.extend(sorted(node for node in interface.glob('0003:*') if node.is_dir()))
+        for node in nodes:
+            raw = read_text(node/'power/wakeup')
+            if raw in WAKE_VALUES:
+                return node, WAKE_VALUES[raw]
+        return None, None
+
     def usb_status(self, path, identity):
         try:
-            raw = read_text(path/'power/wakeup')
-            if raw in (None, ''):
+            node, value = self.usb_wake_control(path)
+            if value is None:
                 if not path.is_dir():
-                    return 'Unknown', 'The USB device was disconnected during detection.', None
-                return 'Unsupported', 'The USB device does not expose a system wake control.', None
-            if raw not in WAKE_VALUES:
-                return 'Unknown', 'The USB device returned an unexpected wake state.', None
-            value = WAKE_VALUES[raw]
+                    return 'Detecting', 'The USB device was disconnected during detection.', None
+                if read_text(path/'bConfigurationValue') == '0':
+                    return 'Detecting', 'Linux is still configuring the USB device.', None
+                return 'Unsupported', 'Linux exposes no wake control on this USB device or its input interfaces.', None
             if identity is None:
                 return 'Requires Configuration', 'A stable USB port and device identity could not be verified.', value
             status, note = self.upstream_status(path)
-            return status or configured_status(value), note or 'Linux USB wake policy was read from the device.', value
+            source = 'the USB device' if node == path else 'a USB or HID interface'
+            return status or configured_status(value), note or f'Linux wake policy was read from {source}.', value
         except PermissionError:
             return 'Requires Configuration', 'Permission is required to read the USB wake control.', None
 
-    def current_usb_node(self, identity):
+    def current_usb_node(self, identity, *, portable=False):
         matches = [p for p in self.usb_nodes()
                    if read_text(p/'idVendor') == identity[2] and read_text(p/'idProduct') == identity[3]
-                   and self.usb_identity(p, property_name=identity[0]) == tuple(identity)]
+                   and ((read_text(p/'serial') == identity[4]) if portable else
+                        self.usb_identity(p, property_name=identity[0]) == tuple(identity))]
         if len(matches) > 1:
             raise ValueError('The USB device identity is ambiguous.')
         return matches[0] if matches else None
@@ -1509,12 +1779,15 @@ class Host:
     def set_usb(self, path, identity, value):
         # Keep an open reference to the enumerated device so a replacement at
         # the same USB address cannot receive a write intended for this one.
-        fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+        node, _ = self.usb_wake_control(path)
+        if node is None:
+            raise ValueError('The USB wake control disappeared before it could be configured.')
+        fd = os.open(node, os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             wake = Path(f'/proc/self/fd/{fd}/power/wakeup')
             inode = os.fstat(fd)
             if (self.usb_identity(path, property_name=identity[0]) != tuple(identity)
-                    or not os.path.samestat(inode, path.stat())):
+                    or not os.path.samestat(inode, node.stat())):
                 raise ValueError('The USB device changed before the wake setting could be written.')
             wake.write_text('enabled\n' if value else 'disabled\n', encoding='ascii')
             if WAKE_VALUES.get(read_text(wake)) != value:
@@ -1649,13 +1922,14 @@ def classification_inventory(settings):
             if isinstance(value, dict) and isinstance(value.get('device'), dict)}
 
 
-def inventory(host, home, *, uid=None):
+def inventory(host, home, *, uid=None, rescan=False):
     if uid is None:
         uid = os.getuid()
     records = bt_records(home) | usb_records(host)
     known = known_targets(records, include_observed=True)
     monitor = wake_monitor_settings(home)
-    known.update(classification_inventory(monitor))
+    known.update(classification_inventory(monitor) | registered_usb_inventory(monitor))
+    known.update(monitor.get('pairedDevices',{}))
     test = monitor.get('test') or {}
     if test.get('device'):
         known.setdefault(test['id'],test['device'])
@@ -1678,9 +1952,35 @@ def inventory(host, home, *, uid=None):
         adapters = {}
         diagnostics.append('Bluetooth adapters: Unknown. The kernel wake policy could not be read. ' + str(exc))
     try:
-        devices.update(host.usb_targets(inputs, known, discover=True))
+        usb_devices = host.usb_targets(inputs,known,discover=True)
+        with edit_wake_monitor(home) as monitor:
+            if rescan:
+                monitor.pop('removedDevices',None)
+            resolved, claimed = resolve_usb_targets(usb_devices,monitor,records=records)
+            known.update(registered_usb_inventory(monitor))
+        for key in claimed - resolved.keys():
+            known.pop(key,None)
+        devices.update(resolved)
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         diagnostics.append('USB: Unknown. Linux USB devices could not be read. ' + str(exc))
+    removed = monitor.get('removedDevices',{})
+    removed_pairs = []
+    for key in tuple(devices):
+        target = devices[key]
+        if target.connection != 'Bluetooth' or key not in removed:
+            continue
+        if removed[key] == bluetooth_instance(target,inputs):
+            devices.pop(key)
+            known.pop(key,None)
+        else:
+            removed_pairs.append(key)
+    paired = {key:target.remembered() for key,target in devices.items()
+              if target.paired and target.connection == 'Bluetooth'}
+    if removed_pairs or any(monitor.get('pairedDevices',{}).get(key) != info for key,info in paired.items()):
+        with edit_wake_monitor(home) as monitor:
+            for key in removed_pairs:
+                monitor.get('removedDevices',{}).pop(key,None)
+            monitor.setdefault('pairedDevices',{}).update(paired)
     remember(devices | adapters)
     # A standby receiver may re-enumerate without gamepad interfaces. Retain its
     # row once known, using only the verified USB port, vendor and optional serial.
@@ -1734,14 +2034,14 @@ def inventory(host, home, *, uid=None):
     packages = missing_packages(bluez_available=bluez_available, sysfs=host.sysfs)
     adapter_rows = []
     for target in sorted(adapters.values(), key=lambda item: (not item.present, item.location or '', item.key)):
-        row = target.public(records.get(target.key), uid)
+        row = target.public(records.get(target.hardware_key or target.key), uid)
         row['canEnable'] = target.status == 'Disabled' and row['canToggle']
         if target.path in counters:
             row['diagnostic'] += ' Kernel event counter readable.'
         adapter_rows.append(row)
     device_rows = []
     for target in sorted(devices.values(), key=lambda item: (not item.present, item.name.casefold(), item.key)):
-        row = target.public(records.get(target.key), uid)
+        row = target.public(records.get(target.hardware_key or target.key), uid)
         selected = classes[target.key]
         if selected != CONTROLLER:
             row.update(state='Disabled', enabled=False, canToggle=False)
@@ -1758,19 +2058,23 @@ def inventory(host, home, *, uid=None):
         receiver = usb_receiver_key(target.usb) or known.get(target.key,{}).get('usbReceiver')
         allowed = game_mode_enabled(monitor,target.key,selected,receiver)
         hub_wake = None
-        wake_allowed = receiver_wake_enabled(monitor,receiver)
+        wake_allowed = allows_controller_wake(monitor,target.key,receiver)
         if hub and receiver and sleep['supported'] is True:
             shared = not host.dedicated_usb_hub(hub.path,path)
             control = hub.public(records.get(hub.key),uid)
             hub_wake = {'id':hub.key, 'name':hub.name, 'location':hub.location,
                         'hardwareId':device_key('usb',*target.usb), 'enabled':hub.value is True,
-                        'shared':shared, 'canChange':control['canToggle']}
+                        'shared':shared, 'canChange':control['canToggle'],
+                        'requiresUpstream':hub.status == 'Requires Configuration'}
             row.update(enabled=bool(hub.value and wake_allowed),
                        canToggle=hub.value is True or control['canToggle'],
                        canRestore=control['canRestore'] and not shared, managed=control['managed'])
             if hub.value:
-                row['state'] = 'Via USB hub' if hub.status == 'Enabled' else hub.status
-                row['diagnostic'] = 'Wake uses the shared USB hub.' if shared else 'Wake uses the dedicated USB hub.'
+                root = hub.path.name.startswith('usb')
+                row['state'] = ('Via USB root hub' if root else 'Via USB hub') if hub.status == 'Enabled' else hub.status
+                row['diagnostic'] = ('The USB root hub can report wake events. Verify whether this receiver wakes the PC.'
+                                     if root else 'Wake uses the shared USB hub.' if shared else
+                                     'Wake uses the dedicated USB hub.')
                 if not wake_allowed:
                     row['state'] = 'Disabled for this controller'
                     row['diagnostic'] += ' The hub may still wake the PC, but BCM ignores this receiver.'
@@ -1783,6 +2087,11 @@ def inventory(host, home, *, uid=None):
         alias = monitor.get('aliases',{}).get(target.key)
         usb_model = (known[target.key]['usbModel'] if target.key in restored_rows else
                      list(target.usb[2:4]) if target.usb else known.get(target.key,{}).get('usbModel'))
+        if not wake_allowed and selected == CONTROLLER:
+            row.update(state='Disabled for this controller',enabled=False)
+        if any(records.get(hardware,{}).get('owner') == uid for hardware in
+               monitor.get('usbDevices',{}).get(target.key,{}).get('hardware',[])):
+            row['canRestore'] = True
         row.update(name=alias or target.name, originalName=target.name, alias=alias or '',
                    classification=selected, automaticClassification=target.automatic,
                    manualClassification=target.key in monitor.get('classifications',{}),
@@ -1793,7 +2102,15 @@ def inventory(host, home, *, uid=None):
                    wakeVerified=bool(observed), lastWake=observed, hubWake=hub_wake,
                    canTest=bool(selected == CONTROLLER and sleep['supported'] and target.present and wake_allowed and
                                 (target.status == 'Enabled' or (hub and hub.status == 'Enabled'))),
-                   gameModeEnabled=allowed, usbReceiver=receiver,
+                   gameModeEnabled=allowed, usbReceiver=receiver, hardwareId=target.hardware_key,
+                   hardwareEnabled=hub.value if hub else target.value,
+                   requiresWakeConfirmation=bool(target.key.startswith('usb-') and target.path is not None and
+                       ((hub and hub.value is False and hub_wake and hub_wake['shared']) or
+                        host.upstream_status(target.path)[0])),
+                   wakeDesired=monitor.get('wakeDesired',{}).get(target.key),
+                   canRetry=selected == CONTROLLER,
+                   instance=(bluetooth_instance(target,inputs) if target.connection == 'Bluetooth'
+                             else usb_device_instance(target) if target.path else None),
                    testStatus=test.get('status') if test.get('id') == target.key else None,
                    testKind=test.get('kind') if test.get('id') == target.key else None)
         device_rows.append(row)
@@ -1868,14 +2185,14 @@ def change_bluetooth(host, home, key, action, *, elevated=False):
                 else f'Bluetooth WakeAllowed is {configured_status(desired).lower()}.')
 
 
-def rule_text(identity):
+def rule_text(identity, portable=False):
     prop, port, vendor, product, serial = identity
     serial_match = f'ATTR{{serial}}=="{serial}"' if serial else 'TEST!="serial"'
     return (
         '# Managed by Bazzite Companion Manager for Wake-on-Controller.\n'
         'ACTION=="add|bind", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", '
-        'IMPORT{builtin}="path_id", '
-        f'ENV{{{prop}}}=="{port}", ATTR{{idVendor}}=="{vendor}", ATTR{{idProduct}}=="{product}", '
+        + ('' if portable else f'IMPORT{{builtin}}="path_id", ENV{{{prop}}}=="{port}", ')
+        + f'ATTR{{idVendor}}=="{vendor}", ATTR{{idProduct}}=="{product}", '
         f'{serial_match}, TEST=="power/wakeup", ATTR{{power/wakeup}}="enabled"\n'
     )
 
@@ -1895,9 +2212,9 @@ def change_controller_hub_wake(home, row, action, *, confirmed=False, interactiv
     hub = row['hubWake']
     if action == 'restore' and not row['canRestore']:
         raise ValueError('No saved dedicated USB hub wake setting to restore.')
-    if action != 'restore' and not row['canToggle']:
+    if action != 'restore' and not row['canToggle'] and not (action == 'enable' and hub.get('requiresUpstream')):
         raise ValueError('This controller wake setting is unavailable.')
-    hardware_change = (action == 'restore' or action == 'enable' and not hub['enabled']
+    hardware_change = (action == 'restore' or action == 'enable' and (not hub['enabled'] or hub.get('requiresUpstream'))
                        or action == 'disable' and hub['enabled'] and hub['canChange'] and not hub['shared'])
     if hardware_change:
         if action == 'enable' and hub['shared'] and not confirmed:
@@ -1913,6 +2230,112 @@ def change_controller_hub_wake(home, row, action, *, confirmed=False, interactiv
     if action == 'disable' and hub['enabled'] and not hardware_change:
         return 'Wake is disabled for this controller in BCM. Hardware wake remains enabled on the USB hub.'
     return f'Wake for this controller is {configured_status(action == "enable").lower()}.'
+
+
+def change_device(home, key, action, *, host=None, confirmed=False, interactive=False, apply_usb=None):
+    host = host or Host()
+    row = next((item for item in inventory(host,home)['devices'] if item['id'] == key),None)
+    if row is None:
+        raise ValueError('This controller is unavailable. Refresh devices and choose it again.')
+    if action == 'remove' and not confirmed:
+        raise ValueError('Confirm removing the saved wake settings for this device.')
+    settings = wake_monitor_settings(home)
+    previous_hardware = set(settings.get('usbDevices',{}).get(key,{}).get('hardware',[]))
+    previous_hardware.update((key,row.get('hardwareId')))
+    if apply_usb is None:
+        def apply_usb(hardware, operation):
+            if not interactive:
+                raise PermissionNeeded('Changing USB wake requires administrator authorization.')
+            if subprocess.run(privileged_usb_command(hardware,operation,confirmed=confirmed)).returncode:
+                raise ValueError('The USB wake setting could not be changed.')
+
+    if action in ('restore','remove'):
+        if key.startswith('bt-'):
+            if key in bt_records(home):
+                change_bluetooth(host,home,key,'restore',elevated=interactive)
+        else:
+            records = usb_records(host)
+            for entry in sorted(previous_hardware.intersection(records)):
+                if records[entry]['owner'] == os.getuid():
+                    apply_usb(entry,'restore')
+            hub = row.get('hubWake')
+            if hub and row['canRestore'] and not hub['shared']:
+                change_controller_hub_wake(home,row,'restore',confirmed=confirmed,interactive=interactive)
+        with edit_wake_monitor(home) as state:
+            state.get('wakeDesired',{}).pop(key,None)
+            receiver = row.get('usbReceiver')
+            state['wakeDisabledReceivers'] = [item for item in state.get('wakeDisabledReceivers',[]) if item != receiver]
+            if action == 'remove':
+                for field in ('classifications','aliases','observations','reconnections','usbDevices','pairedDevices'):
+                    state.get(field,{}).pop(key,None)
+                state.get('hubReceivers',{}).pop(receiver,None)
+                state['excluded'] = [item for item in state.get('excluded',[]) if item != key]
+                state['excludedReceivers'] = [item for item in state.get('excludedReceivers',[]) if item != receiver]
+                if (state.get('test') or {}).get('id') == key:
+                    state.pop('test')
+                if row.get('instance'):
+                    state.setdefault('removedDevices',{})[key] = row['instance']
+        if action == 'remove':
+            with OBSERVED_LOCK:
+                OBSERVED.pop(key,None)
+            return 'Device removed from Wake on Controller. Shared wake controls were kept.'
+        return 'Previous wake policy restored for this device.'
+
+    if row['classification'] != CONTROLLER:
+        raise ValueError('Classify this device as a controller before changing its wake policy.')
+    desired = action != 'disable'
+    if desired and row['requiresWakeConfirmation'] and not confirmed:
+        raise ValueError('Confirm enabling the shared USB wake path.')
+    with edit_wake_monitor(home) as state:
+        state.setdefault('wakeDesired',{})[key] = desired
+    direction = 'enable' if desired else 'disable'
+    if not row['present']:
+        raise ValueError('The controller is disconnected. Its desired wake setting is saved.')
+    if key.startswith('bt-'):
+        return change_bluetooth(host,home,key,direction,elevated=interactive)
+    active_hardware = row.get('hardwareId')
+    owned_rules = {hardware for hardware,record in usb_records(host).items()
+                   if hardware in previous_hardware and record['owner'] == os.getuid() and record.get('uses_rule')}
+    if not desired:
+        for old in sorted(owned_rules - {active_hardware}):
+            apply_usb(old,'restore')
+    if row.get('hubWake'):
+        return change_controller_hub_wake(home,row,direction,confirmed=confirmed,interactive=interactive)
+    if active_hardware and row['hardwareEnabled'] is not None:
+        if (row['hardwareEnabled'] != desired or (desired and row['requiresWakeConfirmation']) or
+                (not desired and active_hardware in owned_rules)):
+            apply_usb(active_hardware,direction)
+        return f'USB wake is {configured_status(desired).lower()} on the current connection.'
+    if desired:
+        raise ValueError(row['diagnostic']+' The desired wake setting is saved.')
+    return 'Wake is disabled for this controller in BCM.'
+
+
+def reconcile_usb_wake(host, home, log, attempted, *, apply_usb=None):
+    settings = wake_monitor_settings(home)
+    if not any(settings.get('wakeDesired',{}).values()):
+        return
+    rows = inventory(host,home)['devices']
+    if apply_usb is None:
+        def apply_usb(key):
+            privilege, *argv = privileged_usb_command(key,'enable')
+            return subprocess.run([privilege,'-n',*argv],capture_output=True,timeout=8).returncode == 0
+    present = {row['instance'] for row in rows if row.get('instance')}
+    attempted.intersection_update(present)
+    for row in rows:
+        instance = row.get('instance')
+        hardware = row.get('hardwareId')
+        if (not hardware or not instance or instance in attempted or not row['canRetry'] or
+                row['wakeDesired'] is not True or row['hardwareEnabled'] is True):
+            continue
+        attempted.add(instance)
+        if row.get('hubWake') or row['requiresWakeConfirmation'] or row['hardwareEnabled'] is None:
+            log.info('Controller wake: Saved USB wake preference retained. %s Use Retry Wake Setup to verify this path.',
+                     row['diagnostic'])
+        elif wake_monitor_settings(home).get('wakeDesired',{}).get(row['id']) is True and apply_usb(hardware):
+            log.info('Controller wake: Verified the saved device wake setting on its current USB connection.')
+        else:
+            log.info('Controller wake: USB wake could not be reapplied automatically. Use Retry Wake Setup.')
 
 
 def change_usb(host, uid, key, action, *, controller=None, confirmed=False):
@@ -1953,13 +2376,17 @@ def change_usb_locked(host, uid, key, action, *, controller=None, confirmed=Fals
                     raise ValueError('The USB hub is shared. Only its per-controller wake permission can be disabled.')
         if target is None or target.usb is None or target.value is None:
             raise ValueError(f'Refresh devices and select a {label} with a verified USB wake control.')
-        if action == 'enable' and target.status not in ('Enabled', 'Disabled'):
+        if action == 'enable' and target.status not in ('Enabled', 'Disabled') and not (controller and confirmed):
             raise ValueError(target.note)
     path = None
+    portable = False
     if record:
         identity = tuple(record['identity'])
-        path = host.current_usb_node(identity)
-        current = WAKE_VALUES.get(read_text(path/'power/wakeup')) if path else None
+        portable = record.get('portable') is True
+        path = host.current_usb_node(identity,portable=True) if portable else host.current_usb_node(identity)
+        node,current = host.usb_wake_control(path) if path else (None,None)
+        if node is not None and bool(node != path) != record.get('interface',False):
+            raise ValueError('The saved USB wake control changed. Reconnect its original interface and retry.')
         summary = record['summary']
     else:
         # Rediscover under the transaction lock. The caller supplies only an
@@ -1969,19 +2396,40 @@ def change_usb_locked(host, uid, key, action, *, controller=None, confirmed=Fals
         if target is None or target.usb is None or target.value is None:
             raise ValueError('Reconnect the USB controller or receiver and refresh its wake identity.')
         identity, path, current, summary = target.usb, target.path, target.value, target.remembered()
+        node, _ = host.usb_wake_control(path)
+        if kind == 'usb' and node == path and reliable_usb_serial(identity[4]):
+            prior = [candidate for candidate,item in records.items() if candidate.startswith('usb-') and
+                     item.get('portable') and tuple(item['identity'][2:]) == tuple(identity[2:])]
+            if len(prior) > 1:
+                raise ValueError('Multiple saved wake controls share this hardware serial.')
+            if prior:
+                return change_usb_locked(host,uid,prior[0],action)
+            portable = host.current_usb_node(identity,portable=True) == path
     if controller and path != target.path:
         raise ValueError('The USB hub changed before its wake setting could be applied.')
     if action != 'restore' and any(device_key(other,*identity) in records for other in ('usb','adapter','hub') if other != kind):
         raise ValueError('The Manager already controls wake for this physical USB device.')
     if action != 'restore' and current is None:
         raise ValueError('Reconnect the USB controller or receiver and refresh its wake state.')
+    old_upstream = record.get('upstream',[]) if record else []
+    upstream = list(old_upstream) if action == 'enable' else []
+    enable_host = None
+    referenced = [item for other,entry in records.items() if other != key for item in entry.get('upstream',[])]
     if action == 'enable':
         status, note = host.upstream_status(path)
-        if status is not None or host.sleep()['supported'] is not True:
+        parent = host.usb_host(path)
+        parent_identity = host.host_identity(parent)
+        if host.sleep()['supported'] is not True:
             raise ValueError(note or 'Kernel suspend support could not be confirmed.')
+        if status is not None:
+            if not (confirmed and parent_identity and (kind == 'usb' or controller)):
+                raise ValueError(note)
+            enable_host = parent_identity
+        if parent_identity and (enable_host or parent_identity in referenced) and parent_identity not in upstream:
+            upstream.append(parent_identity)
     original = record['original'] if record else current
     desired = original if action == 'restore' else action == 'enable'
-    if not record and current == desired:
+    if not record and current == desired and not upstream:
         return f'{label} wake is already {configured_status(desired).lower()}.'
     rule_dir = host.rules.stat(follow_symlinks=False)
     if (not stat.S_ISDIR(rule_dir.st_mode) or rule_dir.st_uid != os.geteuid()
@@ -1990,25 +2438,42 @@ def change_usb_locked(host, uid, key, action, *, controller=None, confirmed=Fals
     rule = host.rules/(RULE_PREFIX + key + '.rules')
     state = host.usb_state/(key + '.json')
     existing_rule = load_rule(rule)
-    canonical = rule_text(identity)
+    canonical = rule_text(identity,portable)
     if existing_rule is not None and (not record or existing_rule != canonical):
         raise ValueError('The udev rule at this path was created or modified outside the Manager.')
-    desired_rule = canonical if desired and not original and action != 'restore' else None
+    desired_rule = canonical if desired and not original and action != 'restore' and node == path else None
     uses_rule = bool(desired_rule or existing_rule or (record and record.get('uses_rule')))
+    interface = bool(node is not None and node != path) if not record else record.get('interface',False)
     save_text(state, json.dumps({'owner': uid, 'identity': identity, 'original': original,
-                                 'desired': desired, 'summary': summary, 'uses_rule': uses_rule}) + '\n', 0o644)
+                                 'desired': desired, 'summary': summary, 'uses_rule': uses_rule,
+                                 'portable':portable,'interface':interface,
+                                 'upstream':upstream if action == 'enable' else old_upstream}) + '\n', 0o644)
+    live_identity = host.usb_identity(path,property_name=identity[0]) if path and portable else identity
+    released = []
     try:
+        if enable_host:
+            host.set_host_wake(enable_host,True)
         change_rule(host, rule, desired_rule, existing_rule)
         if uses_rule and desired_rule is None and existing_rule is None:
             # Complete a removal interrupted before udev reloaded its rules.
             host.reload_rules()
         if path is not None and current is not None and current != desired:
-            host.set_usb(path, identity, desired)
+            if live_identity is None:
+                raise ValueError('The controller moved again before its wake control could be verified.')
+            host.set_usb(path, live_identity, desired)
+        for parent_identity in old_upstream:
+            if parent_identity not in upstream and parent_identity not in referenced:
+                host.set_host_wake(parent_identity,False)
+                released.append(parent_identity)
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         try:
-            if path is not None and current is not None and WAKE_VALUES.get(read_text(path/'power/wakeup')) != current:
-                if path == host.current_usb_node(identity):
-                    host.set_usb(path, identity, current)
+            for parent_identity in released:
+                host.set_host_wake(parent_identity,True)
+            if enable_host and enable_host not in old_upstream and enable_host not in referenced:
+                host.set_host_wake(enable_host,False)
+            if path is not None and live_identity and current is not None and host.usb_wake_control(path)[1] != current:
+                if path == host.current_usb_node(live_identity):
+                    host.set_usb(path, live_identity, current)
             found = load_rule(rule)
             if found not in (None, canonical):
                 raise ValueError('The udev rule changed during rollback.')
@@ -2020,13 +2485,18 @@ def change_usb_locked(host, uid, key, action, *, controller=None, confirmed=Fals
         except (OSError, ValueError, subprocess.TimeoutExpired) as rollback:
             raise ValueError(f'{exc} USB wake rollback needs attention: {rollback}') from exc
         raise
-    if desired == original:
+    if desired == original and not upstream:
         state.unlink(missing_ok=True)
+    elif old_upstream and not upstream:
+        saved = load_json(state,{})
+        saved['upstream'] = []
+        save_text(state,json.dumps(saved)+'\n',0o644)
     if action == 'restore':
         return f'Previous {label} wake setting restored and the Manager rule removed.'
     if not desired and original:
         return 'USB wake is disabled for this connection. The host can reset it on reconnect or reboot.'
-    return f'{label} wake is {configured_status(desired).lower()}.'
+    return f'{label} wake is {configured_status(desired).lower()}.' + (
+        ' Wake was also enabled and verified on its USB host controller.' if enable_host else '')
 
 
 def load_rule(path):
@@ -2083,13 +2553,16 @@ def main():
     mode.add_argument('--usb', nargs=2, metavar=('DEVICE', 'ACTION'))
     mode.add_argument('--desktop-usb', nargs=2, metavar=('DEVICE', 'ACTION'))
     mode.add_argument('--desktop-hub', nargs=2, metavar=('CONTROLLER', 'ACTION'))
+    mode.add_argument('--desktop-device', nargs=2, metavar=('CONTROLLER', 'ACTION'))
     mode.add_argument('--bluetooth', nargs=2, metavar=('DEVICE', 'ACTION'))
     parser.add_argument('--controller')
     parser.add_argument('--confirm-shared',action='store_true')
     opts = parser.parse_args()
-    key, action = opts.usb or opts.desktop_usb or opts.desktop_hub or opts.bluetooth
-    valid_target = key.startswith('bt-') if opts.bluetooth else key.startswith(('usb-', 'adapter-', 'hub-'))
-    if not KEY.fullmatch(key) or not valid_target or action not in ('enable', 'disable', 'restore'):
+    key, action = opts.usb or opts.desktop_usb or opts.desktop_hub or opts.desktop_device or opts.bluetooth
+    valid_target = key.startswith(('bt-','usb-')) if opts.desktop_device else (
+        key.startswith('bt-') if opts.bluetooth else key.startswith(('usb-', 'adapter-', 'hub-')))
+    actions = ('enable','disable','restore','retry','remove') if opts.desktop_device else ('enable','disable','restore')
+    if not KEY.fullmatch(key) or not valid_target or action not in actions:
         parser.error('Invalid controller wake operation')
     if opts.controller and (not opts.usb or not key.startswith('hub-') or
                             not KEY.fullmatch(opts.controller) or not opts.controller.startswith('usb-')):
@@ -2106,7 +2579,9 @@ def main():
                 if opts.desktop_usb:
                     return subprocess.run(privileged_usb_command(key, action)).returncode
                 host, home = Host(), Path.home()
-                if opts.desktop_hub:
+                if opts.desktop_device:
+                    message = change_device(home,key,action,host=host,confirmed=opts.confirm_shared,interactive=True)
+                elif opts.desktop_hub:
                     row = next((row for row in inventory(host,home)['devices'] if row['id'] == key and row['hubWake']),None)
                     if row is None:
                         raise ValueError('Reconnect the receiver and refresh its USB hub association.')

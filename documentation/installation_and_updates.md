@@ -25,7 +25,9 @@ If the installed Manager fails before updating the components, extract the new r
 
 The update refreshes the KDE app and installed components and keeps your settings. You can reapply the current release or install a newer one from the same channel. Follow any prompts in Konsole. For updates started in the Manager, the terminal closes when the update finishes and the global **Operation log** displays the result for five minutes. If an update is interrupted, correct the reported error and retry.
 
-After updating an installed BCM Remote, reopen the phone app and select **Settings → Install update** when offered. Your pairings and saved local edits remain available. [BCM Remote guide](bcm_remote.md)
+The updater checks for an active BCM Remote stream before changing the backend. Finish streaming before retrying an update that was deferred. For the first update from an older Manager, launch the updater from the new PYZ to use this check.
+
+BCM Remote applies the new web app automatically when it is safe to reload. Keep using the same paired app and address. The update preserves paired devices, pending invitations and saved client preferences. [Automatic app updates](bcm_remote.md#automatic-app-updates)
 
 ## Remove
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
-import {KINDS, merge, mergeDisplayEdit, equal, backup, importBackup, validateConfig, request, httpsAddress, connectionAddress, quickAccess, searchActions, backupPreferences} from '../public/model.js';
+import {KINDS, merge, mergeDisplayEdit, equal, backup, importBackup, validateConfig, request, httpsAddress, connectionAddress, quickAccess, searchActions, backupPreferences, favoriteEntries, favoriteMap} from '../public/model.js';
 import {clampView} from '../public/desktop-viewer.js';
 import {referencePDF} from '../public/pdf.js';
 import '../public/display-layout.js';
@@ -34,6 +34,20 @@ const snapshot = {
   glyphs:{steam:{A:[['c',16,16,11],['t','A']], VIEW:[['r',6,10,15,14]]}},
 };
 const copy = () => structuredClone(config);
+
+test('merges action favorites independently and preserves legacy backups', () => {
+  const first = 'audio-0123456789ab', second = 'steam-0123456789ab';
+  const old = [{id:first,label:'Audio'}];
+  const local = {...copy(),favorites:favoriteMap(old)};
+  const shared = {...copy(),favorites:{[second]:''}};
+  const result = merge(config,local,shared);
+  assert.equal(result.conflicts.length,0);
+  assert.equal(result.config.favorites[first],'Audio');
+  assert.equal(Object.hasOwn(result.config.favorites,second),true);
+  assert.equal(favoriteEntries({draft:shared,favorites:old})[0].id,second);
+  assert.equal(importBackup(backup(config,{favorites:old}),shared,snapshot).favorites[first],'Audio');
+  assert.equal(Object.hasOwn(merge(config,local,config).config,'favorites'),false);
+});
 
 test('merges independent configuration changes', () => {
   const phone = copy(), pc = copy();
@@ -155,36 +169,73 @@ test('builds a searchable PDF with controller vectors and correct cross-referenc
   if (process.env.BCM_PDF_TEST_OUTPUT) writeFileSync(process.env.BCM_PDF_TEST_OUTPUT,pdf);
 });
 
-test('installs, updates and serves only the allowlisted offline shell', async () => {
+test('validates each shell before activation and only promotes when all app clients are ready', async () => {
   const events = {};
   const removed = [];
-  let installed, update, claimed;
-  const self = {registration:{scope:'https://app.example.org/remote/'}, clients:{claim:async () => {claimed = true;}},
-    addEventListener:(name,handler) => {events[name] = handler;}, skipWaiting:async () => {update = true;}};
-  const cache = {addAll:async requests => {installed = requests;}, match:async key => 'cached ' + key};
-  const caches = {open:async () => cache, keys:async () => ['other-site','bcm-remote:/remote/:old'],
+  const scope = 'https://app.example.org/remote/';
+  const name = 'bcm-remote:/remote/:__REMOTE_VERSION__-__BUILD_ID__';
+  let installed, update, claimed, fail;
+  let safe = false;
+  const client = (id, url, accepting) => ({id, url, postMessage: (message, [port]) => {
+    assert.equal(message,'bcm-update-ready');
+    port.postMessage(accepting());
+  }});
+  const first = client('first',scope,() => true);
+  const second = client('second',scope+'index.html?launch=1#settings',() => safe);
+  const viewer = client('viewer',scope+'bcm-desktop/stream.html',() => false);
+  const self = {registration:{scope}, clients:{claim:async () => {claimed = true;},
+    matchAll:async () => [first,second,viewer]},
+    addEventListener:(event,handler) => {events[event] = handler;}, skipWaiting:async () => {update = true;}};
+  const cache = {addAll:async requests => {
+    installed = requests;
+    if (fail) throw Error('Asset integrity mismatch');
+  }, match:async key => 'cached ' + key};
+  const caches = {open:async () => cache, keys:async () => ['other-site','bcm-remote:/remote/:old',name],
     delete:async key => {removed.push(key);}};
   const LocalRequest = class { constructor(url, options) {this.url = String(url); this.options = options;} };
-  const LocalURL = URL;
-  const source = readFileSync(new URL('../public/sw.js',import.meta.url),'utf8');
-  Function('self','caches','Request','URL',source)(self,caches,LocalRequest,LocalURL);
-  await new Promise(resolve => events.install({waitUntil:value => value.then(resolve)}));
+  const Channel = class {
+    constructor() {
+      this.port1 = {close() {}};
+      this.port2 = {postMessage: data => this.port1.onmessage({data})};
+    }
+  };
+  const source = readFileSync(new URL('../public/sw.js',import.meta.url),'utf8').replace(
+    '/* build integrity */ {}', JSON.stringify({'index.html':'sha256-index','scanner.js':'sha256-scanner',
+      'guide.txt':'sha256-guide','vendor/jsQR-1.4.0.js':'sha256-qr'}));
+  Function('self','caches','Request','URL','MessageChannel',source)(self,caches,LocalRequest,URL,Channel);
+  function wait(event, properties = {}) {
+    let promise;
+    events[event]({...properties,waitUntil:value => {promise = value;}});
+    return promise;
+  }
+  fail = true;
+  await assert.rejects(() => wait('install'), {message:'Asset integrity mismatch'});
+  assert.equal(removed.pop(),name);
+  fail = false;
+  await wait('install');
   assert.ok(installed.some(asset => asset.url.endsWith('/index.html')));
-  assert.ok(installed.some(asset => asset.url.endsWith('/scanner.js')));
+  assert.ok(installed.some(asset => asset.url.endsWith('/scanner.js?b=__BUILD_ID__')));
   assert.ok(installed.some(asset => asset.url.endsWith('/guide.txt')));
-  assert.ok(installed.some(asset => asset.url.endsWith('/vendor/jsQR-1.4.0.js')));
-  assert.ok(installed.every(asset => asset.options.cache === 'reload' && !asset.url.includes('/bcm/v1/')));
-  await new Promise(resolve => events.activate({waitUntil:value => value.then(resolve)}));
+  assert.ok(installed.some(asset => asset.url.endsWith('/vendor/jsQR-1.4.0.js?b=__BUILD_ID__')));
+  assert.ok(installed.every(asset => asset.options.cache === 'reload' &&
+    asset.options.credentials === 'omit' && asset.options.integrity));
+  await wait('message',{source:first,data:'bcm-update-activate'});
+  assert.equal(update,undefined);
+  safe = true;
+  await wait('message',{source:first,data:'bcm-update-activate'});
+  assert.ok(update);
+  await wait('activate');
   assert.ok(claimed);
   assert.equal(removed.join(','),'bcm-remote:/remote/:old');
-  await new Promise(resolve => events.message({data:'apply-update',waitUntil:value => value.then(resolve)}));
-  assert.ok(update);
-  let reply;
-  events.fetch({request:{mode:'navigate',method:'GET',url:self.registration.scope},respondWith:value => {reply = value;}});
-  assert.equal(await reply,'cached https://app.example.org/remote/index.html');
-  reply = undefined;
-  events.fetch({request:{mode:'cors',method:'POST',url:'https://app.example.org/bcm/v1/clipboard'},respondWith:value => {reply = value;}});
-  assert.equal(reply,undefined);
+  function response(mode, method, url) {
+    let reply;
+    events.fetch({request:{mode,method,url},respondWith:value => {reply = value;}});
+    return reply;
+  }
+  assert.equal(await response('navigate','GET',scope+'?launch=1#settings'),'cached '+scope+'index.html');
+  assert.equal(response('cors','GET',scope+'scanner.js?b=old'),undefined);
+  assert.equal(response('cors','GET',scope+'bcm/v1/status'),undefined);
+  assert.equal(response('cors','POST',scope+'bcm/v1/clipboard'),undefined);
 });
 
 

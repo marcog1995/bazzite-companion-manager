@@ -25,6 +25,7 @@ import remote_layout
 import remote_sync as sync
 
 PREFIX = '/bcm/v1/'
+FAVORITES_ACCEPT = 'application/json; bcm-favorites=1'
 STATIC = access.STATIC
 ROUTES = {
     'GET': {'status', 'snapshot', 'audio', 'audio-outputs', 'displays', 'connected-displays', 'changes',
@@ -450,7 +451,10 @@ class RemoteHandler(BaseHTTPRequestHandler):
             if self.command == 'GET':
                 result = self.read_route(route, scopes, device)
             elif route == 'sync':
+                changes = getattr(self.server, 'changes', None)
+                cursor = changes.cursor if changes else None
                 result = sync.apply(self.content(), device)
+                result.update(self.host_state(scopes), cursor=cursor)
             else:
                 result = self.run_route(route, scopes, self.content())
         except PermissionError:
@@ -466,7 +470,13 @@ class RemoteHandler(BaseHTTPRequestHandler):
             return self.send(422, {'error': message})
         except (OSError, HTTPException):
             return self.send(503, {'error': 'The Manager could not access a required resource'})
+        if route in {'snapshot', 'sync'} and self.headers.get('Accept') != FAVORITES_ACCEPT:
+            result['configuration'] = {key:value for key,value in result['configuration'].items() if key != 'favorites'}
         return self.send(200, result)
+
+    def host_state(self, scopes):
+        return {'mode':access.mode(self.server.config),'session':desktop.session_kind(),
+                'desktop':'streaming' in scopes and desktop.status(self.server.config)['available']}
 
     def read_route(self, route, scopes, device):
         changes = getattr(self.server, 'changes', None)
@@ -482,12 +492,10 @@ class RemoteHandler(BaseHTTPRequestHandler):
             return {'protocol':1, 'cursor':cursor}
         if route == 'status':
             return {'protocol': 1, 'manager': bcm.APP_VERSION, 'scopes': scopes,
-                    'mode':access.mode(self.server.config),
-                    'desktop': 'streaming' in scopes and desktop.status(self.server.config)['available'],
+                    **self.host_state(scopes),
                     'features': ['clipboard-send','clipboard-paste','clipboard-insert','display-audio'], 'cursor':cursor, **sync.version_info(device)}
         if route == 'snapshot':
-            return {**sync.snapshot(device), 'cursor':cursor,
-                    'desktop': 'streaming' in scopes and desktop.status(self.server.config)['available']}
+            return {**sync.snapshot(device), **self.host_state(scopes), 'cursor':cursor}
         if route == 'displays':
             return bcm.detect_displays()
         if route == 'connected-displays':

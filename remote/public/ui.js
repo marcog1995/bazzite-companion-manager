@@ -1,4 +1,4 @@
-import {KINDS, LABELS, KEYS, MODIFIERS, equal, mergeDisplayEdit, localId, QUICK_ROUTES, quickAccess, searchActions} from './model.js';
+import {KINDS, LABELS, KEYS, MODIFIERS, equal, mergeDisplayEdit, localId, QUICK_ROUTES, quickAccess, searchActions, favoriteEntries} from './model.js';
 import './display-layout.js';
 
 export const SECTIONS = {
@@ -23,6 +23,7 @@ const paths = {
   gear:'M10 3h4l.6 2.4 1.5.9 2.4-.7 2 3.5-1.8 1.7v1.9l1.8 1.7-2 3.5-2.4-.7-1.5.9-.6 2.4h-4l-.6-2.4-1.5-.9-2.4.7-2-3.5 1.8-1.7v-1.9L3.5 9.1l2-3.5 2.4.7 1.5-.9L10 3Z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
   edit:'m4 16 11-11 4 4L8 20H4z M13 7l4 4',
   move:'M12 3v18M3 12h18 M9 6l3-3 3 3m-6 12 3 3 3-3 M6 9l-3 3 3 3m12-6 3 3-3 3',
+  expand:'M12 5v14M5 12h14',
   sync:'M20 8a8 8 0 0 0-13-3L4 8m0-5v5h5m-5 8a8 8 0 0 0 13 3l3-3m0 5v-5h-5',
   star:'m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',
 };
@@ -113,15 +114,14 @@ export function desktopPage(h) {
       node('label', {}, 'Bitrate', select([['2000','2 Mbps'],['4000','4 Mbps'],['8000','8 Mbps'],
         ['12000','12 Mbps'],['20000','20 Mbps']], '4000', {id:'desktop-bitrate',onchange:h.qualityChanged}))),
     button('Apply Quality',h.quality,{id:'desktop-apply-quality'}));
-  const controls = node('details', {id:'desktop-controls'},
-    node('summary', {hidden:''}, 'Tools'),
+  const controls = node('section', {id:'desktop-controls',hidden:'','aria-label':'Streaming Settings'},
     node('div', {class:'desktop-control-panel'},
-      row(button('Close Tools', h.closeTools, {id:'desktop-tools-close'})),
+      node('div',{class:'toolbar spread'},node('h2',{},'Streaming Settings'),
+        node('button',{id:'desktop-settings-close',class:'btn icon-only',type:'button',
+          'aria-label':'Close streaming settings',onclick:h.closeControls},icon('clear'))),
       row(button('Fullscreen', h.fullscreen, {id:'desktop-fullscreen',symbol:'fullscreen'}),
-        button('Keyboard', h.keyboard, {id:'desktop-keyboard',symbol:'keyboard'}),
         button('Move View', h.move, {id:'desktop-move',symbol:'move'}),
-        node('button',{id:'desktop-reset-view',class:'btn',type:'button',onclick:h.center,hidden:''},'Reset View'),
-        button('Stop Streaming', h.stop, {id:'desktop-stop',kind:'danger'})),
+        node('button',{id:'desktop-reset-view',class:'btn',type:'button',onclick:h.center,hidden:''},'Reset View')),
       node('label', {class:'field',id:'desktop-display-label', hidden:''}, 'Switch Display',
         select([], '', {id:'desktop-display', onchange:h.display})),
       button('Mute Audio',h.audio,{id:'desktop-audio'}),
@@ -129,7 +129,9 @@ export function desktopPage(h) {
       node('fieldset',{id:'desktop-remote-tools',hidden:''},node('legend',{},'Remote Commands'),
         node('div',{class:'toolbar','data-viewer-buttons':''}),node('div',{'data-viewer-modes':''})),
       node('div',{id:'desktop-active-quality'}),
-      node('p',{id:'desktop-tools-status',class:'small',role:'status'})));
+      node('p',{id:'desktop-settings-status',class:'small',role:'status'})));
+  const shortcut = (id,label,symbol,action) => node('button',{id,type:'button',class:'desktop-float-button',
+    'aria-label':label,title:label,...(action ? {onclick:action} : {})},icon(symbol));
   return node('div', {id:'desktop-screen'}, title('Remote Desktop'),
     node('div', {id:'desktop-setup'}, card(node('p', {id:'desktop-status', class:'small muted', role:'status'}),
       location.protocol === 'http:' && notice('Local HTTP leaves the page, pairing credentials and stream setup unencrypted. Use a trusted local network. The browser may limit physical gamepads or capture of keyboard shortcuts.'),
@@ -140,33 +142,45 @@ export function desktopPage(h) {
         select([['','Select a profile']],'',{id:'desktop-profile',onchange:h.configuration})),
       node('p',{id:'desktop-layout-note',class:'small muted',role:'status'}),
       node('div',{id:'desktop-setup-quality'},quality),
-      node('p',{class:'small muted'},'Tap the edge tab to open Tools. Press and hold, then drag it to move it.'),
       row(button('Start Streaming', h.start, {id:'desktop-start'})))),
     node('section', {id:'desktop-stage', hidden:'', 'aria-label':'Remote desktop stream'},
       node('div', {id:'desktop-viewer'},
         node('div',{id:'desktop-pan',hidden:'','aria-label':'Drag to move the local view'})),
       node('pre',{id:'desktop-statistics',hidden:'','aria-label':'Statistics'}),
       node('p', {id:'desktop-live-status', class:'desktop-live-status', role:'status'}),
-      node('div',{id:'desktop-tools-area','data-edge':'left'},
-        node('button',{id:'desktop-tools-tab',type:'button','aria-label':'Open streaming tools',
-          'aria-controls':'desktop-controls','aria-expanded':'false'},
-          node('span',{'aria-hidden':'true'},icon('gear'))),controls)));
+      node('div',{id:'desktop-controls-shield',hidden:'','aria-hidden':'true'}),
+      node('div',{id:'desktop-controls-area'},
+        node('div',{id:'desktop-shortcuts',inert:'','aria-hidden':'true','aria-label':'Streaming shortcuts'},
+          shortcut('desktop-settings','Streaming Settings','gear'),
+          shortcut('desktop-keyboard','Keyboard','keyboard',h.keyboard),
+          shortcut('desktop-stop','Stop Streaming','clear',h.stop)),
+        node('button',{id:'desktop-controls-toggle',class:'desktop-float-button',type:'button',
+          'aria-label':'Streaming controls','aria-controls':'desktop-shortcuts','aria-expanded':'false'},icon('expand')),
+        controls)));
 }
 
 export function dashboard(pc, state, h) {
   const syncing = ['Connecting','Synchronizing'].includes(state.connection);
   const pending = pc?.base && !equal(pc.base, pc.draft);
-  const unavailable = !pc || syncing;
-  const hero = node('div', {class:'hero'},
-    node('div', {class:'hero-art'}, icon('displays')),
-    node('div', {}, status(pc ? state.connection : 'No paired PC', state.connection === 'Online' && pc ? 'online' : '')),
-    node('h2', {}, pc?.name || 'Connect your Bazzite PC'),
-    node('p', {}, pc ? new URL(pc.endpoint).host : 'Pair a PC to bring its shortcuts, profiles, and actions to this device.'),
-    row(!pc && link('Pair a PC','settings'),
-      pc && button('Sync now', h.sync, {disabled:unavailable, symbol:'sync'})));
-  const metrics = pc && node('div', {class:'grid three metrics'},
-    ...[['Last sync', stamp(pc.lastSync)], ['Local configuration', state.conflict ? 'Sync Conflict' : pending ? 'Pending Changes' : pc.lastSync ? 'Up to date locally' : 'Awaiting first sync'],
-      ['Connection', state.connection]].map(([label, value]) => node('div', {class:'card'}, node('p', {}, label), node('strong', {}, value))));
+  const online = state.connection === 'Online';
+  const method = {http:'Local HTTP',https:'Local HTTPS',tailscale:'Tailscale'}[state.mode];
+  const session = {game:'Game Mode',wayland:'Desktop Mode',x11:'Desktop Mode'}[state.session];
+  const meta = (label,value) => node('div',{},node('dt',{},label),node('dd',{},value));
+  const hero = node('section', {class:'pc-summary'},
+    node('div', {class:'pc-summary-head'},
+      node('div',{class:'pc-identity'},node('span',{class:'pc-emblem'},icon('displays')),
+        node('div',{},node('h2',{},pc?.name || 'Connect your Bazzite PC'),
+          node('p',{},pc ? new URL(pc.endpoint).host : 'Pair a PC to use its shortcuts, profiles and actions.'))),
+      pc ? status(online ? 'Online' : syncing ? state.connection : 'Offline',online ? 'online' : '') :
+        link('Pair a PC','settings')),
+    pc && node('dl',{class:'pc-summary-details'},
+      meta('Connection', method || (new URL(pc.endpoint).protocol === 'http:' ? 'Local HTTP' : 'HTTPS')),
+      online && session && meta('Session',session),
+      meta('Last sync',stamp(pc.lastSync)),
+      meta('Configuration',state.conflict ? 'Sync conflict' : pending ? 'Pending changes' :
+        pc.lastSync ? 'Up to date locally' : 'Awaiting first sync')),
+    pc && row(state.conflict && button('Review sync conflict',h.review,{kind:'primary'}),
+      button('Sync now',h.sync,{disabled:syncing,symbol:'sync'})));
   const components = pc?.snapshot?.components;
   const available = QUICK_ROUTES.filter(key => {
     if (key === 'desktop') return h.desktop;
@@ -179,9 +193,8 @@ export function dashboard(pc, state, h) {
     pc && button('Edit',() => editQuickAccess(selected,available,h),{symbol:'edit'})),
     node('div',{class:'quick'},selected.filter(key => available.includes(key)).map(key =>
       node('a',{class:'quick-link',href:'#'+key},icon(key),node('span',{},SECTIONS[key])))));
-  return node('div', {class:'stack'}, title('Dashboard'), hero, metrics,
-    state.conflict && button('Review sync conflict', h.review, {kind:'primary'}),
-    Boolean(pc?.favorites?.length) && card(node('h2', {}, 'Favorites'), favorites(pc, state, h)),
+  return node('div', {class:'stack dashboard'}, title('Dashboard'), hero,
+    Boolean(favoriteEntries(pc).length) && card(node('h2', {}, 'Favorites'), favorites(pc, state, h)),
     quick);
 }
 
@@ -223,37 +236,81 @@ function showDialog(dialog) {
   dialog.showModal();
 }
 
-export function actionSearch(pc,state,h) {
+export function actionSearch(current,state,h) {
   if (document.getElementById('action-search-dialog')) return;
-  const text = input('',{type:'search',placeholder:'Name, alias or category',autofocus:''});
-  const list = node('div',{class:'stack','aria-live':'polite'});
+  const text = input('',{type:'search',placeholder:'Name, alias or category',autofocus:'','aria-label':'Search actions'});
+  const list = node('div',{class:'action-search-results','aria-live':'polite'});
   const dialog = node('dialog',{id:'action-search-dialog',class:'card','aria-label':'Search Actions'},
-    node('h2',{},'Search Actions'),field('Search',text),list,row(button('Close',() => dialog.close())));
+    node('div',{class:'action-search-head'},
+      node('h2',{},'Search Actions'),
+      node('button',{class:'btn icon-only search-close',type:'button','aria-label':'Close search',
+        onclick:() => dialog.close()},icon('clear')),text),
+    list);
+  let previous;
   const update = () => {
-    const matches = state.connection === 'Online' && pc?.snapshot?.catalog
+    const pc = current();
+    const online = state().connection === 'Online';
+    const favorites = new Set(favoriteEntries(pc).map(item => item.id));
+    const matches = online && pc?.snapshot?.catalog
       ? searchActions(pc.snapshot.catalog.groups,text.value,pc.scopes) : [];
+    const next = [pc?.id,online,text.value,matches.map(({action,category}) => [action,category,favorites.has(action.id)])];
+    if (equal(previous,next)) return;
+    previous = next;
+    const focus = document.activeElement?.dataset.favorite;
     list.replaceChildren(...(matches.length ? matches.map(({action,category}) =>
-      node('div',{class:'item toolbar spread'},node('div',{},node('strong',{},action.name),notice([category,action.shortCommand].filter(Boolean).join(' · '))),
-        button(action.clipboard === 'insert' ? 'Open Clipboard' : 'Run',
-          () => { dialog.close(); h.action(action); },{symbol:actionIcon(action)}))) :
-      [notice(state.connection !== 'Online' ? 'Connect to the PC to search available actions.' :
+      node('div',{class:'action-search-result'},
+        node('div',{class:'search-action-copy'},node('strong',{},action.name),
+          node('span',{class:'search-category'},category),node('code',{class:'search-alias'},action.shortCommand)),
+        node('div',{class:'search-result-controls'},
+          favoriteButton(action,favorites.has(action.id),h,true),
+          button(action.clipboard === 'insert' ? 'Open Clipboard' : 'Run',
+            () => { dialog.close(); h.action(action); },{kind:'search-run',symbol:actionIcon(action)})))) :
+      [notice(!online ? 'Connect to the PC to search available actions.' :
         text.value.trim() ? 'No matching actions.' : 'Enter an action name, alias or category.')]));
+    if (focus) [...list.querySelectorAll('[data-favorite]')].find(item => item.dataset.favorite === focus)?.focus({preventScroll:true});
   };
-  text.addEventListener('input',update);
+  const events = new AbortController();
+  const viewport = window.visualViewport;
+  const fit = () => {
+    dialog.style.setProperty('--search-viewport-height',(viewport?.height || window.innerHeight)+'px');
+    dialog.style.setProperty('--search-viewport-top',(viewport?.offsetTop || 0)+'px');
+  };
+  for (const event of ['resize','scroll']) viewport?.addEventListener(event,fit,{signal:events.signal});
+  window.addEventListener('resize',fit,{signal:events.signal});
+  dialog.addEventListener('close',() => events.abort(),{once:true});
+  dialog.addEventListener('actions-update',update);
+  text.addEventListener('input',() => { list.scrollTop = 0; update(); });
+  fit();
   update();
   showDialog(dialog);
 }
 
+function favoriteButton(action,active,h,compact = false) {
+  const label = active ? 'Remove favorite' : 'Add favorite';
+  return node('button',{class:'btn favorite-toggle'+(compact ? ' icon-only' : ''),type:'button',
+    'aria-label':label+': '+action.name,title:label,'aria-pressed':String(active),'data-favorite':action.id,
+    onclick:async event => {
+      const control = event.currentTarget;
+      control.disabled = true;
+      try { await h.toggleFavorite(action.id,!active); }
+      finally { control.disabled = false; }
+    }},icon('star'),compact ? null : label);
+}
+
 function favorites(pc, state, h) {
-  if (!pc.favorites?.length) return null;
+  const favorites = favoriteEntries(pc);
+  if (!favorites.length) return null;
   const all = pc.snapshot?.catalog.groups.flatMap(group => group.entries) ?? [];
-  return node('div', {class:'stack'}, pc.favorites.map(fav => {
+  return node('div', {class:'stack'}, favorites.map(fav => {
     const action = all.find(entry => entry.id === fav.id);
     const name = fav.label || action?.name || 'Unavailable action';
+    const available = action?.clipboard
+      ? state.connection === 'Online' && pc.scopes.includes('clipboard') &&
+        (!action.custom || pc.scopes.includes('custom'))
+      : canRun(pc,state,action);
     return node('div', {class:'toolbar spread'},
-      button(name, () => h.action(action), {symbol:actionIcon(action), disabled:!canRun(pc, state, action)}),
-      node('button', {class:'btn danger', type:'button', 'aria-label':'Remove ' + name, title:'Remove favorite',
-        onclick:() => h.toggleFavorite(fav.id)}, '×'));
+      button(name, () => h.action(action), {symbol:actionIcon(action), disabled:!available}),
+      favoriteButton({id:fav.id,name},true,h,true));
   }));
 }
 
@@ -370,7 +427,7 @@ export function actionPage(pc, state, h, type) {
       state.audio && grid(Object.entries(audioLabels).map(([key, label]) => node('div', {}, node('h3', {}, label),
         notice(state.audio[key] || 'Unavailable'))))),
     groups.length ? groups.map(group => card(node('h2', {}, group.title), group.entries.map(action => {
-      const favorite = pc.favorites?.some(fav => fav.id === action.id);
+      const favorite = favoriteEntries(pc).some(fav => fav.id === action.id);
       const command = action.shortCommand || action.command;
       return node('article', {class:'item'}, node('div', {class:'toolbar'}, icon(actionIcon(action)), node('h3', {}, action.name)),
         notice(action.description), action.input && notice(action.input),
@@ -381,7 +438,7 @@ export function actionPage(pc, state, h, type) {
           type === 'actions' && command && button('Copy', () => h.copy(command)),
           type === 'actions' && group.id === 'custom' && button('View command and arguments', () => h.details(action), {
             disabled:state.connection !== 'Online' || !pc.scopes.includes('custom')}),
-          action.runnable && button(favorite ? 'Remove favorite' : 'Favorite', () => h.toggleFavorite(action.id), {symbol:'star'})));
+          action.runnable && favoriteButton(action,favorite,h)));
     }))) : card(notice('No commands were reported for this section.')));
 }
 
@@ -419,6 +476,7 @@ export function clipboardPage(pc, state, h) {
   async function transfer(operation, source, fromPhone = false) {
     if (busy) return;
     busy = true;
+    const release = h.holdUpdate?.();
     try {
       // Start the clipboard read in the button gesture. Keep the button and
       // focus intact while Safari presents its native Paste permission.
@@ -444,7 +502,7 @@ export function clipboardPage(pc, state, h) {
         report('Clipboard access was denied. Tap Send Phone Clipboard again and choose Paste or Allow when prompted.', true);
       } else report(error instanceof TypeError || error.name === 'AbortError' ?
         'Could not reach the PC. Check that it is on and connected to Wi-Fi.' : error.message, true);
-    } finally { busy = false; phone.removeAttribute('aria-busy'); update(); }
+    } finally { busy = false; phone.removeAttribute('aria-busy'); update(); release?.(); }
   }
   const read = button('Read PC Clipboard', () => transfer('read'), {symbol:'clipboard',id:'clipboard-read'});
   const send = button('Send Text to PC', () => transfer('insert', () => box.value), {kind:'primary'});
@@ -455,7 +513,7 @@ export function clipboardPage(pc, state, h) {
     catch { box.focus(); box.select(); report('Use the phone’s Copy menu to copy the selected text.'); }
   });
   const clear = node('button',{class:'btn',type:'button','aria-label':'Clear text',title:'Clear text',
-    onclick:() => { box.value = ''; update(); }},icon('clear'));
+    onclick:() => { box.value = ''; update(); h.editorChanged?.(); }},icon('clear'));
   box.addEventListener('input', update);
   update();
   return node('div', {class:'stack'}, title('Clipboard'),
@@ -576,6 +634,7 @@ export function displaysPage(pc, state, h) {
       const current = Object.fromEntries([...outputs].map(([key,output]) => [key,output.collect()]).filter(([,value]) => value));
       globalThis.BCMDisplayLayout.render(canvas,hint,current,inventory,(id,x,y) => {
         outputs.get(id).position.value = x + ',' + y;
+        h.editorChanged?.();
         redrawLayout();
       },() => snap.checked);
     };
@@ -693,7 +752,6 @@ export function settingsPage(pc, state, h, pcs) {
     pc && wakeInfo(pc,state,h),
     card(node('h2', {}, 'Appearance'), field('Theme',theme),
       notice('BCM Remote __REMOTE_VERSION__'), state.offlineReady && notice('Offline interface ready on this device.'),
-      state.update && button('Install update', h.update, {kind:'primary'}),
       state.install && button('Install BCM Remote',h.install)));
 
   function pcSettings(pc) {
@@ -764,18 +822,31 @@ export function toolsPage(pc, state, h) {
         },{disabled:!online}))));
 
   async function loadAliases() {
-    const data = await h.aliases();
+    let data = await h.aliases();
     if (!data) return;
     const entries = new Map(data.targets.map(target => [target.id,input(target.aliases[0]||'',{maxlength:64})]));
     const baseline = new Map([...entries].map(([id,field]) => [id,field.value]));
     aliasList.replaceChildren(node('div',{class:'grid alias-fields'},
       data.targets.map(target => field(target.label,entries.get(target.id)))),
       row(button('Save aliases',async () => {
-        const changes = Object.fromEntries([...entries].filter(([id,field]) => field.value!==baseline.get(id))
-          .map(([id,field]) => [id,field.value.trim()]));
-        if (Object.keys(changes).length && await h.saveAliases(data.revision,changes)) loadAliases();
+        const submitted = new Map([...entries].map(([id,field]) => [id,field.value]));
+        const changes = Object.fromEntries([...submitted].filter(([id,value]) => value !== baseline.get(id))
+          .map(([id,value]) => [id,value.trim()]));
+        if (!Object.keys(changes).length) return;
+        const updated = await h.saveAliases(data.revision,changes);
+        if (!updated) return;
+        data = updated;
+        for (const target of updated.targets) {
+          const field = entries.get(target.id);
+          if (!field) continue;
+          const saved = target.aliases[0] || '';
+          baseline.set(target.id,saved);
+          if (field.value === submitted.get(target.id)) field.value = saved;
+        }
+        if (!profile.files.length && [...entries].every(([id,field]) => field.value === baseline.get(id))) h.editorSaved();
       },{kind:'primary'}),button('Fill default aliases',() => {
         for (const target of data.targets) entries.get(target.id).value = target.defaultAlias || '';
+        h.editorChanged();
       })));
   }
 }

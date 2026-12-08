@@ -11,6 +11,7 @@ DECKY_FOLDER = 'BazziteCompanionManager'
 DECKY_PACKAGE = SLUG + '-decky'
 
 REMOTE_UNIT = 'bcm-remote.service'
+REMOTE_DESKTOP_UNIT = 'bcm-remote-desktop.service'
 STEAM_UNIT = 'bcm-controller-steam.service'
 GAMEPAD_UNIT = 'bcm-controller-gamepads.service'
 KEYBOARD_UNIT = 'bcm-keyboard-hotkeys.service'

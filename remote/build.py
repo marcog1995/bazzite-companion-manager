@@ -4,6 +4,7 @@ from base64 import b64encode
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -32,16 +33,25 @@ def site_files(version=VERSION):
     icon_version = sha256(b''.join(data for name,data in files.items() if name.startswith('icons/'))).hexdigest()[:16].encode('ascii')
     for name in ('index.html','manifest.webmanifest','sw.js'):
         files[name] = files[name].replace(b'__ICON_VERSION__',icon_version)
-    for name in ('ui.js','sw.js'):
+    for name in ('index.html','ui.js','sw.js'):
         files[name] = files[name].replace(b'__REMOTE_VERSION__', version.encode('ascii'))
+    # Keep every module edge, including the QR worker and its lazy imports, on
+    # the same build as the document that loaded it.
+    for name in files:
+        if name.endswith('.js') and '/' not in name and name != 'sw.js':
+            files[name] = re.sub(rb"(['\"])(\./[a-zA-Z0-9_./-]+\.js)\1",
+                                 rb'\1\2?b=__BUILD_ID__\1', files[name])
     digest = sha256()
     for name, data in files.items():
         digest.update(name.encode() + b'\0')
         digest.update(data)
     build_id = digest.hexdigest()[:16]
+    for name in files:
+        if name.endswith(('.html','.js')) and not name.startswith('vendor/'):
+            files[name] = files[name].replace(b'__BUILD_ID__', build_id.encode('ascii'))
     integrity = {name: 'sha256-' + b64encode(sha256(data).digest()).decode()
                  for name, data in files.items() if name != 'sw.js'}
-    files['sw.js'] = files['sw.js'].replace(b'__BUILD_ID__', build_id.encode()).replace(
+    files['sw.js'] = files['sw.js'].replace(
         b'/* build integrity */ {}', json.dumps(integrity, separators=(',',':')).encode())
     files['LICENSE'] = (ROOT / 'LICENSE').read_bytes()
     return files

@@ -380,7 +380,7 @@
 <div class="grid2"><div class="field"><label for="actionTestCategory">Category</label><select id="actionTestCategory"></select></div><div class="field"><label for="actionTestOperation">Action</label><select id="actionTestOperation"></select></div></div>
 <div id="actionTestDescription" class="notice">Loading available actions…</div>
 <div class="field" id="actionTestTextArea" hidden><label for="actionTestText">Clipboard test text (not saved)</label><textarea id="actionTestText" rows="3" placeholder="Type text to send to the focused field on this PC"></textarea><small>This field is for a local test. On a phone, pass the clipboard using your SSH app as explained in SSH Commands.</small></div>
-<div class="controls"><button class="btn" id="actionTestRefresh">Refresh actions</button><button class="btn primary" id="actionTestPreview">Preview selected action</button><button class="btn warning" id="actionTestExecute">Execute selected action</button></div>
+<div class="controls"><button class="btn" id="actionTestRefresh">Refresh actions</button><button class="btn" id="actionTestFavorite" aria-pressed="false" disabled>Add favorite</button><button class="btn primary" id="actionTestPreview">Preview selected action</button><button class="btn warning" id="actionTestExecute">Execute selected action</button></div>
 <hr class="muted-sep"><h3>Test a complete command</h3><p class="mini-note">Paste an alias or registered command to preview and run it. Arbitrary shell commands are not accepted.</p>
 <div class="field"><label for="actionTestCommand">Command</label><input id="actionTestCommand" spellcheck="false" autocomplete="off" placeholder="~/.local/share/bazzite-companion-manager/bin/audio-control volume-up"></div>
 <div class="controls"><button class="btn primary" id="actionTestCommandPreview">Preview command</button><button class="btn warning" id="actionTestCommandExecute">Execute command</button></div><p class="mini-note">Ordinary actions run immediately. Only Display Manager restart, power-off and reboot ask for confirmation in the browser. Preview never runs a command.</p><pre id="actionTestLog" hidden></pre></div></section>
@@ -768,12 +768,13 @@ function renderConnections(){
 }
 function scheduleRemoteStatus(){
  clearTimeout(remoteStatusTimer);
- if(!['overview','bcm-remote'].includes(currentTab)||document.hidden)return;
+ if(!['overview','bcm-remote','steam'].includes(currentTab)||document.hidden)return;
  remoteStatusTimer=setTimeout(()=>run(async()=>{
   try{
-   await refreshConnectionStatus();
+   if(currentTab==='steam')await refreshActionFavorites();
+   else await refreshConnectionStatus();
   }finally{scheduleRemoteStatus();}
- }),15000);
+ }),currentTab==='steam'?45000:15000);
 }
 document.addEventListener('visibilitychange',scheduleRemoteStatus);
 $('remoteNetwork').onchange=renderConnections;
@@ -1813,7 +1814,7 @@ function readController(){if(!controller)return;controller.bindings=[...document
 $('wakeGameMode').onchange=event=>run(async()=>{
  const control=event.target,enabled=control.checked;
  if(wakeLoading||wakeBusy){control.checked=!enabled;return;}
- if(enabled&&!confirm('An identified controller wake can end the Plasma session, even when Plasma is locked, and request Game Mode through Bazzite. Open apps and unsaved work may be lost. Enable this option?')){
+ if(enabled&&!confirm('A controller wake or an enabled controller reconnecting within six seconds after resume can end the Plasma session and start Game Mode, even when Plasma is locked. Open apps and unsaved work may be lost. Enable this option?')){
   control.checked=false;return;
  }
  control.disabled=true;
@@ -1829,7 +1830,7 @@ function renderWakeDevices(payload){
  $('wakeGameMode').checked=Boolean(setting?.enabled);
  $('wakeGameMode').disabled=!setting?.enabled&&!setting?.available;
  $('wakeGameModeStatus').textContent=setting?.available?
-  'Use the Game Mode switches below to choose which controllers may switch sessions after a confirmed or inferred wake. USB, receiver and Bluetooth evidence is checked automatically.':
+  'Use Game Mode after wake to choose which controllers can switch sessions when they wake the PC or reconnect within six seconds after resume.':
   'Requires controller support and Desktop / Game Mode Switch.';
  if(setting?.last)$('wakeGameModeStatus').textContent+=' '+setting.last;
 
@@ -1850,7 +1851,7 @@ function renderWakeDevices(payload){
    '<div class="controls"><span class="chip">'+esc(adapter.state)+'</span>'+enable+restore+'</div></article>';
  }).join('');
  const renderDevice=device=>{
-  const details=[device.connection,device.location,!device.present?'Unavailable':device.connected===false?'Disconnected':'']
+  const details=[device.connection,device.location,!device.present||device.connected===false?'Disconnected':'Connected']
    .filter(Boolean).join(' · ');
   const names=device.names.length?'<p class="mini-note">Detected inputs: '+device.names.map(esc).join(', ')+'</p>':'';
   const gameModeLabel=state=>({'wake-disabled':'Wake disabled for this controller',disabled:'Game Mode disabled',skipped:'Game Mode skipped',failed:'Game Mode switch failed',returned:'Returned to Desktop Mode during startup',unconfirmed:'Game Mode startup unconfirmed',
@@ -1869,7 +1870,7 @@ function renderWakeDevices(payload){
   const test=testStatus?'<p class="mini-note">'+esc(testStatus)+'</p>':'';
   const verify=device.canTest&&setting?.canTest?'<button class="btn tiny" type="button" data-wake-test="'+esc(device.id)+
    '"'+(device.testStatus==='pending'?' disabled':'')+'>Verify wake</button>':'';
-  const gameMode=device.classification==='Controller'&&(setting?.enabled||device.hubWake&&setting?.available)?'<label><input type="checkbox" role="switch" aria-label="Game Mode after wake from '+
+  const gameMode=device.classification==='Controller'&&setting?.available?'<label><input type="checkbox" role="switch" aria-label="Game Mode after wake from '+
    esc(device.name)+'" data-wake-session="'+esc(device.id)+'"'+(device.gameModeEnabled?' checked':'')+'> Game Mode after wake</label>':'';
   const classifier=device.canClassify?'<label>Classification <select aria-label="Classification for '+esc(device.name)+
    '" data-wake-classify="'+esc(device.id)+'">'+['Automatic','Unclassified','Controller','Generic Device'].map(value=>
@@ -1883,16 +1884,21 @@ function renderWakeDevices(payload){
   const hub=device.hubWake;
   const hubLabel=hub?'<p class="mini-note">'+
    esc(['USB hub',hub.name==='USB hub'?'':hub.name,hub.location].filter(Boolean).join(' · '))+'</p>':'';
-  const confirmHub=hub?.shared&&!hub.enabled?' data-wake-confirm-shared="1"':'';
+  const confirmHub=device.requiresWakeConfirmation||hub?.shared&&!hub.enabled?' data-wake-confirm-shared="1"':'';
   const toggle=device.canToggle?'<label><input type="checkbox" role="switch" aria-label="Enable wake for '+esc(device.name)+
    '" data-wake-toggle="'+esc(device.id)+'"'+confirmHub+(device.enabled?' checked':'')+'> Enable wake</label>':'';
   const restore=device.canRestore?'<button class="btn tiny" type="button" data-wake-restore="'+esc(device.id)+
    '">Restore Previous Setting</button>':'';
+  const retry=device.canRetry?'<button class="btn tiny" type="button" data-wake-retry="'+esc(device.id)+'"'+
+   confirmHub+'>Retry Wake Setup</button>':'';
+  const remove='<button class="btn tiny warning" type="button" data-wake-remove="'+esc(device.id)+'">Remove Device</button>';
+  const saved=device.wakeDesired!==undefined&&device.wakeDesired!==null&&device.wakeDesired!==device.hardwareEnabled?
+   '<p class="mini-note">Saved wake preference · '+(device.wakeDesired?'Enabled':'Disabled')+'</p>':'';
   return '<article class="wake-device"><div><strong>'+esc(device.name)+'</strong><p class="mini-note">'+esc(details+' · '+(device.manualClassification?'Manual':'Automatic')+' '+(device.classification||'Controller'))+
    '</p>'+(device.alias?'<p class="mini-note">Detected as '+esc(device.originalName)+'</p>':'')+names+
-   hubLabel+'<p class="mini-note">'+esc(device.diagnostic)+'</p>'+observed+lastReconnect+test+
+   hubLabel+'<p class="mini-note">'+esc(device.diagnostic)+'</p>'+saved+observed+lastReconnect+test+
    '</div><div class="controls"><span class="chip">'+esc(device.state)+'</span>'+
-   toggle+restore+gameMode+verify+rename+classifier+'</div></article>';
+   toggle+retry+restore+gameMode+verify+rename+classifier+remove+'</div></article>';
  };
  const group=(type,title)=>{
   const devices=payload.devices.filter(device=>device.classification===type);
@@ -1905,11 +1911,11 @@ function renderWakeDevices(payload){
  $('wakeOtherDevices').hidden=!otherDevices;
  if(!otherDevices)$('wakeOtherDevices').open=false;
 }
-async function loadWakeDevices(){
+async function loadWakeDevices(rescan=false){
  if(wakeLoading||wakeBusy)return;
  wakeLoading=true;
  $('wakeRefresh').disabled=true;
- try{renderWakeDevices(await api('/api/controller/wake'));}
+ try{renderWakeDevices(await api('/api/controller/wake'+(rescan?'?rescan=1':'')));}
  catch(e){
   $('wakeControllerRows').textContent='';
   $('wakeOtherRows').textContent='';
@@ -1964,7 +1970,7 @@ document.addEventListener('visibilitychange',()=>{
   watchWakeDevices();
  }
 });
-$('wakeRefresh').onclick=()=>run(loadWakeDevices);
+$('wakeRefresh').onclick=()=>run(()=>loadWakeDevices(true));
 $('wakeInstallDependencies').onclick=()=>run(()=>runWakeOperation('/api/controller/wake/dependencies',{}));
 $('wakeDevices').onchange=event=>{
  const {wakeSession,wakeClassify}=event.target.dataset;
@@ -1987,7 +1993,14 @@ $('wakeDevices').onchange=event=>{
  run(()=>runWakeOperation('/api/controller/wake',{id,action,confirmed:shared}));
 };
 $('wakeDevices').onclick=event=>{
- const {wakeRestore,wakeTest,wakeRename,name}=event.target.dataset;
+ const {wakeRestore,wakeTest,wakeRename,wakeRetry,wakeRemove,wakeConfirmShared,name}=event.target.dataset;
+ if(wakeRetry){
+  if(wakeConfirmShared&&!confirm('Enable wake on this shared USB path? Other devices on it may also be able to wake the PC.'))return;
+  run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeRetry,action:'retry',confirmed:Boolean(wakeConfirmShared)}));
+ }
+ if(wakeRemove&&confirm('Remove this device and its saved Wake on Controller settings from BCM?')){
+  run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeRemove,action:'remove',confirmed:true}));
+ }
  if(wakeRename){
   const label=prompt('Controller name in BCM. Leave empty to restore the detected name.',name);
   if(label!==null)run(()=>runWakeOperation('/api/controller/wake/device',{id:wakeRename,action:'rename',name:label}));
@@ -2227,21 +2240,48 @@ $('controllerPdfPreview').onclick=()=>run(()=>downloadShortcutPdf([$('controller
 $('keyboardPdf').onclick=()=>run(()=>downloadShortcutPdf(['keyboard']));
 $('sshPdf').onclick=()=>run(()=>downloadShortcutPdf(['ssh']));
 
-let actionTestGroups=[];
+let actionTestGroups=[],actionFavorites={},actionFavoriteBusy=false,actionFavoriteRevision=0;
 function testCategory(){return actionTestGroups.find(g=>g.id===$('actionTestCategory').value)}
 function testEntry(){return testCategory()?.entries.find(e=>e.id===$('actionTestOperation').value)}
-function renderTestAction(){const e=testEntry();if(!e)return;
+function renderActionFavorite(){
+ const e=testEntry(),control=$('actionTestFavorite'),favorite=e&&Object.hasOwn(actionFavorites,e.id);
+ control.disabled=!e||actionFavoriteBusy;
+ control.textContent=favorite?'Remove favorite':'Add favorite';
+ control.setAttribute('aria-pressed',String(Boolean(favorite)));
+}
+async function refreshActionFavorites(){
+ if(actionFavoriteBusy)return;
+ const revision=++actionFavoriteRevision;
+ const r=await api('/api/action-favorites');
+ if(revision!==actionFavoriteRevision)return;
+ actionFavorites=r.favorites||{};
+ renderActionFavorite();
+}
+window.addEventListener('focus',()=>{if(currentTab==='steam'&&!document.hidden)void refreshActionFavorites().catch(()=>{});});
+function renderTestAction(){const e=testEntry();renderActionFavorite();if(!e)return;
  $('actionTestTextArea').hidden=!e.requiresText;
  $('actionTestDescription').innerHTML=`<strong>${esc(e.name)}</strong><p class="mini-note">${esc(e.description)}</p><code class="ssh-command">${esc(e.command)}</code><p class="mini-note">Required module: ${esc(e.component)}${e.risk?' · WARNING: '+esc(e.risk):''}</p>`;
 }
 function renderTestCategory(){const group=testCategory();$('actionTestOperation').innerHTML=(group?.entries||[]).map(e=>`<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');renderTestAction()}
 async function loadActionsTest(){const previousGroup=$('actionTestCategory').value,previousAction=$('actionTestOperation').value;
+ const revision=++actionFavoriteRevision;
  const r=await api('/api/actions-test');actionTestGroups=r.groups;
+ if(revision===actionFavoriteRevision&&!actionFavoriteBusy)actionFavorites=r.favorites||{};
  $('actionTestCategory').innerHTML=actionTestGroups.map(g=>`<option value="${esc(g.id)}">${esc(g.title)}</option>`).join('');
  if(actionTestGroups.some(g=>g.id===previousGroup))$('actionTestCategory').value=previousGroup;
  renderTestCategory();if(testCategory()?.entries.some(e=>e.id===previousAction)){$('actionTestOperation').value=previousAction;renderTestAction()}
 }
 $('actionTestCategory').onchange=renderTestCategory;$('actionTestOperation').onchange=renderTestAction;
+$('actionTestFavorite').onclick=()=>run(async()=>{
+ const e=testEntry();if(!e||actionFavoriteBusy)return;
+ actionFavoriteRevision++;
+ actionFavoriteBusy=true;
+ renderActionFavorite();
+ try{
+  const r=await api('/api/action-favorites',{action:e.id,enabled:!Object.hasOwn(actionFavorites,e.id)});
+  actionFavorites=r.favorites;
+ }finally{actionFavoriteBusy=false;renderActionFavorite();}
+});
 $('actionTestRefresh').onclick=()=>run(async()=>{await loadActionsTest();notify('Current operations loaded.')});
 $('actionTestPreview').onclick=()=>run(async()=>{const r=await api('/api/actions-test/preview',{action:$('actionTestOperation').value,text:$('actionTestTextArea').hidden?'':$('actionTestText').value});output('actionTestLog',r.output)});
 $('actionTestExecute').onclick=()=>run(async()=>{const e=testEntry();if(!e)throw Error('Choose an action first.');

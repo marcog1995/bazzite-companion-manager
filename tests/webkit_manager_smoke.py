@@ -16,6 +16,7 @@ let cleanupRequest;
 let wakeGameMode = true;
 let wakeEnabled = true;
 let wakeGameModeResult = 'confirmed';
+let wakeRemoved = false;
 let wakeAlias = '';
 let wakeTest = null;
 let delayInvitation = false;
@@ -54,7 +55,7 @@ window.fetch = async (path, opts = {}) => {
     return Response.json({adapters:[{id:'profile-fixture',interface:'Ethernet fixture',
       mac:'02:00:00:00:00:01',state:'System default',canEnable:true}],diagnostics:[]});
   }
-  if (path === '/api/controller/wake') {
+  if (path === '/api/controller/wake' || path === '/api/controller/wake?rescan=1') {
     if (opts.body) {
       const body = JSON.parse(opts.body);
       wakeRequests.push(body);
@@ -66,7 +67,7 @@ window.fetch = async (path, opts = {}) => {
     sleep:{states:['mem'],modes:['deep'],active:'deep'},diagnostics:[],packages:[],
     adapters:[],
     devices:[{id:'usb-fixture',name:'Fixture wireless controller',state:wakeEnabled?'Via USB hub':'Disabled for this controller',connection:'USB',location:'1-2.4.3',
-      present:true,classification:'Controller',names:[],enabled:wakeEnabled,canToggle:true,
+      present:true,classification:'Controller',names:[],enabled:wakeEnabled,canToggle:true,canRetry:true,
       diagnostic:wakeEnabled?'Wake uses the shared USB hub.':'The hub may still wake the PC, but BCM ignores this receiver.',
       hubWake:{id:'hub-fixture',name:'USB hub fixture',location:'1-2.4',enabled:true,shared:true,canChange:true},
       canTest:wakeEnabled,wakeVerified:wakeTest==='verified',lastWake:{observed:1796580000,gameMode:wakeGameModeResult},
@@ -77,7 +78,7 @@ window.fetch = async (path, opts = {}) => {
       {id:'generic-fixture',name:'Fixture keyboard',state:'Disabled',connection:'USB',present:true,names:[],
         classification:'Generic Device',canClassify:true},
       {id:'unknown-fixture',name:'Fixture receiver',state:'Disabled',connection:'USB',present:true,names:[],
-        classification:'Unclassified',canClassify:true}]
+        classification:'Unclassified',canClassify:true}].filter(device=>!wakeRemoved||device.id!=='usb-fixture')
   });
   }
   if (path === '/api/controller/wake/device') {
@@ -86,6 +87,7 @@ window.fetch = async (path, opts = {}) => {
     if (body.action === 'session') wakeGameMode = body.enabled;
     if (body.action === 'test') wakeTest = 'pending';
     if (body.action === 'rename') wakeAlias = body.name;
+    if (body.action === 'remove') wakeRemoved = body.confirmed;
     return Response.json({message:'Wake setting saved.'});
   }
   if (path === '/api/state') return Response.json({
@@ -351,6 +353,11 @@ def exercise(html, origin, width):
     """)
     wait_for(lambda: 'Living Room DS4' in run("return document.querySelector('#wakeDevices').textContent"))
     assert run("return !!document.querySelector('[data-wake-reconnect]')") == 'false'
+    run("document.querySelector('[data-wake-retry=usb-fixture]').click();return true;")
+    wait_for(lambda: run("return wakeRequests.some(request=>request.action==='retry')") == 'true')
+    wait_for(lambda: run("return !document.querySelector('[data-wake-remove=usb-fixture]').disabled") == 'true')
+    run("document.querySelector('[data-wake-remove=usb-fixture]').click();return true;")
+    wait_for(lambda: run("return wakeRemoved&&!document.querySelector('[data-wake-retry=usb-fixture]')") == 'true')
     run("document.querySelector('#operationClose').click();return true;")
     assert run("return document.querySelector('#operationResult').hidden") == 'true'
     run("""

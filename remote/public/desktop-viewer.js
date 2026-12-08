@@ -80,8 +80,8 @@ export function trackDesktopViewport(stage, signal, keyboardDismissed) {
     }
     const stageTop = stage.getBoundingClientRect().top;
     stage.style.setProperty('--desktop-height', Math.round(fullHeight) + 'px');
-    stage.style.setProperty('--desktop-tools-top', Math.max(0,visibleTop-stageTop) + 'px');
-    stage.style.setProperty('--desktop-tools-height',
+    stage.style.setProperty('--desktop-overlay-top', Math.max(0,visibleTop-stageTop) + 'px');
+    stage.style.setProperty('--desktop-overlay-height',
       Math.max(0,Math.round(visibleTop+visibleHeight-overlayHeight-Math.max(stageTop,visibleTop))) + 'px');
     stage.dispatchEvent(new Event('desktop-viewport'));
   };
@@ -111,133 +111,164 @@ export function trackDesktopViewport(stage, signal, keyboardDismissed) {
   update();
 }
 
-export function toolsShortcut(event) {
+function controlsShortcut(event) {
   return event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.code === 'F10';
 }
 
-const TOOLS_POSITION = 'bcm-stream-tools-position';
+const CONTROLS_POSITION = 'bcm-stream-tools-position';
 const EDGES = ['left','right','top','bottom'];
 const clamp = (value, min, max) => Math.min(Math.max(value,min),max);
 
-function toolsPosition() {
+function controlsPosition() {
   try {
-    const saved = JSON.parse(localStorage.getItem(TOOLS_POSITION));
+    const saved = JSON.parse(localStorage.getItem(CONTROLS_POSITION));
     if (EDGES.includes(saved?.edge) && Number.isFinite(saved.offset))
       return {edge:saved.edge,offset:clamp(saved.offset,0,1)};
-  } catch { /* The tab still works when local storage is unavailable. */ }
+  } catch { /* Local storage may be unavailable in the browser. */ }
   return {edge:'left',offset:.5};
 }
 
-function snapTools(bounds, x, y) {
-  const distances = [x,bounds.width-x,y,bounds.height-y];
+function snapControls({width,height}, x, y) {
+  const distances = [x,width-x,y,height-y];
   const edge = EDGES[distances.indexOf(Math.min(...distances))];
   const side = edge === 'left' || edge === 'right';
-  return {edge,offset:clamp((side ? y/bounds.height : x/bounds.width) || 0,0,1)};
+  return {edge,offset:clamp((side ? y/height : x/width) || 0,0,1)};
 }
 
-export function trackDesktopTools(stage, signal) {
-  const menu = stage.querySelector('#desktop-controls');
-  const area = stage.querySelector('#desktop-tools-area');
-  const tab = stage.querySelector('#desktop-tools-tab');
-  const closeButton = stage.querySelector('#desktop-tools-close');
-  let timer, drag, suppressClick = false, hovered = false;
-  let position = toolsPosition();
+function shortcutPositions(width,height,x,y,edge) {
+  const inset = 24, step = 49;
+  const room = [width-inset-x,x-inset,height-inset-y,y-inset];
+  const inward = EDGES.indexOf(edge);
+  const direction = room[inward] >= 3*step ? inward : room.indexOf(Math.max(...room));
+  const [dx,dy] = [[1,0],[-1,0],[0,1],[0,-1]][direction];
+  if (room[direction] >= 3*step) return [1,2,3].map(index => [dx*step*index,dy*step*index]);
+  // When the remaining viewport is short, use an adjacent row or column.
+  const horizontal = width >= height;
+  const along = horizontal ? width : height;
+  const across = horizontal ? height : width;
+  const gap = Math.min(step,Math.max(0,(along-2*inset)/2));
+  const start = clamp((horizontal ? x : y)-gap,inset,Math.max(inset,along-inset-2*gap));
+  const cross = horizontal ? y : x;
+  const delta = cross <= across/2 ? Math.min(step,across-inset-cross) : -Math.min(step,cross-inset);
+  return [0,1,2].map(index => horizontal ? [start+index*gap-x,delta] : [delta,start+index*gap-y]);
+}
+
+export function trackDesktopControls(stage, signal) {
+  const area = stage.querySelector('#desktop-controls-area');
+  const panel = stage.querySelector('#desktop-controls');
+  const trigger = stage.querySelector('#desktop-controls-toggle');
+  const shortcuts = stage.querySelector('#desktop-shortcuts');
+  const settings = stage.querySelector('#desktop-settings');
+  const shield = stage.querySelector('#desktop-controls-shield');
+  let press, holdTimer, suppressClick = false;
+  let position = controlsPosition();
   const place = (bounds=area.getBoundingClientRect(), point) => {
-    const {edge,offset} = point ? snapTools(bounds,...point) : position;
+    const {edge,offset} = position;
     const {width,height} = bounds;
-    const insetX = Math.min(22,width/2), insetY = Math.min(22,height/2);
+    const insetX = Math.min(24,width/2), insetY = Math.min(24,height/2);
     const side = edge === 'left' || edge === 'right';
-    const x = side ? (edge === 'left' ? insetX : width-insetX) : width*offset;
-    const y = side ? height*offset : (edge === 'top' ? insetY : height-insetY);
+    const x = clamp(point?.[0] ?? (side ? (edge === 'left' ? insetX : width-insetX) : width*offset),insetX,width-insetX);
+    const y = clamp(point?.[1] ?? (side ? height*offset : edge === 'top' ? insetY : height-insetY),insetY,height-insetY);
     area.dataset.edge = edge;
-    tab.style.left = clamp(point?.[0] ?? x,insetX,width-insetX)+'px';
-    tab.style.top = clamp(point?.[1] ?? y,insetY,height-insetY)+'px';
+    area.style.setProperty('--control-x',x+'px');
+    area.style.setProperty('--control-y',y+'px');
+    shortcutPositions(width,height,x,y,edge).forEach(([dx,dy],index) => {
+      shortcuts.children[index].style.setProperty('--control-dx',dx+'px');
+      shortcuts.children[index].style.setProperty('--control-dy',dy+'px');
+    });
+    if (!panel.hidden) {
+      const {width:panelWidth,height:panelHeight} = panel.getBoundingClientRect();
+      const beside = width-x > x ? x+30 : x-30-panelWidth;
+      panel.style.left = clamp(beside,4,Math.max(4,width-panelWidth-4))+'px';
+      panel.style.top = clamp(y-panelHeight/2,4,Math.max(4,height-panelHeight-4))+'px';
+    }
   };
-  const close = () => {
-    clearTimeout(timer);
-    menu.open = false;
-    tab.setAttribute('aria-expanded','false');
-    hovered = false;
+  const show = (view, focus = false) => {
+    const expanded = view === 'shortcuts';
+    const opened = view !== '';
+    const viewer = stage.querySelector('iframe')?.contentDocument;
+    if (opened && viewer?.pointerLockElement) viewer.exitPointerLock();
+    area.dataset.view = view;
+    shortcuts.inert = !expanded;
+    shortcuts.setAttribute('aria-hidden',String(!expanded));
+    panel.hidden = view !== 'settings';
+    shield.hidden = !opened;
+    trigger.setAttribute('aria-expanded',String(expanded));
+    settings.setAttribute('aria-expanded',String(view === 'settings'));
+    place();
+    if (focus) (expanded ? settings : opened ? panel.querySelector('#desktop-settings-close') : trigger)
+      .focus({preventScroll:true});
   };
-  const arm = () => {
-    clearTimeout(timer);
-    if (!menu.open || hovered || menu.querySelector(':focus-visible,select:focus,input:focus')) return;
-    timer = setTimeout(close,4500);
+  const close = (focus = false) => {
+    if (!area.dataset.view) return false;
+    show('',focus);
+    return true;
   };
-  const open = (focus = false) => {
-    menu.open = true;
-    tab.setAttribute('aria-expanded','true');
-    if (focus) closeButton.focus({preventScroll:true});
-    arm();
-  };
-  const toggle = (focus = false) => menu.open ? close() : open(focus);
+  const toggle = (focus = false) => { if (!close(focus)) show('shortcuts',focus); };
   const listen = (element, event, callback) => element.addEventListener(event,callback,{signal});
-  listen(closeButton,'click',event => {
-    close();
-    if (event.detail === 0) tab.focus({preventScroll:true});
-  });
-  listen(tab,'click',event => {
-    if (!suppressClick || event.detail === 0) toggle(event.detail === 0);
+  listen(settings,'click',event => show('settings',event.detail === 0));
+  listen(shield,'pointerdown',event => event.preventDefault());
+  listen(shield,'click',() => close());
+  listen(trigger,'click',event => {
+    if (!suppressClick || (event.detail === 0 && !event.pointerType)) toggle(event.detail === 0);
     suppressClick = false;
   });
-  listen(tab,'contextmenu',event => event.preventDefault());
-  listen(tab,'pointerdown',event => {
+  listen(trigger,'contextmenu',event => event.preventDefault());
+  listen(trigger,'pointerdown',event => {
     if (event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
     suppressClick = false;
-    drag = {id:event.pointerId,x:event.clientX,y:event.clientY,start:performance.now(),moving:false};
-    try { tab.setPointerCapture(event.pointerId); } catch { /* The pointer may already be gone. */ }
-  });
-  listen(tab,'pointermove',event => {
-    if (drag?.id !== event.pointerId) return;
-    const distance = Math.hypot(event.clientX-drag.x,event.clientY-drag.y);
-    if (distance > 8) suppressClick = true;
-    if (!drag.moving) {
-      if (distance <= 8 || performance.now()-drag.start < 330) return;
-      drag.moving = true;
+    press = {id:event.pointerId,x:event.clientX,y:event.clientY,held:false,moved:false};
+    holdTimer = setTimeout(() => {
+      press.held = true;
+      suppressClick = true;
       close();
-    }
+      trigger.dataset.held = '';
+    },350);
+    try { trigger.setPointerCapture(event.pointerId); } catch { /* The pointer may already be gone. */ }
+  });
+  listen(trigger,'pointermove',event => {
+    if (press?.id !== event.pointerId) return;
+    if (Math.hypot(event.clientX-press.x,event.clientY-press.y) < 7 && !press.moved) return;
+    suppressClick = true;
+    if (!press.held) { clearTimeout(holdTimer); return; }
+    press.moved = true;
     const bounds = area.getBoundingClientRect();
     place(bounds,[event.clientX-bounds.left,event.clientY-bounds.top]);
   });
-  listen(tab,'pointerup',event => {
-    if (drag?.id !== event.pointerId) return;
-    if (drag.moving) {
+  const end = event => {
+    if (press?.id !== event.pointerId) return;
+    clearTimeout(holdTimer);
+    if (event.type === 'pointerup' && press.moved) {
       const bounds = area.getBoundingClientRect();
-      position = snapTools(bounds,event.clientX-bounds.left,event.clientY-bounds.top);
-      try { localStorage.setItem(TOOLS_POSITION,JSON.stringify(position)); }
+      position = snapControls(bounds,event.clientX-bounds.left,event.clientY-bounds.top);
+      try { localStorage.setItem(CONTROLS_POSITION,JSON.stringify(position)); }
       catch { /* The current session can still keep the position. */ }
     }
-    drag = null;
+    if (event.type !== 'pointerup') suppressClick = true;
+    press = null;
+    delete trigger.dataset.held;
     place();
-  });
-  for (const name of ['pointercancel','lostpointercapture']) listen(tab,name,event => {
-    if (drag?.id !== event.pointerId) return;
-    drag = null;
-    suppressClick = true;
-    place();
-  });
-  listen(stage,'desktop-viewport',() => {
-    if (!drag?.moving) place();
-  });
-  listen(menu,'pointerenter',event => { if (event.pointerType === 'mouse') { hovered=true; arm(); } });
-  listen(menu,'pointerleave',() => { hovered=false; arm(); });
-  for (const name of ['pointerdown','pointermove','input','focusin','focusout']) listen(menu,name,arm);
-  listen(menu,'toggle',() => {
-    tab.setAttribute('aria-expanded',String(menu.open));
-    arm();
-  });
+  };
+  for (const event of ['pointerup','pointercancel','lostpointercapture']) listen(trigger,event,end);
+  listen(stage,'desktop-viewport',() => { if (!press?.moved) place(); });
+  const resize = new ResizeObserver(() => { if (!panel.hidden) place(); });
+  resize.observe(panel);
   listen(document,'keydown',event => {
-    if (event.key === 'Escape' && menu.open) {
+    if (event.key === 'Escape' && close(true)) {
       event.preventDefault();
-      close();
       return;
     }
-    if (!toolsShortcut(event)) return;
+    if (!controlsShortcut(event)) return;
     event.preventDefault();
     if (!event.repeat) toggle(true);
   });
-  signal.addEventListener('abort',close,{once:true});
+  signal.addEventListener('abort',() => {
+    clearTimeout(holdTimer);
+    delete trigger.dataset.held;
+    resize.disconnect();
+    close();
+  },{once:true});
   place();
   return {toggle,close};
 }
@@ -253,7 +284,7 @@ export function clampView(position, width, height, imageWidth, imageHeight, visi
     y:clamp(position.y,visibleTop+margin-y-fittedHeight,visibleTop+visibleHeight-margin-y)};
 }
 
-export function desktopPan(stage, signal, tools) {
+export function desktopPan(stage, signal, controls) {
   const pad = stage.querySelector('#desktop-pan');
   const button = stage.querySelector('#desktop-move');
   const reset = stage.querySelector('#desktop-reset-view');
@@ -263,7 +294,7 @@ export function desktopPan(stage, signal, tools) {
     if (x || y) {
       const area = frame.getBoundingClientRect();
       if (!area.width || !area.height) return;
-      const visible = stage.querySelector('#desktop-tools-area').getBoundingClientRect();
+      const visible = stage.querySelector('#desktop-controls-area').getBoundingClientRect();
       const top = Math.max(0,visible.top-area.top);
       const height = Math.min(area.height-top,visible.height);
       if (height <= 0) return;
@@ -280,7 +311,7 @@ export function desktopPan(stage, signal, tools) {
     drag = undefined;
     button.setAttribute('aria-pressed',String(active));
     button.dataset.active = String(active);
-    if (active) tools.close();
+    if (active) controls.close();
   }
   function center() { x = y = 0; drag = undefined; whileKeyboard = false; fit(); }
   pad.addEventListener('pointerdown',event => {
@@ -339,7 +370,7 @@ function mirrorStatistics(doc, output, signal) {
   update();
 }
 
-function bindViewerTools(frame, panel, signal) {
+function bindViewerTools(frame, panel, controls, signal) {
   const doc = frame.contentDocument;
   const source = doc.getElementById('sidebar-parent');
   if (!source || !panel) return;
@@ -355,7 +386,7 @@ function bindViewerTools(frame, panel, signal) {
       control.type = 'button';
       control.textContent = availableButtons[name];
       control.onclick = () => {
-        panel.closest('details').open = false;
+        controls.close();
         button.click();
       };
       return control;
@@ -415,7 +446,7 @@ export function attachDesktopViewer(frame, handlers) {
     }
   `;
   doc.head.append(style);
-  bindViewerTools(frame,handlers.panel,handlers.signal);
+  bindViewerTools(frame,handlers.panel,handlers.controls,handlers.signal);
   const locateStats = new MutationObserver(() => {
     if (!doc.querySelector('.video-stats')) return;
     locateStats.disconnect();
@@ -453,14 +484,15 @@ export function attachDesktopViewer(frame, handlers) {
     take(event);
     if (text && handlers.canType()) keyboard.paste(text);
   },true);
-  let toolsKey = false;
+  let controlsKey = false, overlayEscape = false;
   for (const type of ['keydown','keyup']) {
     doc.addEventListener(type,event => {
-      if (toolsShortcut(event) || (toolsKey && event.code === 'F10')) {
-        toolsKey = type === 'keydown';
+      if (controlsShortcut(event) || (controlsKey && event.code === 'F10')) {
+        controlsKey = type === 'keydown';
         take(event);
-        if (type === 'keydown' && !event.repeat) handlers.tools.toggle(true);
-      } else if (event.code === 'Escape' && event.type === 'keydown' && handlers.escape()) {
+        if (type === 'keydown' && !event.repeat) handlers.controls.toggle(true);
+      } else if (event.code === 'Escape' && (overlayEscape || (type === 'keydown' && handlers.escape()))) {
+        overlayEscape = type === 'keydown';
         take(event);
       } else if (event.code === 'F11') {
         // Upstream reserves physical F11 for browser fullscreen. Its normal
@@ -473,6 +505,14 @@ export function attachDesktopViewer(frame, handlers) {
       }
     },true);
   }
-  doc.addEventListener('pointerdown',() => handlers.tools.close(),{capture:true,signal:handlers.signal});
+  const overlayPointers = new Set();
+  for (const type of ['pointerdown','pointermove','pointerup','pointercancel']) {
+    doc.addEventListener(type,event => {
+      if (type === 'pointerdown' && handlers.controls.close()) overlayPointers.add(event.pointerId);
+      if (!overlayPointers.has(event.pointerId)) return;
+      if (type === 'pointerup' || type === 'pointercancel') overlayPointers.delete(event.pointerId);
+      take(event);
+    },{capture:true,signal:handlers.signal});
+  }
   return keyboard;
 }

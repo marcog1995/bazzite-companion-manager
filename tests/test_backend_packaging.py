@@ -6,8 +6,10 @@ import sys
 import tempfile
 import unittest
 from zipfile import ZipFile
+from unittest.mock import patch
 
 from build_release import SRC_DIR, build_pyz, current_version
+from remote.build import site_files
 
 sys.path.insert(0, str(SRC_DIR))
 import release_manager
@@ -17,19 +19,41 @@ class BackendPackagingTests(unittest.TestCase):
     def test_bundled_remote_assets_are_required_and_checked(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         archive = build_pyz(current_version(), directory)
-        for asset, error in (('index.html','Missing BCM Remote'), ('app.js','integrity mismatch'),
+        for asset, error in (('index.html','Missing BCM Remote'), ('app-update.js','Missing BCM Remote'),
+                             ('app.js','integrity mismatch'),
                              ('scanner.js','integrity mismatch'), ('vendor/jsQR-1.4.0.js','integrity mismatch')):
             with self.subTest(asset=asset), ZipFile(archive) as source:
                 candidate=directory/(Path(asset).name+'.pyz')
                 with ZipFile(candidate,'w') as target:
                     for member in source.infolist():
                         if member.filename == 'BCM-Remote/'+asset:
-                            if asset != 'index.html':
+                            if error == 'integrity mismatch':
                                 target.writestr(member,b'Invalid web app bytes')
                         else:
                             target.writestr(member,source.read(member))
                 with self.assertRaisesRegex(ValueError,error):
                     release_manager.inspect_pyz(candidate)
+
+    def test_updater_accepts_installed_release_before_automatic_remote_updates(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        archive = build_pyz(current_version(), directory)
+        previous = directory / 'installed.pyz'
+        site = site_files('1.0.1')
+        metadata = {'release.json','release_manager.py','Decky/BazziteCompanionManager/package.json'}
+        with ZipFile(archive) as source, ZipFile(previous,'w') as package:
+            for entry in source.namelist():
+                if entry == 'BCM-Remote/app-update.js':
+                    continue
+                data = source.read(entry)
+                if entry in metadata:
+                    data = data.replace(current_version().encode(), b'1.0.1')
+                if entry.startswith('BCM-Remote/'):
+                    data = site[entry.removeprefix('BCM-Remote/')]
+                package.writestr(entry,data)
+        with (patch.object(release_manager,'APP_FILE',previous),
+              patch.object(release_manager.bcm_paths,'data_dir',return_value=directory),
+              patch.object(release_manager.bcm_paths,'config_dir',return_value=directory)):
+            self.assertEqual(release_manager.check_update_version(release_manager.inspect_pyz(archive)), '1.0.1')
 
     def test_release_requires_both_wake_helpers(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -115,7 +139,7 @@ with patch.dict(os.environ, {'HOME': home}), patch.object(runpy, 'run_path', exe
             str(backend),
         ], check=True)
 
-    def test_staged_manager_update_preserves_remote_pairing_and_rolls_it_back_on_failure(self):
+    def test_staged_manager_update_preserves_pairing_and_active_streams(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         archive = build_pyz(current_version(), directory)
         payload = directory / 'payload'
@@ -150,23 +174,30 @@ with patch.object(Path,'home',return_value=home):
     conf = install_selected.CONF
     conf.mkdir(parents=True)
     (conf/'version').write_text('1.0.0')
-    state = {
-        conf/'remote-devices.json': b'{"device":"fixture"}',
-        conf/'remote-invite.json': b'{"invitation":"fixture"}',
-    }
-    for path, content in state.items():
-        path.write_bytes(content)
-        path.chmod(0o600)
+    sys.path.append(str(package))
+    import remote_access as access
+    credentials = {'1'*32:'a'*43, '2'*32:'b'*43}
+    access.write(access.DEVICES,{key:{'name':'Fixture','digest':access.digest(token),
+        'scopes':['control'],'realm':'https'} for key,token in credentials.items()})
+    access.write(access.INVITE,{'fixture':'pending'})
+    state = {path:path.read_bytes() for path in (access.DEVICES,access.INVITE)}
+    app = install_selected.APP/'remote-app/index.html'
+    app.parent.mkdir(parents=True)
+    app.write_text('old release')
     (home/'homebrew/plugins').mkdir(parents=True)
     run = subprocess.run
     applied = []
     def run_update(argv, **kwargs):
+        if argv == ['systemctl','--user','is-active','--quiet',update_install.bcm_paths.REMOTE_DESKTOP_UNIT]:
+            return subprocess.CompletedProcess(argv,0 if active else 3)
         name = Path(argv[1]).name
         if name in ('install-components.py','decky_installer.py'):
             applied.append(name)
             if name == 'install-components.py' and fail:
-                for path in state:
-                    path.write_text('fixture change')
+                # An independent backend write during maintenance must survive rollback.
+                access.revoke('2'*32)
+                access.INVITE.unlink()
+                app.write_text('broken release')
                 raise subprocess.CalledProcessError(1,argv)
             return subprocess.CompletedProcess(argv,0)
         return run(argv,**kwargs)
@@ -176,6 +207,15 @@ with patch.object(Path,'home',return_value=home):
           patch.object(install_selected,'snapshot_services',return_value=[]),
           patch.object(subprocess,'run',side_effect=run_update),
           patch.object(update_install.release,'install_launcher',return_value={'path':str(home/'application')}) as install):
+        active = True
+        try:
+            update_install.apply_locked(package,'manager')
+        except ValueError as error:
+            assert 'Streaming is active' in str(error)
+        else:
+            raise AssertionError('The updater proceeded during a viewing lease')
+        assert not applied and not install.called and app.read_text() == 'old release'
+        active = False
         for fail in (False,True):
             applied.clear()
             install.reset_mock()
@@ -185,9 +225,16 @@ with patch.object(Path,'home',return_value=home):
                 assert fail
             assert applied == (['install-components.py'] if fail else ['install-components.py','decky_installer.py'])
             assert install.called is not fail
-            for path, original in state.items():
-                assert path.read_bytes() == original
-                assert path.stat().st_mode & 0o777 == 0o600
+            header = 'Bearer ' + '1'*32 + '.' + credentials['1'*32]
+            assert access.authorize(header) == ('1'*32,['control'])
+            if fail:
+                assert not access.INVITE.exists()
+                assert set(access.devices()) == {'1'*32}
+                assert app.read_text() == 'old release'
+            else:
+                for path, original in state.items():
+                    assert path.read_bytes() == original
+                    assert path.stat().st_mode & 0o777 == 0o600
 """
 
 def verify_staged(launcher, title, *, on_completion):

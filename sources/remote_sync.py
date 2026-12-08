@@ -44,13 +44,14 @@ class ConfigurationChanges:
         self.add.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
         self.interests = {
             bcm.CONF: {'controllers','displays.json','hotkeys.json','preferences.json',
-                      'custom-actions.json','action-aliases.json','ssh-aliases.json',
+                      'custom-actions.json','action-aliases.json','ssh-aliases.json','action-favorites.json',
                       'remote-controller-preference.json','components.json','version',
                       'wake-on-lan.json','wake-on-lan-observed.json'},
             bcm.UNIVERSAL_CONF: {'steam.json','generic.json'},
             bcm.BIN.parent: {bcm.BIN.name,bcm.CUSTOM_BIN.name},
             bcm.BIN: None, bcm.CUSTOM_BIN: None,
         }
+        self.interests.setdefault(bcm.HOME,set()).add('.bashrc')
         config_home = Path(os.environ.get('XDG_CONFIG_HOME') or bcm.HOME/'.config')
         data_home = Path(os.environ.get('XDG_DATA_HOME') or bcm.HOME/'.local/share')
         self.interests.setdefault(config_home,set()).update({'kwinoutputconfig.json','kscreen'})
@@ -168,6 +169,7 @@ def model():
         'displays': display_profiles(bcm.get_screens()['doc']),
         'preferred': bcm.preferred_controller(),
         'controllerSync': access.read(PREFERENCE, {}).get('sync', True),
+        'favorites': bcm.action_favorites(),
     }
 
 
@@ -280,7 +282,8 @@ def files():
     return {'steam': bcm.controller_path('steam')[0], 'generic': bcm.controller_path('xbox')[0],
             'hotkeys': bcm.CONF / 'hotkeys.json', 'displays': bcm.CONF / 'displays.json',
             'preferences': bcm.PREFERRED_CONTROLLER_FILE, 'sync': PREFERENCE,
-            'aliases': bcm.ALIASES.MANIFEST, 'receipts': RECEIPTS}
+            'aliases': bcm.ALIASES.MANIFEST, 'receipts': RECEIPTS,
+            'favorites': bcm.CONF/'action-favorites.json'}
 
 
 def copy_files():
@@ -303,6 +306,8 @@ def restore(previous):
         if not path.exists() and not path.is_symlink():
             path.symlink_to('bcm-action')
     for key, path in files().items():
+        if key == 'favorites' and key not in previous['files']:
+            continue
         data = previous['files'][key]
         if data is None:
             path.unlink(missing_ok=True)
@@ -352,8 +357,10 @@ def apply(request, device):
         if request.get('revision') != revision(before):
             raise RevisionConflict
         after = request.get('configuration')
-        if not isinstance(after, dict) or set(after) != set(before):
+        if not isinstance(after, dict) or set(after) - {'favorites'} != set(before) - {'favorites'}:
             raise ValueError('Incomplete configuration')
+        # Older clients omit favorites when applying a configuration.
+        after = {**after, 'favorites':after.get('favorites',before['favorites'])}
         source = request.get('syncSource')
         rows = clean_controllers(after['controllers'], source)
         if (after['preferred'] not in bcm.CONTROLLER_KINDS or type(after['controllerSync']) is not bool or
@@ -409,6 +416,8 @@ def apply(request, device):
                 bcm.set_preferred_controller(after['preferred'])
             if before['controllerSync'] != after['controllerSync']:
                 access.write(PREFERENCE, {'sync': after['controllerSync']})
+            if before['favorites'] != after['favorites']:
+                bcm.save_action_favorites(after['favorites'])
             if changed and not source:
                 bcm.refresh_changed_controller_readers(changed)
             receipts = {key: value for key, value in receipts.items() if key in access.devices()}

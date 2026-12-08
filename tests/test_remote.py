@@ -223,6 +223,37 @@ class RemoteTests(unittest.TestCase):
             _, changed, _ = self.send(port,'status',auth=auth)
             self.assertNotEqual(changed['revision'], status['revision'])
 
+    def test_action_favorites_share_revisions_and_keep_older_clients_compatible(self):
+        port = self.start_https()
+        auth, _ = self.pair(port)
+        (self.manager.BIN/'audio-control').touch()
+        accept = {'Accept':self.backend.FAVORITES_ACCEPT}
+        action, other = (item['id'] for item in self.manager.actions_test_catalog()['groups'][0]['entries'][:2])
+        _, before, _ = self.send(port,'snapshot',auth=auth,**accept)
+        with self.enterContext(ExitStack()) as cleanup:
+            updates = self.sync.ConfigurationChanges()
+            cleanup.callback(updates.close)
+            self.server.changes = updates
+            cursor = updates.cursor
+            self.manager.toggle_action_favorite(action,True)
+            _, change, _ = self.send(port,'changes?since='+cursor,auth=auth)
+            self.assertNotEqual(change['cursor'],cursor)
+            _, saved, _ = self.send(port,'snapshot',auth=auth,**accept)
+            self.assertEqual(saved['configuration']['favorites'],{action:''})
+            self.assertNotEqual(before['revision'],saved['revision'])
+            config = {**saved['configuration'],'favorites':{other:'Preferred'}}
+            code, reply, _ = self.send(port,'sync',{'revision':saved['revision'],'configuration':config,
+                                                   'transaction':'c'*32},auth=auth,**accept)
+            self.assertEqual(code,200)
+            self.assertEqual(reply['configuration']['favorites'],{other:'Preferred'})
+            self.assertEqual(self.manager.action_favorites(),{other:'Preferred'})
+            _, old, _ = self.send(port,'snapshot',auth=auth)
+            self.assertNotIn('favorites',old['configuration'])
+            code, _, _ = self.send(port,'sync',{'revision':old['revision'],'configuration':old['configuration'],
+                                               'transaction':'d'*32},auth=auth)
+            self.assertEqual(code,200)
+            self.assertEqual(self.manager.action_favorites(),{other:'Preferred'})
+
     def test_overview_reports_shared_backend_and_disabled_connections(self):
         with patch.object(self.access,'addon_installed',return_value=True), \
              patch.object(self.manager,'_fresh_status',return_value='active'):
