@@ -31,7 +31,7 @@ CONF = HOME/'.config/bazzite-shortcuts-manager'
 APP = HOME/'.local/share/bazzite-shortcuts-manager'
 SYSTEM_UNITS = Path('/etc/systemd/system')
 KEYBOARD_LISTENER = Path('/usr/local/libexec/bazzite-shortcuts-manager/keyboard_hotkeys.py')
-ALL = {'ssh', 'clipboard', 'audio', 'displays', 'session', 'steam', 'power', 'system', 'lan-web', 'bsm-remote', 'keyboard', 'controller-runtime','display-manager','decky'}
+ALL = {'ssh', 'clipboard', 'audio', 'displays', 'session', 'steam', 'power', 'system', 'bsm-remote', 'remote-desktop', 'keyboard', 'controller-runtime','display-manager','decky'}
 SCRIPTS = {
   'clipboard': ['clipboard-ssh','clipboard_bridge.py'],
   'audio': ['audio-control'],
@@ -44,6 +44,7 @@ SCRIPTS = {
 }
 DEPENDENCIES = {
   'decky': {'controller-runtime'},
+  'remote-desktop': {'bsm-remote'},
 }
 
 SYSTEM_COMMANDS = host_dependencies.COMMANDS
@@ -94,6 +95,9 @@ def plan(selected):
         import remote_access
         if remote_access.qr_library() is None:
             pkgs.add('qrencode-libs')
+    if 'remote-desktop' in expanded:
+        import remote_desktop
+        remote_desktop.preflight()
     return expanded,scripts,sorted(pkgs)
 
 def file_sha(path):
@@ -140,31 +144,23 @@ def write_config(component):
         print('PRESERVED CONFIG:',out)
 
 def setup_shared_backend():
-    """Stage one shared, user-owned mapping API for LAN and optional plugins."""
+    """Stage the shared, user-owned backend for BSM Remote and Decky."""
     source=SRC.parent.parent
     dest=APP/'backend'
     if dest.is_symlink():raise ValueError('Backend destination is a symlink')
     dest.mkdir(parents=True,exist_ok=True)
-    for filename in ('manager.py','display_discovery.py','lan_server.py','lan_auth.py','mobile.html','ui.html',
+    for filename in ('manager.py','display_discovery.py',
                      'release_manager.py','release.json','update_install.py','install_selected.py',
-                     'remote_access.py','remote_acme.py','remote_sync.py','remote_server.py',
-                     'service_maintenance.py','button_glyphs.json','wake_on_controller.py'):
+                     'remote_access.py','remote_acme.py','remote_sync.py','remote_server.py','remote_desktop.py','remote_layout.py','remote_tailscale.py','remote_dns.py',
+                     'service_maintenance.py','host_dependencies.py','button_glyphs.json','wake_on_controller.py','wake_on_lan.py'):
         origin=source/filename
         if not origin.is_file():raise ValueError('Missing backend resource '+filename)
         target=dest/filename
         if target.is_symlink():raise ValueError('Unsafe backend resource: '+str(target))
         release_manager._atomic_bytes(target,origin.read_bytes())
-    obsolete = [dest/'wake_on_controller.py.bsm-wake-original', dest/'wake_on_lan.py']
-    cache = dest/'__pycache__'
-    if not cache.is_symlink():
-        obsolete.extend(cache.glob('wake_on_lan.*.pyc'))
-    for path in obsolete:
-        if not path.is_symlink() and path.is_file() and path.stat().st_uid == os.getuid():
-            path.unlink()
-    release_manager._atomic_bytes(dest/'display-layout.js',(source/'BSM-Remote/display-layout.js').read_bytes())
-    # The LAN interface serves this logo from its own backend directory.
-    # Installing the desktop payload alone does not make that asset available
-    # to the independent systemd user service.
+    obsolete = dest/'wake_on_controller.py.bsm-wake-original'
+    if obsolete.is_file() and not obsolete.is_symlink() and obsolete.stat().st_uid == os.getuid():
+        obsolete.unlink()
     icons=dest/'assets'
     if icons.is_symlink():raise ValueError('Backend assets directory cannot be a symlink')
     icons.mkdir(parents=True,exist_ok=True)
@@ -172,7 +168,7 @@ def setup_shared_backend():
         icon_source=source/'assets'/name
         icon_target=icons/name
         if not icon_source.is_file() or icon_target.is_symlink():
-            raise ValueError('Missing or unsafe LAN icon resource')
+            raise ValueError('Missing or unsafe Manager icon resource')
         release_manager._atomic_bytes(icon_target,icon_source.read_bytes())
     for sub,names in (
         ('',('QUICK_START.txt',)),
@@ -200,51 +196,45 @@ def setup_shared_backend():
     return dest
 
 
-def setup_lan_service(*, install_http):
-    """Install an independently toggled, authenticated LAN user service."""
-    import importlib.util
-    dest=APP/'backend'
-    if not (dest/'lan_server.py').is_file():
-        raise ValueError('Install the shared backend first')
-    spec=importlib.util.spec_from_file_location('bsm_lan_auth',dest/'lan_auth.py')
-    auth=importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(auth)
+def setup_remote_service():
+    """Replace the old shared listener in place and migrate its settings."""
     import remote_access
-    try:
-        credentials_ready=auth.configured() or remote_access.settings().get('enabled',False)
-    except (ValueError,OSError):
-        credentials_ready=auth.configured()
-    service_dir=HOME/'.config/systemd/user'
-    preexisting=(service_dir/'bazzite-shortcuts-lan.service').is_file()
-    keep_http=install_http or release_manager.lan_web_installed(HOME)
-    release_manager._atomic_bytes(release_manager.lan_http_marker(HOME),
-                                  b'installed\n' if keep_http else b'remote-only\n',0o600)
-
-    enabled_before=subprocess.run(['systemctl','--user','is-enabled','--quiet','bazzite-shortcuts-lan.service'],capture_output=True).returncode==0
-    active_before=subprocess.run(['systemctl','--user','is-active','--quiet','bazzite-shortcuts-lan.service'],capture_output=True).returncode==0
-    service_dir.mkdir(parents=True,exist_ok=True)
-    unit=service_dir/'bazzite-shortcuts-lan.service'
-    if unit.is_symlink():raise ValueError('LAN unit cannot be a symlink')
-    content=('[Unit]\nDescription=Bazzite Shortcuts Manager - LAN editor\n'
-             'After=network.target\n\n[Service]\nType=simple\n'
-             'ExecStart=/usr/bin/python3 "%h/.local/share/bazzite-shortcuts-manager/backend/lan_server.py" --bind 0.0.0.0 --port 8765\n'
-             'WorkingDirectory=%h/.local/share/bazzite-shortcuts-manager/backend\n'
-             'Restart=on-failure\nRestartSec=3\n'
-             'NoNewPrivileges=true\nPrivateTmp=true\n'
-             'MemoryAccounting=true\nMemoryMax=256M\nTasksMax=48\n'
-             'UMask=0077\n\n[Install]\nWantedBy=default.target\n')
-    unit.write_text(content)
-    unit.chmod(0o644)
+    raw = remote_access.upgrade_config(remote_access.settings())
+    entries = remote_access.connections(raw)
+    if not entries:
+        entries['http'] = remote_access.http_config(remote_access.network_for(),
+            enabled=release_manager.lan_http_marker(HOME).is_file())
+    for kind, config in entries.items():
+        if config.get('staticDirectory'):
+            config['staticDirectory'] = str(remote_access.app_directory())
+    remote_access.save_connections(entries)
+    unit = HOME/'.config/systemd/user'/remote_access.UNIT
+    unit.parent.mkdir(parents=True,exist_ok=True)
+    if unit.is_symlink():
+        raise ValueError('BSM Remote service cannot be a symbolic link.')
+    content = ('[Unit]\nDescription=Bazzite Shortcuts Manager - BSM Remote\n'
+               'After=network.target\n\n[Service]\nType=simple\n'
+               'ExecStart=/usr/bin/python3 "%h/.local/share/bazzite-shortcuts-manager/backend/remote_server.py"\n'
+               'WorkingDirectory=%h/.local/share/bazzite-shortcuts-manager/backend\n'
+               'Restart=on-failure\nRestartSec=3\nNoNewPrivileges=true\nPrivateTmp=true\n'
+               'MemoryAccounting=true\nMemoryMax=256M\nTasksMax=48\nUMask=0077\n\n'
+               '[Install]\nWantedBy=default.target\n')
+    release_manager._atomic_bytes(unit,content.encode(),0o644)
     run('systemctl','--user','daemon-reload')
-    if preexisting and credentials_ready:
-        if active_before:
-            run('systemctl','--user','restart','bazzite-shortcuts-lan.service')
-        print('Shared web service refreshed; previous enabled/running state preserved.')
-    else:
-        if enabled_before or active_before:
-            run('systemctl','--user','disable','--now','bazzite-shortcuts-lan.service')
-        print('Shared web service installed disabled. Enable the selected interface in the Manager.')
-
+    run('systemctl','--user','enable',remote_access.UNIT)
+    run('systemctl','--user','restart',remote_access.UNIT)
+    for config in entries.values():
+        if config.get('enabled'):
+            print('BSM Remote:',config.get('app') or 'Waiting for an active network address.')
+    obsolete = [release_manager.lan_http_marker(HOME),CONF/'lan-credentials.json',CONF/'remote-https-settings.json',
+                *(APP/'backend'/name for name in ('lan_server.py','lan_auth.py','mobile.html','ui.html','display-layout.js'))]
+    cache = APP/'backend/__pycache__'
+    if not cache.is_symlink():
+        obsolete.extend(cache.glob('lan_server.*.pyc'))
+        obsolete.extend(cache.glob('lan_auth.*.pyc'))
+    for path in obsolete:
+        if path.is_file() and not path.is_symlink() and path.stat().st_uid == os.getuid():
+            path.unlink()
 
 def setup_ydotool():
     # Prefer the existing daemon and socket; never start a second one.
@@ -254,7 +244,10 @@ def setup_ydotool():
     # A stock ydotool daemon may already be enabled but not running.
     enabled=subprocess.run(['systemctl','is-enabled','--quiet','ydotool.service'],capture_output=True)
     if enabled.returncode==0:
+        before=subprocess.run(['systemctl','is-active','ydotool.service'],capture_output=True,text=True)
         sudo('systemctl','start','ydotool.service')
+        if before.stdout.strip()=='inactive':
+            host_dependencies.remember_service(HOME,'ydotool.service',started=True)
         if Path('/run/ydotool/socket').is_socket():return
         print('NOTE: ydotool.service enabled, socket not ready. Inspect service status.')
         return
@@ -515,12 +508,25 @@ def main():
     selection=ap.add_mutually_exclusive_group(required=True)
     selection.add_argument('--components',help='Comma-separated component IDs')
     selection.add_argument('--wake-dependencies',action='store_true',help=argparse.SUPPRESS)
+    selection.add_argument('--certificate-support',action='store_true',help=argparse.SUPPRESS)
     ap.add_argument('--dry-run',action='store_true')
     ap.add_argument('--check',action='store_true')
     install_mode=ap.add_mutually_exclusive_group()
     install_mode.add_argument('--upgrade',action='store_true',help='Refresh installed components while preserving optional service state')
     install_mode.add_argument('--defer-packages',action='store_true',help=argparse.SUPPRESS)
     a=ap.parse_args()
+    if a.certificate_support:
+        if command_available('lego'):
+            print('Certificate support is installed.')
+        elif a.dry_run or a.check:
+            print('Certificate support requires the Lego system package.')
+        elif os.geteuid() != 0:
+            with release_manager.installation_lock():
+                if not command_available('lego'):
+                    stage_packages(['lego'],idempotent=True)
+        else:
+            raise ValueError('Run the Manager as the desktop user.')
+        return 0
     if a.wake_dependencies:
         try:
             wake_on_controller.Host().bluez()
@@ -603,19 +609,20 @@ def main():
     if 'ssh' in expanded:setup_ssh(upgrade=a.upgrade)
     if 'bsm-remote' in expanded:
         import remote_access
-        if remote_access.install_addon(SRC.parent.parent/'BSM-Remote',interactive=not a.upgrade):
-            print('BSM Remote installed. HTTPS files detected. Open BSM Remote in the Manager to review and enable HTTPS.')
-        else:
-            print('BSM Remote installed. Open BSM Remote in the Manager for the trusted certificate and DNS setup.')
-    if {'lan-web','bsm-remote'}.intersection(expanded):setup_lan_service(install_http='lan-web' in expanded)
+        remote_access.install_addon(SRC.parent.parent/'BSM-Remote',interactive=False)
+        setup_remote_service()
     if 'power' in expanded:setup_power(upgrade=a.upgrade)
     if 'display-manager' in expanded:setup_display_manager(upgrade=a.upgrade)
     if 'keyboard' in expanded:setup_keyboard(upgrade=a.upgrade)
+    if 'remote-desktop' in expanded:
+        import remote_desktop
+        remote_desktop.install()
+        print('Open BSM Remote in the Manager to configure Remote Desktop Streaming.')
     # Record only files this particular installer placed. Preserve installed components.
     manifest=CONF/'components.json'
     try:data=json.loads(manifest.read_text()) if manifest.exists() else {}
     except (OSError,ValueError):data={}
-    data['components']=sorted(set(data.get('components',[]))|(set(expanded)-{'decky'}))
+    data['components']=sorted((set(data.get('components',[]))-{'lan-web'})|(set(expanded)-{'decky'}))
     data['files']={**data.get('files',{}),**installed}
     data['channel']=release_manager.CHANNEL
     release_manager._atomic_bytes(manifest,(json.dumps(data,indent=2)+'\n').encode(),0o600)

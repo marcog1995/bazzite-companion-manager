@@ -1,59 +1,88 @@
 # BSM Remote
 
-BSM Remote is the Manager’s optional phone app. It can open saved settings offline and synchronize edits when the PC is available. Use LAN Web Interface for browser access to the Manager on a trusted local network. Basic LAN Web use needs a sign-in and the PC’s LAN address. BSM Remote uses trusted HTTPS for Home Screen installation, offline storage, camera pairing and clipboard access.
+BSM Remote lets you manage a Bazzite PC from a phone, tablet or computer. Install the web interface on the PC, enable at least one connection and pair the device you will use.
 
-## Prepare the PC
+## Install BSM Remote and enable access
 
-1. Open **Install & updates → Optional interfaces** in the KDE Manager. Select **BSM Remote** and finish the installation. Select **Clipboard** as well if you plan to transfer text.
-2. Open **BSM Remote → HTTPS Setup**. Install certificate support if prompted and restart Bazzite if the Manager asks.
-3. Choose a DNS provider and get its API token. DuckDNS and deSEC offer free subdomains. For a domain you manage with Cloudflare, deSEC or DigitalOcean, create a token with DNS access to that zone. Keep the token private.
-4. Make the hostname resolve to this PC’s private IPv4 address on your Wi-Fi. If needed, copy **LAN IPv4 bind address** from **Advanced settings**. Add a local DNS **A** record on your router or LAN DNS server. Enter the full hostname and this PC’s LAN IPv4 address. A DHCP reservation can keep that address stable.
-5. For **DuckDNS**, enter the subdomain, such as `my-bazzite`. The Manager adds `.duckdns.org`. For **deSEC**, choose `dedyn.io` and enter the subdomain, or choose **Custom domain** for a name you manage. For **Cloudflare** and **DigitalOcean**, enter the full hostname. You can also paste a full hostname or a web address without a path. Check the HTTPS address shown by the Manager.
-6. Enter the DNS token, review and accept the **Let’s Encrypt Subscriber Agreement**, then select **Set up HTTPS**. Wait until the Manager shows that HTTPS is ready.
+1. In the KDE Manager, open **Install & updates → Optional interfaces**. Select **BSM Remote**, then **Install selected components**. Select **Remote Desktop Streaming** as well if you want to view and control the desktop.
+2. Open **BSM Remote** from the Manager navigation. **Connection Status** shows the backend and each access method. **Overview** provides a compact summary. **Active** means the address responded successfully from the PC. A guest Wi-Fi, firewall or tailnet policy can still prevent a client from reaching it.
+3. Enable any combination of the following connections. Use **Disable** on an individual connection to close that access path. The Manager keeps its settings for reactivation. A fresh installation starts with all three access methods disabled.
 
-The Manager checks the local DNS address, uses a temporary DNS record to prove control of the name, installs the trusted certificate and renews it while the service runs. DNS-01 works without router port forwarding or changes to your phone’s security settings. [Let’s Encrypt DNS-01](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge)
+| Connection | Where it works | Setup | Browser features |
+| --- | --- | --- | --- |
+| Local HTTP | Trusted local network | PC address. No DNS account or certificate. | Pair by link or by opening the QR from your device camera. Preferences, sync, manual clipboard and desktop streaming work in compatible browsers. The page and signaling are unencrypted. |
+| Local HTTPS | Local network | A trusted certificate for a DNS hostname. The Manager supports DNS-01 setup. | Adds the integrated QR scanner, browser clipboard and cacheable app shell where the browser supports them. |
+| Tailscale HTTPS | Private tailnet from home or away | Tailscale account, MagicDNS and HTTPS Certificates. Clients normally need Tailscale connected. | The same secure browser features as Local HTTPS. Serve handles TLS. Remote Desktop also requires direct UDP to the PC. |
 
-If you already have a trusted certificate, use **Advanced settings**. Enter the LAN IPv4 address, HTTPS origin, certificate chain and private key paths. Use the certificate’s DNS name in the origin, for example `https://bazzite.example.net:8766`. Keep the app URL on this same address unless you host the app separately. A separately hosted app needs its exact HTTPS URL and an empty **App directory** field. Keep the certificate current in the client that issued it.
+The browser can store preferences and pairing on HTTP or HTTPS. An installed app or Home Screen shortcut can use separate storage from the browser that opened the link. HTTPS allows the interface to load from its cache when supported. Sync, PC actions, clipboard and streaming require an active connection with the PC.
 
-## Install on the phone
+### Local HTTP
 
-1. Join the same Wi-Fi network as the PC and open the **Phone address** shown in the Manager.
-2. On **iPhone or iPad**, open the address in Safari and choose **Share → Add to Home Screen**. Turn on **Open as Web App** when shown, then add the icon. On **Android**, use Chrome’s **Install** option when available.
-3. Launch BSM Remote from its Home Screen icon. Keep the PC on for the first sync.
+1. On the **Local HTTP** card, choose the PC's Ethernet or Wi-Fi network. Select **Enable**.
+2. On the client, use the displayed address on the same trusted local network. The usual port is 8765.
+3. Use **Disable** to close the listener or **Enable** to reopen it. The HTTP address remains independent of Local HTTPS.
 
-## Pair a PC
+### Local HTTPS
 
-1. On the PC, open **BSM Remote**, select the permissions you want to grant, and choose **Create pairing QR and code**. Keep the page open. The invitation expires after five minutes, after use or when you leave the page.
-2. Open **Settings → Pair a PC** on the phone. Choose **Scan QR code** and grant camera access, or choose **Use a pairing link and code** and paste the link followed by the separate code. If a link opens Safari separately on iPhone or iPad, paste it into the installed app.
-3. Tap **Pair and synchronize**. Check **Online** and **Last sync** on the Dashboard.
+1. On **Local HTTPS**, select **Configure**. In **Local HTTPS setup**, select the Ethernet or Wi-Fi connection. The Manager installs missing certificate support when you start setup. Restart Bazzite if the system staged an update.
+2. Select your DNS provider and enter a hostname and API token. With **DuckDNS**, enter the subdomain and the Manager adds `.duckdns.org`. With **deSEC**, use the `dedyn.io` suffix or **Custom domain**. With **Cloudflare** or **DigitalOcean**, enter the full domain. Give the token the provider's DNS read and edit permissions for the appropriate zone.
+3. Keep **Publish the selected private IPv4 address through the DNS provider** checked to let the Manager publish the PC's local address. Clear it if you already manage the record. The Manager uses DNS-01 verification. Your PC can remain private without port forwarding.
+4. Read and accept the **Let’s Encrypt Subscriber Agreement**, then select **Set up HTTPS**. The Manager shows progress and verifies the HTTPS address. Accept any system authorization needed to install certificate support.
+5. For a trusted certificate you already manage, open **Local HTTPS — Advanced Settings** and use **Apply manual HTTPS settings**. After disabling a saved configuration, select **Enable Local HTTPS** to reuse it. The button is disabled when it is already active. The connection card shows the certificate and renewal information.
 
-Use the PC picker to switch between paired computers. **Remove PC from this device** clears the phone’s local association and drafts for that PC. **Revoke** in the Manager invalidates that device’s access.
+If the Manager reports DNS rebinding protection, your local resolver may be blocking a public DNS name that returns a private address. Check the hostname in your router or resolver and use a per-host exception or local DNS record if supported. Local HTTP and Tailscale HTTPS remain available independently. [DuckDNS API](https://www.duckdns.org/spec.jsp) · [Let’s Encrypt DNS-01](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge)
 
-## Save and sync settings
+### Tailscale HTTPS
 
-Open **Controllers** or **Keyboard** to edit mappings and select **Save locally**. The app keeps saved changes while the PC is offline. By default, it synchronizes when you save, open or return to the app, and periodically while it stays open. Use **Sync now** for an immediate check, or manage automatic sync for each PC in **Settings**. Your phone may pause the app in the background.
+1. On **Tailscale HTTPS**, choose **Set up Tailscale HTTPS**. The Manager starts the service and opens the official sign-in or approval flow when required. An administrator may need to approve the PC or enable MagicDNS and HTTPS Certificates. Use **Tailnet DNS settings** if the card asks for this. Once approved, the Manager checks Serve and shows the address.
+2. Open that address from a device connected to your tailnet. Pair it with BSM Remote as usual. Serve manages the certificate, renewal and HTTPS proxy. No router port forwarding is required. New setups use port 8443.
+3. Use **Disable** to close the BSM access path while retaining your tailnet account. Use **Reconfigure Tailscale** to repeat the setup and recreate the BSM-owned Serve route. A previous native certificate configuration can use **Migrate to Serve**. The previous certificate remains available if migration fails verification. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
 
-If both devices change the same item, open **Sync Conflict** and choose the version to keep. Live actions such as power, Steam, audio, display switching and clipboard need the PC online and run when tapped. Add frequently used actions to **Favorites** on the Dashboard.
+## Pair and install the app on your device
 
-After saving or deleting a shortcut, saving, applying or deleting a display profile, or saving PC settings, the app closes the open panels and returns to the confirmation at the top. A local save can still show **Pending Changes** until it syncs to the PC. An editor stays open when the save or apply operation fails.
+1. On the PC, open **BSM Remote → Pair a device** in the Manager. Select an active connection, choose the permissions to grant and press **Create pairing QR and code**. Keep the section open. The invitation expires after five minutes, after redemption or when you close the pairing section.
+2. On **Local HTTP**, use your device camera or QR reader and open the link it shows. On either HTTPS connection, open **Settings → Pair a PC → Scan QR code** when the browser supports scanning. Allow camera access or choose a saved image in the scanner. Photos stay on the device.
+3. To pair without scanning, select **Copy link** in the Manager. Open **Settings → Pair a PC** on the device, paste the **Pairing link**, select **Continue**, then enter the Manager's **Pairing code**. On HTTPS, expand **Use a pairing link and code** to reach the link field. Choose a device name and select **Pair and synchronize**. A QR invitation already contains the one-time code.
+4. To install, open the active address on the device. On iPhone or iPad, use Safari's **Share → Add to Home Screen** and enable **Open as Web App** when it appears. On Android, use the browser's **Install** action when available. If a QR opens a different browser or storage context, use the link and code inside the installed app. Switching between connections can also require a new pairing.
 
-## Displays and audio
+Choose between paired PCs with the PC picker. In the Manager, **Revoke** invalidates a paired device's access. In the web app, **Remove PC from this device** removes the local pairing and drafts. Use **Export configuration** before switching origins if you want to move local preferences and drafts. Backups exclude device tokens.
 
-- A display profile is a saved layout. Use **Detect displays** while connected, then open a profile or choose **New profile**. Change resolution, rotation and scaling, arrange displays by dragging, and use **Coordinates** for exact positions. Tap **Save profile** once. With automatic sync enabled, the app syncs it to the PC and enables **Apply saved profile** once the PC has the saved version. Applying a profile requires KDE Plasma and control permission.
-- Use **Displays → Connected Displays → Use this display** to switch KDE to a single connected physical display. Game Mode can list its physical outputs. Live connector switching is available in KDE.
-- Use **Audio → Scan audio outputs** to set the current playback device, or open **Audio output** inside a display profile to save a playback choice with its layout.
+## Let’s Encrypt limits and renewals
 
-## Clipboard
+| Limit | Maximum | Approximate refill |
+| --- | --- | --- |
+| New certificates for the exact same identifiers | 5 in 7 days, shared across accounts | 1 every 34 hours |
+| New certificates for a registered domain | 50 in 7 days, shared across accounts | 1 every 202 minutes |
+| New orders for an account | 300 in 3 hours | 1 every 36 seconds |
+| Failed authorizations for one identifier and account | 5 in 1 hour | 1 every 12 minutes |
 
-Focus the target text field on the PC. On the phone, copy text from the app you are using. In BSM Remote choose **Clipboard → Send Phone Clipboard**. If your browser asks, choose **Paste** or **Allow** in the browser prompt. BSM Remote reads the phone’s clipboard and sends it straight to the PC’s focused field. The text box in BSM Remote can stay empty.
+Quota comes back progressively. Let’s Encrypt uses the Public Suffix List to determine a registered domain, so a provider's hostname can be grouped differently from its apparent parent domain. When capped, wait until the retry time reported by Let’s Encrypt. Correct DNS or token permissions before retrying failed validation. Uninstalling, deleting or revoking a certificate, or opening another account does not reset a shared domain or identifier limit. [Let’s Encrypt rate limits](https://letsencrypt.org/docs/rate-limits/) · [Public Suffix List](https://publicsuffix.org/)
 
-**Send Text to PC** sends whatever you have typed or pasted into Remote’s text box. **Read PC Clipboard** fills the box from the PC, and **Copy to Phone Clipboard** copies the box to the phone. Both send buttons use the same insertion command as SSH. Desktop Mode pastes from the PC clipboard, and Game Mode types into the focused field. Game Mode text entry depends on the system keyboard layout and the focused app. Transfers need clipboard permission and a live connection. The app keeps clipboard text out of backups and its stored settings.
+BSM uses Lego 5 with DNS-01. It reuses a still-trusted managed certificate, keeps it during ordinary uninstall, and uses Lego's renewal path with existing ACME state when the certificate approaches expiry. ACME Renewal Info (ARI) renewals that qualify are exempt from the limits. Older renewal detection can still count exact-set and authorization failures. When Lego reports the retry time or a `Retry-After` value, the Manager holds off until that time. Tests use fixtures or an isolated staging account. Normal setup requires a trusted production certificate. **Complete Cleanup** can remove the managed certificate and private key, so another setup may require new issuance. [Lego command reference](https://go-acme.github.io/lego/references/ref-flags/) · [Let’s Encrypt staging](https://letsencrypt.org/docs/staging-environment/)
 
-## Troubleshooting and removal
+## Daily use
 
-- **Phone address fails to open.** Check the Wi-Fi network, the browser’s local network permission and the Manager’s HTTPS status. On the PC, `getent ahostsv4 my-bazzite.duckdns.org` can verify local DNS. Substitute your own hostname. The result should contain the PC’s private IPv4 address.
-- **Pairing code fails.** Create a fresh invitation with the Manager’s BSM Remote page open, then pair from the installed app.
-- **A display profile cannot be applied.** Check that the PC is in KDE, the device has control permission, and the saved profile has synced to the PC.
-- **Phone clipboard is unavailable.** Tap **Send Phone Clipboard** and choose **Paste** or **Allow** when the browser prompts. A browser without direct clipboard access can still use **Send Text to PC**.
-- **An old version is still open.** Reopen the app or use **Settings → Install update** when offered.
-- **Back up and remove.** Use **Settings** to export mappings and profiles or generate a PDF reference. Removing BSM Remote in the Manager stops its listener and removes the managed certificates, DNS token and device credentials. Remove the app and its website data on the phone if you also want to clear its local drafts and settings.
+- **Quick Access** links to app sections. Select **Edit** on the Dashboard to show, hide or reorder links, then select **Save**. Preferences are stored with that PC on this device and included in configuration backups. An optional feature appears only when available. Hiding a link keeps the feature installed.
+- **Favorites** holds individual commands you chose to favorite. Add or remove them from **Actions**. Use **Search Actions** on the Dashboard or Actions page to search names, aliases, categories, custom actions and descriptions. Select **Run** on a result. The app uses the same permissions and execution path as the normal actions list.
+- **Controllers** and **Keyboard** edit shortcuts. **Save locally** keeps edits on your device. **Sync now** sends them to the PC. If both sides changed the same item, use **Sync Conflict** to choose which version to keep.
+- **Clipboard** can send typed or pasted text to the PC's focused field. On HTTPS, a compatible browser can read the phone clipboard directly. The browser may prompt for permission. Choose **Send Phone Clipboard** in a compatible browser or **Send Text to PC** to send text you entered manually.
+- **Displays** lets you detect displays, edit and save profiles, and apply a synchronized profile. **Audio** can scan outputs and choose playback devices. **System & Steam** shows the live commands available for this PC.
+- **Manager tools** reports host status and provides aliases and profile import or export. Use **Settings** for PC preferences, app updates, backups and PDF reference sheets.
+
+## Remote Desktop Streaming
+
+1. Install **Remote Desktop Streaming** in the Manager. Under **BSM Remote → Remote Desktop Streaming**, select **Configure and pair**. Approve capture locally if prompted. Pair the device with **View and control the desktop**, or grant **Desktop access** to an existing device. **Stop streaming services** stops Manager-owned streaming services and starts recovery when a temporary configuration needs restoration.
+2. In the web app, open **Remote Desktop** and choose a **Display Configuration**. **Adaptive Streaming** chooses a temporary single-display layout when supported. **Current Configuration** uses the current layout. **Display Profile** temporarily uses a saved profile.
+3. Choose quality and select **Start Streaming**. The browser requests fullscreen, with **Immersive Mode** as a fallback. The translucent arrow opens **Tools**. Press and hold the arrow to drag it to another edge.
+4. Select **Keyboard** for direct typing. It overlays the video. Enable **Move View** and drag the video to see covered content. Toggle **Move View** off to resume remote input. **Reset View** returns to the center, and closing the keyboard resets a shift made while it was open. **Statistics** shows playback data over the visible area. **Switch Display** is available when more than one capture target is active.
+5. Select **Stop Streaming** to end the session. Managed temporary layouts restore automatically after capture stops. If an original screen is disconnected, reconnect it so the Manager can complete recovery. Supported Game Mode capture depends on Sunshine and DRM/KMS. KDE-specific layout changes require KDE Wayland. [Remote Desktop guide](remote_desktop.md)
+
+## Wake-on-LAN
+
+**Settings → Wake-on-LAN (Ethernet)** shows the detected physical wired interface, its MAC address and whether the driver reports Magic Packet support and enablement. Use **Copy MAC** with a phone app, router, external automation or another device on the local network. The app labels saved information when the PC is unreachable. Use the KDE Manager to configure wake on a compatible adapter.
+
+Wake depends on BIOS or UEFI, the wired adapter, the PC's power state and your network. To wake from another network, an online router or device at home must send the packet on the LAN. Tailscale on the powered-off PC cannot receive it.
+
+## Uninstall
+
+Use **Install & updates → Uninstall Manager** to remove installed components and keep settings, certificates, pairings and copied custom actions. Use **Complete Cleanup** to also remove saved user data and certificates, restore confirmed Manager DNS changes when possible, and optionally remove tracked external dependencies. Review the preview before confirming. Tailscale accounts and unrelated Serve routes, reused Sunshine installations and original external action scripts are kept. Untracked DNS records and DuckDNS subdomains are kept. [Installation and updates](installation_and_updates.md)

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
-import {KINDS, merge, mergeDisplayEdit, equal, backup, importBackup, validateConfig, request, httpsAddress} from '../public/model.js';
+import {KINDS, merge, mergeDisplayEdit, equal, backup, importBackup, validateConfig, request, httpsAddress, connectionAddress, quickAccess, searchActions, backupPreferences} from '../public/model.js';
+import {clampView} from '../public/desktop-viewer.js';
 import {referencePDF} from '../public/pdf.js';
 import '../public/display-layout.js';
 
@@ -129,6 +130,19 @@ test('enforces HTTPS origins and handles authentication or version rejection', a
     ({ok:true,status:200,json:async () => ({protocol:9})})),{status:426});
 });
 
+test('limits Local HTTP to the current app origin and rejects paths and credentials', () => {
+  const local = 'http://192.168.10.2:8765';
+  assert.equal(connectionAddress(local,local),local);
+  assert.equal(connectionAddress('https://pc.example.org:8766',local),'https://pc.example.org:8766');
+  for (const [url, origin] of [
+    [local, 'https://pc.example.org:8766'],
+    [local, 'http://192.168.10.3:8765'],
+    [local+'/other', local],
+    [local+'?other', local],
+    ['http://name@192.168.10.2:8765',local],
+  ]) assert.throws(() => connectionAddress(url,origin));
+});
+
 test('builds a searchable PDF with controller vectors and correct cross-reference positions', () => {
   const pdf = referencePDF({name:'Test PC',snapshot,draft:config}, ['steam','keyboard']);
   assert.ok(pdf.startsWith('%PDF-1.4'));
@@ -202,4 +216,33 @@ test('migrates a local PC draft without losing changes or device preferences', a
   assert.equal(updated.mac,undefined);
   assert.equal(updated.wake,undefined);
   assert.equal(updated.serial,0);
+});
+
+test('keeps Quick Access ordering and hidden links independently from Favorites', () => {
+  const favorites = [{id:'volume',label:''}];
+  assert.deepEqual(quickAccess(['audio','obsolete','audio','controllers']),['audio','controllers']);
+  assert.deepEqual(quickAccess([]),[]);
+  assert.deepEqual(backupPreferences({quickAccess:[],favorites}),{quickAccess:[],favorites});
+});
+
+test('searches actions by alias, category, description and permission', () => {
+  const groups = [{id:'audio',title:'Playback',entries:[
+    {id:'play',name:'Resume music',description:'Toggle media',shortCommand:'bsm playnow',runnable:true},
+    {id:'custom',name:'Resume custom music',custom:true,runnable:true},
+    {id:'disabled',name:'Resume unused',installed:false,runnable:true},
+  ]}];
+  assert.deepEqual(searchActions(groups,'playback playnow',['control']).map(entry=>entry.action.id),['play']);
+  assert.deepEqual(searchActions(groups,'toggle',['control']).map(entry=>entry.action.id),['play']);
+  assert.deepEqual(searchActions(groups,'resume',['control','custom']).map(entry=>entry.action.id),['play','custom']);
+  assert.deepEqual(searchActions(groups,'playback',['configuration']),[]);
+});
+
+test('bounds panning for portrait, super ultrawide and keyboard-covered viewports', () => {
+  const vertical = clampView({x:10000,y:-10000},400,800,1080,1920,0,350);
+  assert.equal(vertical.x,336);
+  assert.ok(vertical.y < -600 && vertical.y > -800);
+  const ultrawide = clampView({x:10000,y:-10000},1000,800,5120,1440,100,310);
+  assert.equal(ultrawide.x,936);
+  assert.ok(ultrawide.y <= 0);
+  assert.deepEqual(clampView({x:0,y:0},1200,600,1900,900,0,600),{x:0,y:0});
 });

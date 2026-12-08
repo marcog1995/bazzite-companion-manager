@@ -70,6 +70,23 @@ export function httpsAddress(value, originOnly = true) {
   return originOnly ? url.origin : url.href;
 }
 
+export function connectionAddress(value, appOrigin = globalThis.location?.origin) {
+  const parsed = new URL(value.trim());
+  if (parsed.protocol === 'https:') return httpsAddress(value);
+  if (parsed.protocol === 'http:' && parsed.origin === appOrigin && parsed.pathname === '/' &&
+      !parsed.username && !parsed.password && !parsed.search && !parsed.hash) return parsed.origin;
+  throw Error('Open the Local HTTP address on this PC, or enter a trusted HTTPS address.');
+}
+
+export function localId() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const id = Array.from(bytes, value => value.toString(16).padStart(2,'0')).join('');
+  return id.replace(/^(.{8})(.{4})(.{4})(.{4})/,'$1-$2-$3-$4-');
+}
+
 function object(value, keys, max = 256) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).length > max || Object.keys(value).some(key => keys && !keys.includes(key))) {
@@ -149,10 +166,44 @@ export function validateConfig(config, snapshot, previous) {
   return config;
 }
 
-export function backup(config) {
+export function backup(config, preferences) {
   const copy = structuredClone(config);
   for (const profile of Object.values(copy.displays)) delete profile.audio;
-  return {format:'bsm-remote-configuration', schema:1, configuration:copy};
+  return {format:'bsm-remote-configuration', schema:1, configuration:copy,
+    ...(preferences ? {preferences:backupPreferences(preferences)} : {})};
+}
+
+export const QUICK_ROUTES = ['controllers','keyboard','clipboard','audio','displays','system','desktop'];
+
+export function quickAccess(values) {
+  const valid = Array.isArray(values) ? values.filter(key => QUICK_ROUTES.includes(key)) : QUICK_ROUTES;
+  return [...new Set(valid)];
+}
+
+export function searchActions(groups, query, scopes) {
+  if (!scopes.includes('control')) return [];
+  const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return [];
+  return groups.flatMap(group => group.entries.flatMap(action => {
+    if (!action.runnable || action.installed === false || (action.custom && !scopes.includes('custom'))) return [];
+    const text = [action.name, action.description, group.title, group.id, action.shortCommand]
+      .filter(Boolean).join(' ').toLowerCase();
+    return tokens.every(token => text.includes(token)) ? [{action,category:group.title}] : [];
+  })).slice(0,40);
+}
+
+export function backupPreferences(values) {
+  if (!values) return {};
+  object(values,['theme','autoSync','favorites','quickAccess']);
+  const result = {};
+  if (Array.isArray(values.quickAccess)) result.quickAccess = quickAccess(values.quickAccess);
+  if (values.theme !== undefined && ['auto','light','dark'].includes(values.theme)) result.theme = values.theme;
+  if (typeof values.autoSync === 'boolean') result.autoSync = values.autoSync;
+  if (Array.isArray(values.favorites) && values.favorites.length <= 256) {
+    result.favorites = values.favorites.filter(item =>
+      item && text(item.id,150) && text(item.label || '',64)).map(item => ({id:item.id,label:item.label || ''}));
+  }
+  return result;
 }
 
 function portableProfile(file, current) {
@@ -181,7 +232,7 @@ function portableProfile(file, current) {
       result.controllers[kind] = Object.fromEntries(rows.map(row => {
         object(row, ['name','buttons','action','hold_ms','cooldown_ms','enabled','sync_id','remote_id']);
         const prior = currentRows.find(([, old]) => equal(old.buttons, row.buttons));
-        const key = row.remote_id || row.sync_id || prior?.[0] || crypto.randomUUID().replaceAll('-', '');
+        const key = row.remote_id || row.sync_id || prior?.[0] || localId().replaceAll('-', '');
         delete row.remote_id;
         return [key,row];
       }));
@@ -196,7 +247,7 @@ export function importBackup(file, current, snapshot) {
   let candidate;
   if (file.format === 'bazzite-shortcuts-manager-profile') candidate = portableProfile(structuredClone(file), current);
   else {
-    object(file, ['format','schema','configuration']);
+    object(file, ['format','schema','configuration','preferences']);
     if (file.format !== 'bsm-remote-configuration' || file.schema !== 1) throw Error('Unsupported backup format.');
     candidate = structuredClone(file.configuration);
     object(candidate);
@@ -221,13 +272,16 @@ export async function request(pc, route, body, fetcher = fetch, signal) {
   const abort = () => controller.abort();
   if (signal?.aborted) abort();
   else signal?.addEventListener('abort', abort, {once:true});
-  const wait = route.startsWith('changes?') ? 60_000 : route === 'sync' ? 45_000 : route === 'status' ? 5_000 : 30_000;
+  const wait = route === 'desktop-start' ? 95_000 : route.startsWith('changes?') ? 60_000 :
+    route === 'sync' || route === 'desktop-stop' ? 45_000 :
+    route === 'status' || route === 'desktop-refresh' ? 5_000 : 30_000;
   const timeout = setTimeout(abort, wait);
   try {
-    const response = await fetcher(httpsAddress(pc.endpoint) + '/remote/v1/' + route, {
+    const response = await fetcher(connectionAddress(pc.endpoint) + '/remote/v1/' + route, {
       method: body === undefined ? 'GET' : 'POST',
       headers, body: body === undefined ? undefined : JSON.stringify(body),
-      credentials:'omit', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer', signal:controller.signal,
+      credentials:route === 'desktop-start' ? 'same-origin' : 'omit', keepalive:route === 'desktop-stop',
+      cache:'no-store', redirect:'error', referrerPolicy:'no-referrer', signal:controller.signal,
     });
     let payload;
     try { payload = await response.json(); } catch { throw new ApiError('The endpoint did not return BSM Remote API v1 JSON.', response.status); }

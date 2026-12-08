@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import codecs
 from html.parser import HTMLParser
+import json
 import re
 import os
 from pathlib import Path
@@ -347,6 +348,41 @@ def insert_text(data):
         print('PLASMA: wl-copy and Ctrl+V via ydotool')
 
 
+def live_edits(raw):
+    """Validate a small ordered batch before issuing any remote keystrokes."""
+    data = json.loads(raw)
+    if not isinstance(data,list) or not 1 <= len(data) <= 32:
+        raise ValueError('Invalid remote keyboard batch')
+    edits = []
+    size = 0
+    for item in data:
+        if not isinstance(item,dict) or set(item) - {'erase','text','key'}:
+            raise ValueError('Invalid remote keyboard edit')
+        erase, text, key = item.get('erase',0), item.get('text',''), item.get('key')
+        if type(erase) is not int or not 0 <= erase <= 256:
+            raise ValueError('Invalid remote keyboard deletion count')
+        if not isinstance(text,str) or '\x00' in text or key not in (None,'Enter','Delete'):
+            raise ValueError('Invalid remote keyboard input')
+        encoded = text.encode('utf-8')
+        size += len(encoded)
+        if size > 32768 or not (erase or text or key):
+            raise ValueError('Invalid remote keyboard batch size')
+        edits.append((erase,encoded,key))
+    return edits
+
+
+def insert_live_edits(edits):
+    for erase,data,key in edits:
+        keys = ['14:1','14:0']*erase
+        if keys:
+            ydo('key',*keys)
+        if data:
+            insert_text(data)
+        if key:
+            code = '28' if key == 'Enter' else '111'
+            ydo('key',code+':1',code+':0')
+
+
 def copy_selected():
     # Ctrl+C depends on whether the focused application supports copying.
     ydo('key','29:1','46:1','46:0','29:0')
@@ -370,7 +406,7 @@ def main():
     if argv and argv[0]=='--':
         insert_text(phone_text_from_argv(argv[1:]))
         return
-    if argv and argv[0] not in ('--paste','--copy','--probe','--read','--text','--help','-h'):
+    if argv and argv[0] not in ('--paste','--copy','--probe','--read','--plain','--live-edits','--text','--help','-h'):
         insert_text(phone_text_from_argv(argv))
         return
     ap=argparse.ArgumentParser(description='Clipboard bridge: phone text as arguments or stdin; local copy/paste')
@@ -379,6 +415,8 @@ def main():
     group.add_argument('--copy',action='store_true',help='send Ctrl+C to the PC focus')
     group.add_argument('--probe',action='store_true',help='check prerequisites without showing text or typing')
     group.add_argument('--read',action='store_true',help='print PC clipboard text to SSH stdout')
+    group.add_argument('--plain',action='store_true',help='use plain UTF-8 stdin as entered')
+    group.add_argument('--live-edits',action='store_true',help='apply an ordered batch of UTF-8 keyboard edits from stdin')
     group.add_argument('--text',metavar='TEXT',help='one explicitly passed text argument (do not interpolate untrusted shell input)')
     args=ap.parse_args(argv)
     if args.probe:
@@ -402,6 +440,19 @@ def main():
         insert_text(normalize_received_text(data))
     elif args.text is not None:
         insert_text(phone_text_from_argv([args.text]))
+    elif args.plain:
+        data=sys.stdin.buffer.read(MAX_BYTES+1)
+        try:
+            data.decode('utf-8')
+        except UnicodeDecodeError as exc:
+            raise RuntimeError('Input is not valid UTF-8') from exc
+        insert_text(data)
+    elif args.live_edits:
+        try:
+            edits = live_edits(sys.stdin.buffer.read(MAX_RAW_BYTES+1))
+        except (ValueError,TypeError) as exc:
+            raise RuntimeError('Invalid remote keyboard edits') from exc
+        insert_live_edits(edits)
     else:
         # Compatible with Android/Termux pipe and iOS SSH "to stdin".
         insert_text(normalize_received_text(sys.stdin.buffer.read(MAX_RAW_BYTES+1)))

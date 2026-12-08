@@ -276,7 +276,8 @@ def inventory() -> dict:
     rc, default_out, err = _run_pactl(['get-default-sink'], timeout=4)
     default_sink = _clean_str(default_out) if rc == 0 else ''
     try:
-        sinks = _pactl_json(['list', 'sinks'])
+        sinks = [sink for sink in _pactl_json(['list', 'sinks'])
+                 if isinstance(sink,dict) and not str(sink.get('name','')).startswith('sink-sunshine-')]
         cards = _pactl_json(['list', 'cards'])
     except RuntimeError as exc:
         return {'available': False, 'default_sink': default_sink, 'outputs': [], 'current': None,

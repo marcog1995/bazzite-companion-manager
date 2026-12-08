@@ -27,13 +27,13 @@ import threading
 import time
 import uuid
 import webbrowser
-import lan_auth
 import release_manager
 import remote_acme
 from release_manager import KEYBOARD_UNIT, KEYBOARD_UNITS
 from service_maintenance import SYSTEM_UNITS as MANAGED_SYSTEM_UNITS, USER_UNITS as MANAGED_USER_UNITS
 import update_install
 import wake_on_controller
+import wake_on_lan
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -143,7 +143,7 @@ def installed_universal():
             (UNIVERSAL_CONF/'generic.json').is_file())
 
 
-COMPONENTS = ('ssh','clipboard','audio','displays','session','steam','power','system','lan-web','bsm-remote','keyboard','display-manager','decky')
+COMPONENTS = ('ssh','clipboard','audio','displays','session','steam','power','system','bsm-remote','remote-desktop','keyboard','display-manager','decky')
 AUDIO_ACTIONS = ('cycle-output','volume-up','volume-down','volume-mute','microphone-cycle','microphone-mute','media-play-pause','media-next','media-previous')
 OPTIONAL_ACTIONS = tuple('audio:'+a for a in AUDIO_ACTIONS)
 CORE_INSTALLER = BASE/'Bazzite-Toolkit/install-components.py'
@@ -151,6 +151,7 @@ DECKY_INSTALLER = Path(__file__).resolve().parent/'decky_installer.py'
 SELECTIVE_UNINSTALLER = Path(__file__).resolve().parent/'selective_uninstall.py'
 SERVICE_MAINTENANCE = Path(__file__).resolve().parent/'service_maintenance.py'
 WAKE_HELPER = Path(__file__).resolve().with_name('wake_on_controller.py')
+LAN_WAKE_HELPER = WAKE_HELPER.with_name('wake_on_lan.py')
 DECKY_PATH = HOME/'homebrew/plugins/BazziteShortcutsManager'
 
 def display_manager_installed():
@@ -160,144 +161,234 @@ def display_manager_installed():
 
 
 def _detect_lan_ip():
-    """Best-effort local IPv4 address for the LAN Web status; sends no traffic."""
-    import socket
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.connect(('10.255.255.255', 1))
-            ip = sock.getsockname()[0]
-            if ip and not ip.startswith('127.'):
-                return ip
-    except OSError:
-        pass
-    return '(use your PC local IP address)'
-
-
-def lan_settings():
     import remote_access
-    try:
-        config=remote_access.settings()
-    except (ValueError,OSError):
-        config={}
-    installed=release_manager.lan_web_installed(HOME)
-    configured=lan_auth.configured()
-    is_active=(installed and configured and not config.get('remoteOnly')
-               and status('bazzite-shortcuts-lan.service')=='active'
-               and listener_is_open('127.0.0.1',8765))
-    username=''
-    if configured:
-        try:username=lan_auth.read_credentials()['username']
-        except ValueError:configured=False
-    host=_detect_lan_ip()
-    url=f'http://{host}:8765' if not host.startswith('(') else 'http://<PC-LAN-IP>:8765'
-    return {'active':is_active,
-            'installed':installed,
-            'configured':configured,'username':username,'port':8765,
-            'host':host,'url':url,
-            'note':'Use a strong password and a trusted local network. Do not expose port 8765 to the Internet.'}
+    network = remote_access.network_for()
+    return network['address'] if network else ''
 
 
-def listener_is_open(host, port):
-    import socket
+def connections_backend_ready():
+    metadata = HOME/'.local/share/bazzite-shortcuts-manager/backend/release.json'
     try:
-        with socket.create_connection((host, port), timeout=.25):
-            return True
-    except (OSError,ValueError,TypeError):
+        version = json.loads(metadata.read_text(encoding='utf-8'))['version']
+        return release_manager.version_tuple(version) >= (1, 8, 0)
+    except (OSError,ValueError,TypeError,KeyError):
         return False
 
 
-def interface_states():
-    import remote_access
-    from urllib.parse import urlsplit
-    unit = status(remote_access.UNIT)
-    lan = release_manager.lan_web_installed(HOME)
-    remote = remote_access.addon_installed()
-    try:
-        config = remote_access.settings()
-        configured = lan_auth.configured() and not config.get('remoteOnly')
-        port = (urlsplit(config['endpoint']).port or 443) if config.get('enabled') else None
-    except (OSError,ValueError,KeyError,TypeError):
-        return {'lan-web':'Error' if lan else 'Not installed', 'bsm-remote':'Error' if remote else 'Not installed'}
-
-    def report(installed, enabled, host, port):
-        if not installed:
-            return 'Not installed'
-        if not enabled:
-            return 'Disabled'
-        if unit == 'active':
-            return 'Running' if listener_is_open(host,port) else 'Error'
-        if unit in ('failed','unknown','not-installed'):
-            return 'Error'
-        if unit == 'activating':
-            return 'Starting'
-        return 'Enabled' if script_check(['systemctl','--user','is-enabled','--quiet',remote_access.UNIT],2)['code']==0 else 'Disabled'
-
-    return {'lan-web':report(lan,configured,'127.0.0.1',8765),
-            'bsm-remote':report(remote,bool(port),config.get('bind'),port)}
-
-
-def change_remote_https(data, *, enabled, acme_provider=None):
-    """Apply one Remote listener configuration, preserving any legacy LAN session."""
-    import remote_access
-    if not (HOME/'.config/systemd/user'/remote_access.UNIT).is_file():
+def require_connections_backend():
+    import remote_access as access
+    if not access.addon_installed():
         raise ValueError('Install BSM Remote under Optional interfaces first.')
-    old=remote_access.settings()
-    unit=remote_access.UNIT
-    running=_fresh_status(unit,user=True)=='active'
-    keep_lan=(running and release_manager.lan_web_installed(HOME)
-              and not old.get('remoteOnly') and lan_auth.configured())
-    config=({**remote_access.configure(data),'remoteOnly':not keep_lan}
-            if enabled else {**old,'enabled':False})
-    if acme_provider:
-        config['acmeProvider']=acme_provider
-    elif enabled and old.get('acmeProvider') and all(config[key]==old.get(key) for key in ('certificate','key','endpoint')):
-        config['acmeProvider']=old['acmeProvider']
-    command=['systemctl','--user']
-    installed_state=script_check([*command,'is-enabled',unit],5)['output'].strip()
-    remote_access.write(remote_access.SETTINGS,config)
-    try:
+    if not connections_backend_ready():
+        raise ValueError('Update the installed Manager from Install & updates to manage connections.')
+
+
+def connection_statuses(entries=None, tailscale=None):
+    import remote_access as access
+    import remote_tailscale
+    from http.client import HTTPException
+    import ssl
+
+    entries = access.connections() if entries is None else entries
+    installed = access.addon_installed()
+    backend = _fresh_status(access.UNIT,user=True) if installed else 'not-installed'
+    compatible = not installed or connections_backend_ready()
+    routes = {}
+    for kind in access.CONNECTIONS:
+        config = entries.get(kind,{})
+        enabled = config.get('enabled') is True
+        endpoint = config.get('endpoint','')
+        state, message, certificate = 'Not Configured', '', ''
+        if config:
+            state = 'Disabled' if endpoint else 'Not Configured'
+        if kind == 'tailscale':
+            tailscale = remote_tailscale.status(config) if tailscale is None else tailscale
+            message = tailscale['message']
+            if endpoint and not access.direct_tailscale(config) and tailscale['serving']:
+                certificate = 'Managed by Tailscale Serve'
+        if kind == 'https' and endpoint:
+            renewal = 'Automatic renewal' if config.get('acmeProvider') else 'Provided certificate'
+            expiry = access.certificate_expiry(config)
+            certificate = renewal + (f' · Expires {expiry}' if expiry else '')
         if enabled:
-            result=script_check([*command,'enable','--now',unit],12)
-            if not result['code'] and running:
-                result=script_check([*command,'restart',unit],12)
-        elif keep_lan:
-            result=script_check([*command,'restart',unit],12)
-        else:
-            result=script_check([*command,'disable','--now',unit],12)
-        if result['code']:
-            raise ValueError('Could not apply the HTTPS configuration to the LAN user service.')
-        if acme_provider:
+            if backend == 'activating':
+                state = 'Starting'
+            elif backend == 'deactivating':
+                state = 'Stopping'
+            elif backend != 'active' or not endpoint:
+                state, message = 'Unavailable', 'The shared backend or configured network is unavailable.'
+            elif kind == 'tailscale' and not access.direct_tailscale(config) and not (
+                    tailscale['ready'] and tailscale['serving'] and
+                    urlparse(endpoint).hostname == tailscale['domain']):
+                state = 'Unavailable'
+            else:
+                try:
+                    healthy = access.probe(config,timeout=.7)
+                    state = 'Active' if healthy else 'Unavailable'
+                    if kind == 'https' and healthy:
+                        certificate = 'Trusted · ' + certificate
+                    if not healthy:
+                        message = 'The configured address did not respond as this connection.'
+                except ssl.SSLCertVerificationError:
+                    state, message = 'Error', 'The certificate could not be verified for this address.'
+                    certificate = 'Certificate verification failed'
+                except (OSError,ValueError,TypeError,KeyError,HTTPException):
+                    state, message = 'Unavailable', 'The configured address did not respond on this PC.'
+        legacy = kind == 'tailscale' and access.direct_tailscale(config)
+        if legacy:
+            message = 'This connection uses a previous certificate. Switch to Tailscale Serve to complete migration.'
+        routes[kind] = {'enabled':enabled,'configured':bool(endpoint),'state':state,
+                        'address':config.get('app',''),'interface':config.get('interface',''),'certificate':certificate,
+                        'message':message,'legacy':legacy}
+    return {'status':routes,'backend':backend,'installed':installed,'compatible':compatible,'tailscale':tailscale}
+
+
+def interface_states(tailscale=None):
+    import remote_access as access
+    if not access.addon_installed():
+        return {'bsm-remote':'Not installed'}
+    try:
+        enabled = any(config.get('enabled') for config in access.connections().values())
+        backend = _fresh_status(access.UNIT,user=True)
+        return {'bsm-remote':('Disabled' if not enabled else 'Running' if backend == 'active'
+                              else 'Starting' if backend == 'activating' else 'Unavailable')}
+    except (OSError,ValueError,TypeError,KeyError):
+        return {'bsm-remote':'Error'}
+
+
+def apply_remote_config(config, *, verify_https=False):
+    import remote_access as access
+    require_connections_backend()
+    kind = access.mode(config)
+    entries = access.connections()
+    if config.get('enabled'):
+        for other, saved in entries.items():
+            if other != kind and saved.get('enabled') and saved.get('endpoint') and access.listener(saved) == access.listener(config):
+                raise ValueError('Two BSM Remote connections cannot listen on the same address and port.')
+    access.save_connections({**entries,kind:config})
+    try:
+        if _fresh_status(access.UNIT,user=True) != 'active':
+            result = script_check(['systemctl','--user','enable','--now',access.UNIT],12)
+            if result['code']:
+                raise ValueError('Could not start the shared BSM Remote backend.')
+        if verify_https:
             verify_remote_https(config)
     except Exception:
-        remote_access.write(remote_access.SETTINGS,old)
-        if installed_state not in ('enabled','enabled-runtime'):
-            script_check([*command,'disable',unit],12)
-        if running:
-            script_check([*command,'restart',unit],12)
-        else:
-            script_check([*command,'stop',unit],12)
-        if installed_state in ('enabled','enabled-runtime'):
-            options=['--runtime'] if installed_state=='enabled-runtime' else []
-            script_check([*command,*options,'enable',unit],12)
+        access.save_connections(entries)
         raise
-    remote_access.clear_invite()
+    old = entries.get(kind,{})
+    if old.get('endpoint') != config.get('endpoint') or not config.get('enabled'):
+        access.clear_invite('endpoint',old.get('endpoint'))
     return config
 
 
+def change_remote_https(data, *, enabled, acme_provider=None):
+    import remote_access as access
+    old = access.connection('https')
+    if not enabled:
+        return apply_remote_config({**old,'mode':'https','enabled':False})
+    config = access.configure(data)
+    if acme_provider:
+        config['acmeProvider'] = acme_provider
+        for key in ('interface','manageDns'):
+            if key in data:
+                config[key] = data[key]
+    elif old.get('acmeProvider') and all(config[key] == old.get(key) for key in ('certificate','key','endpoint')):
+        config = {**old,**config}
+    return apply_remote_config(config,verify_https=True)
+
+
+def apply_tailscale_connection(*, interactive=False, reconfigure=False):
+    import remote_access as access
+    import remote_tailscale
+    old = access.connection('tailscale')
+    removed = reconfigure and remote_tailscale.remove(old,interactive=interactive)
+    created = False
+    try:
+        config, created = remote_tailscale.configuration(old,interactive=interactive)
+        apply_remote_config(config,verify_https=True)
+    except Exception:
+        if created:
+            remote_tailscale.remove(config,interactive=interactive)
+        if removed and old.get('enabled'):
+            remote_tailscale.configuration(old,interactive=interactive)
+        raise
+    if access.direct_tailscale(old):
+        # The previous Manager copied its native certificate to this exact private path.
+        host = urlparse(old.get('endpoint','')).hostname
+        if remote_tailscale.ts_hostname(host):
+            saved = access.ROOT/'remote-tailscale'/host/'server.pem'
+            if (old.get('certificate') == str(saved) == old.get('key')
+                    and not any(parent.is_symlink() for parent in (saved,saved.parent,saved.parent.parent))):
+                try:
+                    saved.unlink(missing_ok=True)
+                except OSError:
+                    print('Could not remove the previous BSM certificate copy.',flush=True)
+    return config
+
+
+def configure_tailscale(*, migrate=False, reconfigure=False):
+    import remote_access as access
+    import remote_tailscale
+    require_connections_backend()
+    if migrate:
+        saved = access.connection('tailscale')
+        if not saved.get('enabled') or not access.direct_tailscale(saved):
+            return
+    else:
+        remote_tailscale.enable_service()
+        remote_tailscale.enable_https()
+    with release_manager.installation_lock():
+        config = apply_tailscale_connection(interactive=True,reconfigure=reconfigure)
+    print('BSM Remote is available at '+config['app'],flush=True)
+
+
+def select_remote_connection(operation, interface='', *, interactive=False):
+    import remote_access as access
+    import remote_tailscale
+    with release_manager.installation_lock():
+        if operation.startswith('disable-'):
+            kind = operation.removeprefix('disable-')
+            old = access.connection(kind)
+            if not old or not old.get('enabled'):
+                return old
+            disabled = apply_remote_config({**old,'enabled':False})
+            if kind == 'tailscale':
+                try:
+                    remote_tailscale.remove(old,interactive=interactive)
+                except ValueError as error:
+                    raise ValueError(f'Tailscale access is disabled in BSM Remote. Its Serve route could not be removed: {error}') from None
+            return disabled
+        if operation == 'connection-http':
+            old = access.connection('http')
+            network = access.network_for(interface or old.get('interface',''))
+            if not network:
+                raise ValueError('Choose an active Ethernet or Wi-Fi connection with a private IPv4 address.')
+            return apply_remote_config(access.http_config(network,old=old))
+        if operation == 'connection-https':
+            saved = access.connection('https')
+            if not saved:
+                raise ValueError('Configure Local HTTPS first.')
+            access.tls_context(saved)
+            return apply_remote_config({**saved,'enabled':True},verify_https=True)
+        raise ValueError('Choose a BSM Remote connection.')
+
+
 def verify_remote_https(config):
-    import socket
-    import ssl
-    from urllib.parse import urlsplit
-    endpoint=urlsplit(config['endpoint'])
-    context=ssl.create_default_context()
-    for _ in range(8):
+    import remote_access as access
+    from http.client import HTTPException
+    tail = access.mode(config) == 'tailscale'
+    deadline = time.monotonic()+(35 if tail else 9)
+    while time.monotonic() < deadline:
         try:
-            with socket.create_connection((config['bind'],endpoint.port),timeout=1) as sock:
-                with context.wrap_socket(sock,server_hostname=endpoint.hostname):
-                    return
-        except OSError:
-            time.sleep(.25)
-    raise ValueError('The certificate was obtained, but the HTTPS listener did not start. Check the LAN port and try again.')
+            if access.probe(config):
+                return
+        except (OSError, HTTPException):
+            pass
+        time.sleep(.25)
+    if tail:
+        raise ValueError('Tailscale Serve did not deliver the BSM Remote listener over trusted HTTPS.')
+    raise ValueError('The Local HTTPS listener did not respond with a trusted certificate. Check the address and port.')
 
 
 _REMOTE_SETUP_LOCK = threading.Lock()
@@ -309,24 +400,38 @@ def remote_setup_status():
         return dict(_REMOTE_SETUP)
 
 
-def enable_remote_certificate(provider, hostname, bind, certificate):
+def enable_remote_certificate(provider, hostname, bind, certificate, network=None):
     """Enable the LAN listener for a certificate already obtained by the Manager."""
     import remote_access
 
     defaults, _ = remote_access.setup_defaults(bind)
-    endpoint = f'https://{hostname}:{remote_access.DEFAULT_PORT}'
-    fields = {'name':remote_access.settings().get('name') or defaults['name'],
+    endpoint = f'https://{hostname}:{remote_access.https_port(bind)}'
+    fields = {'name':remote_access.connection('https').get('name') or defaults['name'],
               'bind':bind,'endpoint':endpoint,'app':endpoint+'/',
               'staticDirectory':str(remote_access.app_directory()),
               'certificate':str(certificate),'key':str(certificate)}
+    if network:
+        fields.update(interface=network['interface'],manageDns=True)
     return change_remote_https(fields,enabled=True,acme_provider=provider)
+
+
+def lan_wake_change(profile, action):
+    if not isinstance(profile, str) or not wake_on_lan.UUID.fullmatch(profile):
+        raise ValueError('Choose an active Ethernet profile.')
+    if action not in ('enable', 'restore'):
+        raise ValueError('Choose a valid Wake-on-LAN operation.')
+    adapter = next((row for row in wake_on_lan.inventory(HOME)['adapters'] if row['id'] == profile), None)
+    if not adapter or not adapter['canEnable' if action == 'enable' else 'canRestore']:
+        raise ValueError('This Wake-on-LAN setting is unavailable. Refresh the Ethernet connections and try again.')
+    result = terminal_action([sys.executable, str(LAN_WAKE_HELPER), action, profile],
+                             'Wake-on-LAN', track_completion=True)
+    return {**result, 'message': 'Complete any authorization prompts in Konsole.'}
 
 
 def start_remote_setup(data):
     import remote_access
     provider, hostname, token=remote_acme.request(data)
-    if not remote_access.addon_installed():
-        raise ValueError('Install BSM Remote under Optional interfaces first.')
+    require_connections_backend()
     support=remote_acme.status()
     if not support['available']:
         raise ValueError(support['message'])
@@ -341,12 +446,21 @@ def start_remote_setup(data):
                 _REMOTE_SETUP['message']=message
         try:
             with release_manager.installation_lock():
-                bind=remote_acme.local_address(hostname)
-                progress('Requesting a trusted certificate. DNS verification may take a few minutes…')
-                pem=remote_acme.provision(provider,hostname,token)
+                network = None
+                if data.get('manageDns') is True:
+                    network = remote_access.network_for(data.get('interface',''))
+                    if not network:
+                        raise ValueError('Choose an active Ethernet or Wi-Fi interface with a private IPv4 address.')
+                    bind = network['address']
+                    progress('Publishing this PC’s private IPv4 address through the DNS provider…')
+                    remote_acme.publish_lan_address(provider,hostname,bind,token)
+                else:
+                    bind=remote_acme.local_address(hostname)
+                pem=remote_acme.provision(provider,hostname,token,progress=progress)
                 progress('Enabling HTTPS and checking the connection…')
-                enable_remote_certificate(provider,hostname,bind,pem)
-            result={'success':True,'message':'HTTPS is ready. Open the phone address on your Wi-Fi and create a pairing code.'}
+                enable_remote_certificate(provider,hostname,bind,pem,network)
+            message = 'Local HTTPS is ready. Open the access address in a browser and create a pairing code.'
+            result={'success':True,'message':message}
         except ValueError as exc:
             result={'success':False,'message':str(exc)}
         except Exception:
@@ -356,58 +470,6 @@ def start_remote_setup(data):
 
     threading.Thread(target=complete,daemon=True).start()
     return remote_setup_status()
-
-
-def lan_save_credentials(username,password):
-    result=lan_auth.save_credentials(username,password)
-    # Running sessions become invalid when credential file timestamp changes.
-    return {'message':'LAN Web sign-in updated.',**result}
-
-
-def lan_reset_credentials():
-    """Revoke all web sessions and stop the optional LAN service if installed."""
-    lan_auth.reset_credentials()
-    import remote_access
-    if not release_manager.lan_web_installed(HOME):
-        return {'message':'LAN Web credentials cleared.',**lan_settings()}
-    if remote_access.settings().get('enabled'):
-        return {'message':'LAN Web credentials cleared.',**toggle_lan(False)}
-    service=HOME/'.config/systemd/user/bazzite-shortcuts-lan.service'
-    if service.is_file():
-        result=script_check(['systemctl','--user','disable','--now','bazzite-shortcuts-lan.service'],12)
-        if result['code']:
-            return {'message':'LAN Web credentials cleared, but service stop failed. Check the user service status.',
-                    **lan_settings()}
-    return {'message':'LAN Web credentials cleared. Web service disabled.',**lan_settings()}
-
-
-def toggle_lan(enabled):
-    """Enable/disable the optional user service without invoking a shell."""
-    if type(enabled) is not bool:
-        raise ValueError('Specify whether to enable LAN Web')
-    if not release_manager.lan_web_installed(HOME):
-        raise ValueError('Install LAN Web from Install before enabling it')
-    if enabled and not lan_auth.configured():
-        raise ValueError('Set a LAN username and password before enabling the web service')
-    import remote_access
-    config=remote_access.settings()
-    active_remote=config.get('enabled',False)
-    desired={**config,'remoteOnly':not enabled and active_remote} if config else {}
-    if desired!=config:
-        remote_access.write(remote_access.SETTINGS,desired)
-    if active_remote:
-        command=['systemctl','--user','enable',remote_access.UNIT]
-        result=script_check(command,12)
-        if not result['code']:
-            result=script_check(['systemctl','--user','restart',remote_access.UNIT],12)
-    else:
-        command=['systemctl','--user','enable' if enabled else 'disable','--now',remote_access.UNIT]
-        result=script_check(command,12)
-    if result['code']:
-        if desired!=config:
-            remote_access.write(remote_access.SETTINGS,config)
-        raise ValueError('LAN Web service operation failed: '+result['output'])
-    return lan_settings()
 
 
 def decky_plugin_installed():
@@ -426,6 +488,7 @@ def decky_plugin_installed():
 
 def installed_components():
     import remote_access
+    import remote_desktop
     return {
       # A valid owned shell block repairs a stale manifest after earlier upgrades.
       'ssh': release_manager.managed_ssh_installed(),
@@ -438,9 +501,9 @@ def installed_components():
       'keyboard': any(status(unit) not in ('unknown','not-installed') for unit in KEYBOARD_UNITS),
       'display-manager': display_manager_installed(),
       'system': (BIN/'system-control').is_file(),
-      'lan-web': release_manager.lan_web_installed(HOME),
       'decky': decky_plugin_installed(),
       'bsm-remote': remote_access.addon_installed(),
+      'remote-desktop': remote_desktop.selected(),
     }
 
 
@@ -651,7 +714,7 @@ PROFILE_KINDS = ('displays', 'controllers', 'keyboard')
 CONTROLLER_KINDS = ('steam', 'dualsense', 'dualshock4', 'xbox')
 
 # Presentation preference only. Never reorder saved bindings or alter reader
-# configuration; one setting is shared by KDE, LAN Web, Decky and PDF.
+# configuration; one setting is shared by KDE, BSM Remote, Decky and PDF.
 PREFERRED_CONTROLLER_FILE = CONF/'preferences.json'
 CONTROLLER_LABELS = {'steam':'Steam Controller','dualsense':'DualSense',
                      'dualshock4':'DualShock 4','xbox':'Xbox'}
@@ -666,6 +729,76 @@ def preferred_controller():
         return kind if kind in CONTROLLER_KINDS else 'steam'
     except (OSError,ValueError,TypeError):
         return 'steam'
+
+
+def connected_controller_kinds(host=None, udev=Path('/run/udev/data')):
+    """Probe the same HID and evdev families as the installed shortcut readers."""
+    host = host or wake_on_controller.Host()
+    def reader(kind):
+        path = controller_path(kind)[3]
+        if path.is_symlink() or not path.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location('bsm_'+kind+'_reader',path)
+        module = importlib.util.module_from_spec(spec)
+        directory = str(path.parent)
+        sys.path.insert(0,directory)
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.path.remove(directory)
+        return module
+
+    def initialized(nodes):
+        times = []
+        for node in nodes:
+            try:
+                identifier = (node/'dev').read_text().strip()
+                if not re.fullmatch(r'\d+:\d+',identifier):
+                    continue
+                text = (udev/('c'+identifier)).read_text()
+                if match := re.search(r'^I:([0-9]+)$',text,re.M):
+                    times.append(int(match[1]))
+            except (OSError,ValueError):
+                continue
+        return min(times,default=float('inf'))
+
+    detected = []
+    try:
+        steam = reader('steam')
+        if steam:
+            for item in steam.device_info():
+                link = host.sysfs/'class/hidraw'/Path(item['node']).name
+                if host.resolved_device(link):
+                    detected.append((initialized([link]),'steam'))
+        gamepads = reader('xbox')
+        if gamepads:
+            for path in host.gamepad_inputs():
+                if 'virtual' in path.parts:
+                    continue
+                try:
+                    name = (path/'name').read_text().strip()
+                except OSError:
+                    continue
+                vendor = gamepads._read_hex(path/'id/vendor')
+                product = gamepads._read_hex(path/'id/product')
+                try:
+                    driver = (path/'device/driver').resolve(strict=True).name
+                except OSError:
+                    driver = None
+                kind = gamepads.identify(name,vendor,product,driver)
+                if kind and not gamepads.is_steam_input_virtual_xbox(
+                        {'profile':kind,'vendor':vendor,'product':product}):
+                    detected.append((initialized(path.glob('event*')),kind))
+    except (OSError,ValueError,ImportError):
+        pass
+    return list(dict.fromkeys(kind for _,kind in sorted(
+        detected,key=lambda entry:(entry[0],CONTROLLER_KINDS.index(entry[1])))))
+
+
+def initial_controller():
+    connected = connected_controller_kinds()
+    return connected[0] if connected else preferred_controller()
+
 
 
 def controller_order():
@@ -717,8 +850,7 @@ def export_portable_profile(kind):
 def import_portable_profile(kind, document):
     """Replace one section with validated content and rollback partial writes.
 
-    Imports are intentionally available only from the desktop Manager session,
-    not via the LAN/mobile service. No imported shell commands are executed.
+    Import only display settings and validated bindings to registered actions.
     """
     if kind not in PROFILE_KINDS or not isinstance(document, dict):
         raise ValueError('Invalid configuration file')
@@ -1169,7 +1301,7 @@ def controller_sync_preference():
 def save_controller_sync_preference(enabled):
     import remote_access
     path = CONF/'remote-controller-preference.json'
-    if remote_access.settings().get('enabled') or path.is_file():
+    if any(config.get('enabled') for config in remote_access.connections().values()) or path.is_file():
         remote_access.write(path,{'sync':enabled})
 
 
@@ -1335,7 +1467,7 @@ def retain_remote_controller_ids(kind, rows):
     """Preserve Remote identities when older editors submit mapping fields only."""
     import remote_access
     try:
-        remote_enabled = remote_access.settings().get('enabled')
+        remote_enabled = any(config.get('enabled') for config in remote_access.connections().values())
     except (OSError,ValueError):
         remote_enabled = False
     if not remote_enabled and not any('remote_id' in row for row in rows):
@@ -1734,11 +1866,18 @@ def _prune_component_jobs(now):
             shutil.rmtree(path.parent, ignore_errors=True)
 
 
+def safe_operation_output(output):
+    output = re.sub(r'-----BEGIN [^-]+-----.*?(?:-----END [^-]+-----|$)','[private data removed]',output,flags=re.S)
+    output = re.sub(r'https://login\.tailscale\.com/[^\s]+','[Tailscale authorization link]',output)
+    return re.sub(r'(?i)((?:token|password|secret|api[_-]?key|#pair)[=:]\s*)[^\s&]+',r'\1[redacted]',output)
+
+
+
 def _job_output(path):
     try:
         with path.with_name('output').open('rb') as log:
             log.seek(max(0, os.fstat(log.fileno()).st_size - 24000))
-            return log.read().decode('utf-8',errors='replace')
+            return safe_operation_output(log.read().decode('utf-8',errors='replace'))
     except OSError:
         return ''
 
@@ -1762,7 +1901,7 @@ def component_job_status(token, *, peek=False, process_exit=None):
         elif process_exit is not None:
             code=process_exit or 1
         else:
-            return {'finished':False}
+            return {'finished':False,'output':_job_output(path)}
         output=_job_output(path)
         _COMPONENT_JOBS.pop(token,None)
         shutil.rmtree(path.parent,ignore_errors=True)
@@ -1867,6 +2006,31 @@ def install_start(components,choice,confirm,preferred=None):
     return terminal_action(command,'Install selected Bazzite components',track_completion=True)
 
 
+def install_all(confirmed=False):
+    import decky_installer
+    import remote_desktop
+    current = installed_components()
+    components = [part for part in COMPONENTS if not current.get(part)]
+    skipped = []
+    if 'decky' in components and not decky_installer.installed_loader():
+        components.remove('decky')
+        skipped.append('Decky Loader Plugin requires an existing Decky Loader installation.')
+    if 'remote-desktop' in components:
+        try:
+            remote_desktop.preflight()
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            components.remove('remote-desktop')
+            skipped.append('Remote Desktop Streaming: '+str(error))
+    controller = 'none' if installed_universal() and 'decky' not in components else 'universal'
+    if not components and controller == 'none':
+        return {'components':[],'controller':controller,'output':'\n'.join([
+            'All compatible components are installed.',*skipped])}
+    if confirmed:
+        return install_start(components,controller,True)
+    plan = install_preview(components,controller)
+    plan['output'] += '\n'+'\n'.join(skipped)
+    return plan
+
 def install_kde_launcher():
     source=os.environ.get('BSM_SOURCE_PYZ','')
     if not source or not Path(source).is_file():
@@ -1948,13 +2112,6 @@ def start_self_update(http,confirmed):
         return launch_manager_update(http, package, plan)
 
 
-def remove_decky_plugin(confirmed):
-    if confirmed is not True:raise ValueError('Confirm Decky plugin removal')
-    if not decky_plugin_installed():
-        raise ValueError('The managed Decky plugin is not installed')
-    return terminal_action([sys.executable,str(DECKY_INSTALLER),'--uninstall'], 'Uninstall Bazzite Decky plugin',track_completion=True)
-
-
 def start_release_update(http,token,confirmed):
     if confirmed is not True:raise ValueError('Confirm the release update')
     with http.update_lock:
@@ -1995,6 +2152,14 @@ def selective_remove_preview(components,choice):
     return {'output':result['output'], 'components':sorted(ids)}
 
 
+def stage_cleanup_modules(directory):
+    source = Path(__file__).parent
+    for name in ('release_manager.py','remote_access.py','remote_tailscale.py','remote_desktop.py',
+                 'remote_layout.py','display_discovery.py','host_dependencies.py','wake_on_controller.py','wake_on_lan.py',
+                 'remote_acme.py','remote_dns.py','selective_uninstall.py'):
+        shutil.copy2(source/name,directory/name)
+
+
 def selective_remove_start(components,choice,confirmed):
     if confirmed is not True:raise ValueError('Confirm selective removal before continuing')
     plan=selective_remove_preview(components,choice)
@@ -2004,9 +2169,7 @@ def selective_remove_start(components,choice,confirmed):
     shutil.copy2(SELECTIVE_UNINSTALLER,helper)
     helper.chmod(0o700)
     launcher=tmp/'run-selected-remove.sh'
-    shutil.copy2(Path(__file__).with_name('release_manager.py'),tmp/'release_manager.py')
-    shutil.copy2(WAKE_HELPER,tmp/WAKE_HELPER.name)
-    shutil.copy2(Path(__file__).with_name('remote_access.py'),tmp/'remote_access.py')
+    stage_cleanup_modules(tmp)
     cleanup='rm -rf -- '+shlex.quote(str(tmp))
     command=shlex.join([sys.executable,str(helper),'--apply',
                          '--components',','.join(plan['components'])])
@@ -2017,7 +2180,7 @@ def selective_remove_start(components,choice,confirmed):
 
 
 def reset_preview(mode,remove_dependencies=False):
-    if mode not in ('reset','uninstall') or (remove_dependencies and mode!='uninstall'):
+    if mode not in ('reset','uninstall','complete') or (remove_dependencies and mode!='complete'):
         raise ValueError('Choose a valid cleanup mode')
     helper=Path(__file__).parent/'reset_tool.py'
     result=script_check([sys.executable,str(helper),'--preview','--mode',mode,
@@ -2027,7 +2190,7 @@ def reset_preview(mode,remove_dependencies=False):
 
 
 def reset_start(mode,confirmed,remove_dependencies=False):
-    if confirmed is not True or mode not in ('reset','uninstall') or (remove_dependencies and mode!='uninstall'):
+    if confirmed is not True or mode not in ('reset','uninstall','complete') or (remove_dependencies and mode!='complete'):
         raise ValueError('Explicit confirmation and valid cleanup mode required')
     # The helper is copied outside the installation directories: it must keep
     # running even when a complete uninstall deletes the permanent KDE app.
@@ -2038,17 +2201,15 @@ def reset_start(mode,confirmed,remove_dependencies=False):
     shutil.copy2(helper,script)
     script.chmod(0o700)
     launcher=tmp/'run-reset.sh'
-    shutil.copy2(Path(__file__).with_name('release_manager.py'),tmp/'release_manager.py')
-    shutil.copy2(Path(__file__).with_name('host_dependencies.py'),tmp/'host_dependencies.py')
-    shutil.copy2(WAKE_HELPER,tmp/WAKE_HELPER.name)
+    stage_cleanup_modules(tmp)
     cleanup='rm -rf -- '+shlex.quote(str(tmp))
-    operation='--uninstall' if mode=='uninstall' else '--reset'
+    operation={'uninstall':'--uninstall','complete':'--complete-cleanup','reset':'--reset'}[mode]
     launcher.write_text('#!/usr/bin/env bash\nset -euo pipefail\n' +
                         'trap '+shlex.quote(cleanup)+' EXIT\n' +
-                        shlex.join([sys.executable,str(script),operation,
+                        shlex.join([sys.executable,str(script),operation,'--confirmed',
                                     *(['--remove-dependencies'] if remove_dependencies else [])])+'\n',encoding='utf8')
     launcher.chmod(0o700)
-    return terminal(launcher, 'Bazzite Shortcuts — Full Uninstall' if mode=='uninstall' else 'Bazzite Shortcuts — Reset Components',track_completion=True)
+    return terminal(launcher, {'uninstall':'Uninstall Manager','complete':'Complete Cleanup','reset':'Reset Components'}[mode],track_completion=True)
 
 
 def wake_inventory():
@@ -2222,16 +2383,15 @@ def diagnose():
     if (BIN/'power-ssh').is_file():commands.append(('Power commands authorization',[str(BIN/'power-ssh'),'--check']))
     if (BIN/'controller-shortcuts-config').is_file():commands.append(('Controller configuration validation',[str(BIN/'controller-shortcuts-config'),'--check']))
     # Read-only host dependency scan; never layer packages from Diagnostics.
-    install_spec=BASE/'Bazzite-Toolkit/install-components.py'
     try:
-        spec=importlib.util.spec_from_file_location('bsm_deps',str(install_spec))
-        mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+        import host_dependencies
         installed=installed_components()
         checks=[]
-        for group,requires in mod.SYSTEM_COMMANDS.items():
+        for group,requires in host_dependencies.COMMANDS.items():
             if not installed.get(group):continue
             for command,package in requires.items():
-                checks.append(f'{group}: {command} -> {"AVAILABLE" if mod.command_available(command) else "MISSING ("+package+")"}')
+                available = shutil.which(command) or (command=='sshd' and Path('/usr/sbin/sshd').exists())
+                checks.append(f'{group}: {command} -> {"AVAILABLE" if available else "MISSING ("+package+")"}')
         for group, services in visible_services().items():
             checks.extend(f'{group}: {row["unit"]} ({row["scope"]}) → {row["state"]}' for row in services)
         summary='\n'.join(checks) if checks else 'No installed module dependencies to check'
@@ -2738,7 +2898,7 @@ def reference_pdf(doc):
             f'{cx+c:.2f} {cy-r:.2f} {cx+r:.2f} {cy-c:.2f} {cx+r:.2f} {cy:.2f} c '+('f' if filled else 'S')))
 
     # Use the exact 32x32 vectors exported to both browser interfaces.
-    # PDF uses the same controller symbols as the KDE and LAN Web previews.
+    # PDF uses the same controller symbols as the KDE and BSM Remote previews.
     glyph_catalog=controller_glyphs()
 
     def glyph(which,token,x,y):
@@ -2926,11 +3086,24 @@ class Handler(BaseHTTPRequestHandler):
                 token=parse_qs(path.query).get('token',[''])[0]
                 data=component_job_status(token)
             elif path.path=='/api/update/log':data=manager_update_status(self.server)
-            elif path.path=='/api/lan/info':data=lan_settings()
+            elif path.path=='/api/lan/wake':data=wake_on_lan.inventory(HOME)
             elif path.path=='/api/lan/remote':
                 import remote_access
-                data={**remote_access.public_settings(lan_ip=_detect_lan_ip()),
-                      'automaticSetup':remote_acme.status()}
+                import remote_desktop
+                report = connection_statuses()
+                data={**remote_access.public_settings(lan_ip=_detect_lan_ip()),**report,
+                      'automaticSetup':remote_acme.status(),
+                      'streaming':remote_desktop.status(diagnostics=True)}
+                if data['streaming']['installed']:
+                    data['streaming']['displays']=connected_displays().get('connected', [])
+                    audio=screen_audio_outputs()
+                    data['streaming']['audioAvailable']=audio['available']
+                    data['streaming']['audioOutputs']=len(audio['outputs'])
+            elif path.path=='/api/lan/remote/status':
+                data=connection_statuses()
+                if path.query == 'streaming=1':
+                    import remote_desktop
+                    data['streamingServices']=remote_desktop.service_status()
             elif path.path=='/api/lan/remote/setup':data=remote_setup_status()
             elif path.path=='/api/profile/export':
                 from urllib.parse import parse_qs
@@ -3007,24 +3180,44 @@ class Handler(BaseHTTPRequestHandler):
             data=json.loads(self.rfile.read(size).decode('utf-8'))
             if not isinstance(data,dict):raise ValueError('Invalid request data')
             path=urlparse(self.path).path
-            if path=='/api/lan/credentials':out=lan_save_credentials(data.get('username'),data.get('password'))
-            elif path in ('/api/lan/credentials/reset','/api/lan/toggle'):
-                with release_manager.installation_lock():
-                    out=lan_reset_credentials() if path.endswith('/reset') else toggle_lan(data.get('enabled'))
-            elif path=='/api/lan/remote':
+            if path=='/api/lan/remote':
                 import remote_access
                 operation=data.get('operation')
-                if operation in ('enable','disable'):
+                if operation=='enable':
                     with release_manager.installation_lock():
-                        change_remote_https(data, enabled=operation=='enable')
+                        change_remote_https(data, enabled=True)
                     out=remote_access.public_settings()
+                elif operation in ('disable-http','disable-https','disable-tailscale','connection-http','connection-https'):
+                    interface = data.get('interface','')
+                    if not isinstance(interface,str) or len(interface)>64:
+                        raise ValueError('Choose a valid local network interface.')
+                    if operation == 'disable-tailscale':
+                        out=terminal_action([sys.executable,str(Path(__file__).resolve()),
+                                             '--remote-connection',operation,'--network-interface',interface],
+                                            'Change BSM Remote connection',track_completion=True)
+                    else:
+                        select_remote_connection(operation,interface)
+                        out=remote_access.public_settings()
+                elif operation in ('connection-tailscale','reconfigure-tailscale'):
+                    require_connections_backend()
+                    out=terminal_action([sys.executable,str(Path(__file__).resolve()),'--setup-tailscale',*(['--reconfigure-tailscale'] if operation=='reconfigure-tailscale' else [])],
+                                        'Set up BSM Remote on Tailscale',track_completion=True)
+                elif operation=='certificate-support':
+                    require_connections_backend()
+                    out=terminal_action([sys.executable,str(CORE_INSTALLER),'--certificate-support'],
+                                        'Install BSM Remote certificate support',track_completion=True)
                 elif operation=='provision':
                     out=start_remote_setup(data)
                 elif operation=='invite':
+                    require_connections_backend()
                     with self.server.invite_lock:
                         if self.server.closing:
                             raise ValueError('The Manager is closing.')
-                        out=remote_access.invite(data,owner=self.server.secret)
+                        kind = data.get('connection')
+                        config = remote_access.connection(kind)
+                        if connection_statuses({kind:config})['status'].get(kind,{}).get('state') != 'Active':
+                            raise ValueError('Choose an active connection for pairing.')
+                        out=remote_access.invite(data,owner=self.server.secret,config=config)
                         self.server.created_invite=True
                 elif operation=='cancel-invite':
                     remote_access.cancel_invite(data.get('code'))
@@ -3032,7 +3225,22 @@ class Handler(BaseHTTPRequestHandler):
                 elif operation=='revoke':
                     remote_access.revoke(data.get('id'))
                     out=remote_access.public_settings()
+                elif operation=='streaming-permission':
+                    remote_access.streaming_permission(data.get('id'),data.get('enabled'))
+                    out={}
+                elif operation in ('desktop-configure','desktop-restart','desktop-stop'):
+                    import remote_desktop
+                    with release_manager.installation_lock():
+                        if operation=='desktop-stop':
+                            remote_desktop.stop_and_restore()
+                            out=remote_desktop.service_status()
+                        else:
+                            if operation=='desktop-restart':
+                                remote_desktop.stop()
+                            out=remote_desktop.configure(data.get('username',''),data.get('password',''),
+                                                         data.get('port',remote_desktop.SUNSHINE_PORT))
                 else: raise ValueError('Unknown BSM Remote operation')
+            elif path=='/api/lan/wake':out=lan_wake_change(data.get('id'),data.get('action'))
             elif path=='/api/profile/import':out=import_portable_profile(data.get('section'),data.get('document'))
             elif path=='/api/screens/save':out=save_screens(data['doc'], data.get('baseline'))
             elif path=='/api/screens/preview':out=screen_preview(data['name'],data.get('doc'))
@@ -3088,9 +3296,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.selected_removal_token=None
             elif path=='/api/install/preview':out=install_preview(data['components'],data['choice'])
             elif path=='/api/install/start':out=install_start(data['components'],data['choice'],data.get('confirmed'),data.get('preferredController'))
+            elif path=='/api/install/all':out=install_all(data.get('confirmed') is True)
             elif path=='/api/launcher/install':out=install_kde_launcher()
             elif path=='/api/launcher/refresh':out=release_manager.refresh_kde_menu()
-            elif path=='/api/decky/uninstall':out=remove_decky_plugin(data.get('confirmed'))
             elif path=='/api/update/self':out=start_self_update(self.server,data.get('confirmed'))
             elif path=='/api/update/start':out=start_release_update(self.server,data.get('token'),data.get('confirmed'))
             elif path=='/api/diagnose':out=diagnose()
@@ -3116,7 +3324,7 @@ class Handler(BaseHTTPRequestHandler):
                     remove_dependencies!=getattr(self.server,'reset_dependencies',False) or
                     time.monotonic()-getattr(self.server,'reset_created',0)>600):
                     raise ValueError('Start with a fresh preview for the selected cleanup mode')
-                required='UNINSTALL' if mode=='uninstall' else 'RESET'
+                required={'uninstall':'UNINSTALL','complete':'CLEANUP','reset':'RESET'}[mode]
                 if data.get('confirmation')!=required or data.get('confirmed') is not True:
                     raise ValueError('Type '+required+' and confirm irreversible cleanup')
                 self.server.reset_token=None
@@ -3127,11 +3335,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not webbrowser.open(remote_acme.AGREEMENT_URL,new=2):
                     raise ValueError('Could not open your browser. Copy the agreement link and open it there.')
                 out={}
+            elif path=='/api/lan/remote/tailnet-dns':
+                import remote_tailscale
+                if not webbrowser.open(remote_tailscale.CONSOLE,new=2):
+                    raise ValueError('Could not open your browser. Copy the Tailnet DNS settings link and open it there.')
+                out={}
             elif path=='/api/stop':
                 out={'message':'Manager shutting down.'}
             else:return self._json(404,{'error':'Unknown operation'})
             self._json(200,out)
-            if path in ('/api/reset/start','/api/stop'):
+            if path == '/api/stop':
                 self.server.stop_requested=True
                 threading.Thread(target=self.server.shutdown,daemon=True).start()
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, json.JSONDecodeError) as e:
@@ -3488,8 +3701,25 @@ if __name__=='__main__':
     ap.add_argument('--update',action='store_true',help='Update the installed KDE application and all installed components from this package')
     ap.add_argument('--port',type=int,default=0)
     ap.add_argument('--restart-fd',type=int,default=-1,help=argparse.SUPPRESS)
+    ap.add_argument('--setup-tailscale',action='store_true',help=argparse.SUPPRESS)
+    ap.add_argument('--reconfigure-tailscale',action='store_true',help=argparse.SUPPRESS)
+    ap.add_argument('--migrate-tailscale',action='store_true',help=argparse.SUPPRESS)
+    ap.add_argument('--remote-connection',choices=['disable-http','disable-https','disable-tailscale','connection-http','connection-https'],help=argparse.SUPPRESS)
+    ap.add_argument('--network-interface',default='',help=argparse.SUPPRESS)
     args=ap.parse_args()
-    if args.set_preferred_controller:
+    if args.setup_tailscale or args.migrate_tailscale:
+        try:
+            configure_tailscale(migrate=args.migrate_tailscale,reconfigure=args.reconfigure_tailscale)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(str(error),file=sys.stderr)
+            raise SystemExit(1)
+    elif args.remote_connection:
+        try:
+            select_remote_connection(args.remote_connection,args.network_interface,interactive=True)
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            print(str(error),file=sys.stderr)
+            raise SystemExit(1)
+    elif args.set_preferred_controller:
         set_preferred_controller(args.set_preferred_controller)
     elif args.update:
         source=os.environ.get('BSM_SOURCE_PYZ','')

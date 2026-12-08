@@ -1520,16 +1520,29 @@ def privileged_usb_command(key, action):
             '--usb', key, action]
 
 
-def cleanup(home, *, host=None):
+def cleanup(home, *, host=None, continue_on_error=False):
     host = host or Host()
+    errors = []
     for key in bt_records(home):
         try:
-            print(change_bluetooth(host, home, key, 'restore'), flush=True)
-        except PermissionNeeded:
-            print(change_bluetooth(host, home, key, 'restore', elevated=True), flush=True)
+            try:
+                print(change_bluetooth(host, home, key, 'restore'), flush=True)
+            except PermissionNeeded:
+                print(change_bluetooth(host, home, key, 'restore', elevated=True), flush=True)
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            if not continue_on_error:
+                raise
+            errors.append(str(error))
     owned = [key for key, value in usb_records(host).items() if value['owner'] == os.getuid()]
     for key in owned:
-        subprocess.run(privileged_usb_command(key, 'restore'), check=True)
+        try:
+            subprocess.run(privileged_usb_command(key, 'restore'), check=True)
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            if not continue_on_error:
+                raise
+            errors.append(str(error))
+    if errors:
+        raise ValueError('\n'.join(dict.fromkeys(errors)))
 
 
 def main():

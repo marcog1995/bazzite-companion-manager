@@ -19,7 +19,7 @@ from install_selected import component_transaction
 HOME=Path.home()
 CONF=HOME/'.config/bazzite-shortcuts-manager'
 APP=HOME/'.local/share/bazzite-shortcuts-manager'
-ALLOWED={'ssh','clipboard','audio','displays','session','steam','power','system','lan-web','bsm-remote','keyboard','display-manager','decky','controller-runtime'}
+ALLOWED={'ssh','clipboard','audio','displays','session','steam','power','system','bsm-remote','remote-desktop','keyboard','display-manager','decky','controller-runtime'}
 
 
 def installed_components():
@@ -34,8 +34,8 @@ def installed_components():
     # modules manually. Never reactivate LAN, Decky or hotkey readers solely
     # because their old manifest entries remain.
     observed_optional = {
-        'lan-web': release.lan_web_installed(HOME),
         'bsm-remote': (APP/'remote-app/index.html').is_file(),
+        'remote-desktop': (CONF/'remote-desktop/settings.json').is_file(),
         'keyboard': any((Path('/etc/systemd/system')/unit).is_file()
                         for unit in release.KEYBOARD_UNITS),
         'decky': False,
@@ -50,8 +50,8 @@ def installed_components():
     }
     for c,name in scripts.items():
         if (APP/'bin'/name).is_file():selection.add(c)
-    if observed_optional['lan-web']:selection.add('lan-web')
-    if observed_optional['bsm-remote']:selection.add('bsm-remote')
+    if observed_optional['bsm-remote'] or release.lan_web_installed(HOME):selection.add('bsm-remote')
+    if observed_optional['remote-desktop']:selection.add('remote-desktop')
     if observed_optional['keyboard']:selection.add('keyboard')
     controller=(APP/'bin/steam_hid.py').is_file() and (APP/'bin/bazzite-controller-gamepads.py').is_file()
     controller|=(HOME/'.config/systemd/user/bazzite-controller-steam.service').is_file()
@@ -90,13 +90,26 @@ def preview(path,mode):
     parts=installed_components()
     return {'version':info['version'],'currentVersion':current,'scope':'manager',
             'fullUpdate':True,'components':parts,'kind':info.get('kind','zip'),'sha256':info['sha256'],
-            'description':'Complete Manager update: update the permanent KDE app and every installed component, including installed Decky and LAN Web.'}
+            'description':'Complete Manager update: update the permanent KDE app, BSM Remote and the installed components.'}
 
 
 def apply(package,mode):
     if os.geteuid()==0:raise ValueError('Launch the update as your desktop user, not root')
     with release.installation_lock():
-        return apply_locked(package,mode)
+        result = apply_locked(package,mode)
+    settings = CONF/'remote-settings.json'
+    manager = APP/'backend/manager.py'
+    if result == 0 and settings.is_file() and manager.is_file() and not settings.is_symlink() and not manager.is_symlink():
+        try:
+            config = json.loads(settings.read_text(encoding='utf-8'))
+            entries = config.get('connections',{})
+            tail = entries.get('tailscale',{}) if isinstance(entries,dict) else {}
+            if tail.get('enabled') and tail.get('tlsProvider') == 'tailscale':
+                print('Migrating the previous Tailscale listener to Serve…',flush=True)
+                subprocess.run([sys.executable,str(manager),'--migrate-tailscale'],check=True)
+        except (OSError,ValueError,TypeError,AttributeError,subprocess.CalledProcessError):
+            print('Tailscale Serve migration needs attention. Review the saved connection in BSM Remote.',flush=True)
+    return result
 
 
 def apply_locked(package,mode):

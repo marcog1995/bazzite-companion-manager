@@ -125,7 +125,7 @@ if ! in_no_new_privs && sudo_nopasswd_for_verb "$verb"; then
 fi
 
 # 2. Passwordless systemd-logind path (works in active Desktop/Game Mode sessions,
-#    including inside NoNewPrivileges=yes user services like LAN Web and controllers).
+#    including inside NoNewPrivileges=yes user services like BSM Remote and controllers).
 err_msg=""
 if err_msg="$(/usr/bin/systemctl --no-ask-password --no-block "$verb" 2>&1)"; then
   exit 0

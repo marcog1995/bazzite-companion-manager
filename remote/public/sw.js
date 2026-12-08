@@ -3,7 +3,8 @@ const scope = new URL(self.registration.scope);
 const prefix = 'bsm-remote:' + scope.pathname + ':';
 const cacheName = prefix + VERSION;
 const assets = [
-  'index.html', 'styles.css', 'app.js', 'model.js', 'storage.js', 'ui.js', 'pdf.js', 'scanner.js', 'display-layout.js',
+  'index.html', 'styles.css', 'app.js', 'model.js', 'storage.js', 'ui.js', 'pdf.js', 'scanner.js', 'qr-worker.js',
+  'display-layout.js', 'desktop-viewer.js', 'desktop-keyboard.js', 'desktop-audio.js',
   'vendor/jsQR-1.4.0.js', 'vendor/jsQR-LICENSE.txt',
   'guide.txt', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon.png',
 ];

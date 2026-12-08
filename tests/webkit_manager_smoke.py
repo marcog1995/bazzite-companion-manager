@@ -12,14 +12,42 @@ FIXTURE = """
 <script>
 const requests = [];
 const wakeRequests = [];
+let cleanupRequest;
 let wakeGameMode = true;
 let wakeTest = null;
 let delayInvitation = false;
 let failHostnamePreview = false;
+const remoteStates = {
+  http:{enabled:true,configured:true,state:'Active',interface:'fixture',address:'http://192.168.10.2:8765/'},
+  https:{enabled:true,configured:true,state:'Active',address:'https://fixture.duckdns.org:8766/'},
+  tailscale:{enabled:false,configured:false,state:'Not Configured'},
+};
+let desktopConfigured = false;
+let managedSunshineRunning = true;
+let desktopFailure = false;
+let desktopAccess = false;
+let finishDesktopCheck;
 const managerFetch = window.fetch.bind(window);
 window.fetch = async (path, opts = {}) => {
   const operation = JSON.parse(opts.body || '{}').operation;
   requests.push(operation || path);
+  if (path === '/api/reset/preview') return Response.json({output:'Fixture uninstall preview',resetToken:'fixture-preview'});
+  if (path === '/api/reset/start') {
+    cleanupRequest = JSON.parse(opts.body);
+    return Response.json({message:'Cleanup started.',jobToken:'fixture-job'});
+  }
+  if (operation === 'connection-tailscale' || operation === 'reconfigure-tailscale')
+    return Response.json({jobToken:'tailnet-job'});
+  if (path === '/api/install/job?token=tailnet-job')
+    return Response.json({finished:true,success:false,exitCode:1,
+      output:'Tailscale HTTPS approval was not detected.'});
+  if (path === '/api/install/job?token=fixture-job')
+    return Response.json({finished:true,success:true,output:'FULL UNINSTALL COMPLETE'});
+  if (path === '/api/lan/wake') {
+    if (opts.body) return Response.json({message:'Ethernet wake setting saved.'});
+    return Response.json({adapters:[{id:'profile-fixture',interface:'Ethernet fixture',
+      mac:'02:00:00:00:00:01',state:'System default',canEnable:true}],diagnostics:[]});
+  }
   if (path === '/api/controller/wake') return Response.json({
     sessionSwitch:{enabled:true,available:true,canTest:true},
     sleep:{states:['mem'],modes:['deep'],active:'deep'},diagnostics:[],packages:[],
@@ -38,7 +66,7 @@ window.fetch = async (path, opts = {}) => {
   }
   if (path === '/api/state') return Response.json({
     installed:{core:true,controllers:true}, components:{'bsm-remote':true},
-    application:{installed:true}, interfaces:{'lan-web':'Disabled','bsm-remote':'Running'},
+    application:{installed:true}, interfaces:{'bsm-remote':'Running'},
     services:{managed:[],dependencies:[]}, dependencies:{}});
   if (path === '/api/lan/remote/hostname') {
     if (failHostnamePreview) return Response.json({}, {status:500});
@@ -48,9 +76,33 @@ window.fetch = async (path, opts = {}) => {
     if (delayInvitation) await new Promise(resolve => setTimeout(resolve,300));
     return Response.json({code:'a'.repeat(43), link:'https://fixture.example.test/#pair=fixture', qr:[[1]]});
   }
+  const streaming = {installed:true,managed:true,configured:desktopConfigured,
+    available:desktopConfigured,session:'wayland',sunshinePort:47989,
+    canStop:managedSunshineRunning,bridgeActive:false,managedSunshineActive:managedSunshineRunning};
+  if (operation === 'desktop-stop') {
+    managedSunshineRunning = false;
+    return Response.json({bridgeActive:false,managedSunshineActive:false,canStop:false});
+  }
+  if (operation === 'desktop-configure') {
+    await new Promise(resolve => {finishDesktopCheck = resolve;});
+    if (desktopFailure) return Response.json({error:'Sunshine screen capture was denied.'}, {status:400});
+    desktopConfigured = true;
+    return Response.json({...streaming,configured:true,available:true});
+  }
+  if (operation === 'streaming-permission') {
+    desktopAccess = JSON.parse(opts.body).enabled;
+    return Response.json({});
+  }
+  if (path.startsWith('/api/lan/remote/status')) return Response.json({installed:true,status:remoteStates,backend:'active'});
   if (path === '/api/lan/remote') return Response.json({
-    config:{enabled:true,endpoint:'https://fixture.duckdns.org:8766',app:'https://fixture.duckdns.org:8766/'},
-    installed:true,qrAvailable:true, devices:[],automaticSetup:{providers:{duckdns:'DuckDNS',desec:'deSEC',cloudflare:'Cloudflare',digitalocean:'DigitalOcean'},
+    connections:{http:{interface:'fixture'}},status:remoteStates,backend:'active',
+    httpsConfig:{endpoint:'https://fixture.duckdns.org:8766',app:'https://fixture.duckdns.org:8766/'},
+    networks:[{interface:'fixture',address:'192.168.10.2'}],service:'Running',
+    installed:true,qrAvailable:true,streaming,
+    tailscale:{running:true,magicDNS:true,certificates:false,message:'Approve HTTPS for the tailnet.'},
+    devices:[{id:'http-phone',name:'Paired phone',realm:'http',
+      scopes:desktopAccess?['configuration','streaming']:['configuration']}],
+    automaticSetup:{providers:{duckdns:'DuckDNS',desec:'deSEC',cloudflare:'Cloudflare',digitalocean:'DigitalOcean'},
       domains:{duckdns:{suffixes:['duckdns.org'],custom:false},desec:{suffixes:['dedyn.io'],custom:true},
         cloudflare:{suffixes:[],custom:true},digitalocean:{suffixes:[],custom:true}},available:true}});
   return Response.json({});
@@ -59,13 +111,13 @@ window.fetch = async (path, opts = {}) => {
 """
 
 
-def exercise(html, origin, width, lan):
+def exercise(html, origin, width):
     session = WebKit.NetworkSession.new_ephemeral()
     view = WebKit.WebView(network_session=session)
     window = Gtk.Window(default_width=width, default_height=760)
     window.set_child(view)
     window.present()
-    view.load_html(html.replace('__SESSION_TOKEN__','lan' if lan else 'fixture')
+    view.load_html(html.replace('__SESSION_TOKEN__','fixture')
                    .replace('__CONTROLLER_GLYPHS__','{}').replace('<head>','<head>'+FIXTURE,1),
                    origin)
 
@@ -83,87 +135,160 @@ def exercise(html, origin, width, lan):
         return result[0]
 
     wait_for(lambda: not view.is_loading())
-    wait_for(lambda: run("return document.querySelector('#overviewRemoteStatus')?.textContent") == 'Running')
-    assert run("return document.querySelector('#overviewLanStatus').textContent") == 'Disabled'
-    if lan:
-        assert run("return document.body.classList.contains('lan-mode')") == 'true'
-        viewport, scroll_width = map(int, run("return [innerWidth,document.documentElement.scrollWidth].join(',')").split(','))
-        assert viewport == scroll_width, (viewport, scroll_width)
-        assert viewport >= 900 if width > 800 else 350 <= viewport <= 480, viewport
-        assert run('return !!document.querySelector(\'[data-tab="overview"]\').getClientRects().length') == 'true'
-    else:
-        open_remote = "document.querySelector('[data-tab=bsm-remote]').click();return true;"
-        leave = "document.querySelector('[data-tab=overview]').click();return true;"
-        run(open_remote)
-        wait_for(lambda: run("return document.querySelector('#remoteInvite').disabled") == 'false')
-        assert run("return document.querySelector('#remoteAutomatic').open") == 'true'
-        assert run("return document.querySelector('#remoteDnsName').value") == 'fixture'
-        wait_for(lambda: run("return document.querySelector('#remoteGeneratedUrl').textContent") == 'https://fixture.duckdns.org:8766')
-        assert run("return document.querySelector('#remoteProvision').disabled") == 'true'
-        run("document.querySelector('#remoteAgreement').click();document.querySelector('#remoteAgreementLink').click();return true;")
-        assert run("return document.querySelector('#remoteProvision').disabled") == 'false'
-        assert run("return requests.includes('/api/lan/remote/agreement')") == 'true'
-        run("""
-          const provider = document.querySelector('#remoteProvider');
-          const domain = document.querySelector('#remoteDnsName');
-          provider.value = 'desec';
-          provider.dispatchEvent(new Event('change'));
-          domain.value = 'fixture';
-          domain.dispatchEvent(new Event('input'));
-          return true;
-        """)
-        wait_for(lambda: run("return document.querySelector('#remoteGeneratedUrl').textContent") == 'https://fixture.dedyn.io:8766')
-        assert run("return document.querySelector('#remoteSuffixField').hidden") == 'false'
-        run("""
-          const domain = document.querySelector('#remoteDnsName');
-          domain.value = 'https://Staging.Example.NET:443/';
-          domain.dispatchEvent(new Event('input'));
-          return true;
-        """)
-        wait_for(lambda: run("return document.querySelector('#remoteGeneratedUrl').textContent") == 'https://staging.example.net:8766')
-        assert run("return document.querySelector('#remoteSuffix').value") == ''
-        run("""
-          failHostnamePreview = true;
-          document.querySelector('#remoteDnsName').dispatchEvent(new Event('input'));
-          return true;
-        """)
-        wait_for(lambda: run("return document.querySelector('#remoteDnsPreviewError').hidden") == 'false')
-        assert run("return document.querySelector('#remoteProvision').disabled") == 'true'
-        run("""
-          failHostnamePreview = false;
-          document.querySelector('#remoteDnsName').dispatchEvent(new Event('input'));
-          return true;
-        """)
-        wait_for(lambda: run("return document.querySelector('#remoteGeneratedUrl').textContent") == 'https://staging.example.net:8766')
-        assert run("return document.querySelector('#remoteDnsPreviewError').hidden") == 'true'
-        run("document.querySelector('#remoteAdvanced').open=true;document.querySelector('#remoteInvite').click();return true;")
-        wait_for(lambda: run("return document.querySelector('#remoteCode').value.length") == '43')
-        assert run("return document.querySelector('#remoteQr').hidden") == 'false'
-        run('window.confirm=()=>true;' + leave)
-        assert run("return document.querySelector('#remoteCode').value.length") == '0'
-        assert run("return document.querySelector('#remoteQr').hidden") == 'true'
-        assert run("return document.querySelector('#remoteAdvanced').open") == 'false'
-        assert run("return requests.filter(item=>item==='cancel-invite').length") == '1'
-        run(open_remote)
-        assert run("return document.querySelector('#remoteAutomatic').open && !document.querySelector('#remoteAgreement').checked") == 'true'
-        run("delayInvitation=true;document.querySelector('#remoteInvite').click();return true;")
-        run(leave)
-        wait_for(lambda: run("return requests.filter(item=>item==='cancel-invite').length") == '2')
-        assert run("return document.querySelector('#remoteCode').value.length") == '0'
-        run("""
-          document.querySelector('[data-tab=controllers]').click();
-          document.querySelector('#controllerWake').open = true;
-          return true;
-        """)
-        wait_for(lambda: 'Via USB hub' in run("return document.querySelector('#wakeDevices').textContent"))
-        run("document.querySelector('[data-wake-session]').click();return true;")
-        wait_for(lambda: run("return wakeRequests.length === 1 && !document.querySelector('[data-wake-session]').checked") == 'true')
-        assert run("return wakeRequests[0].id === 'usb-fixture' && wakeRequests[0].enabled === false") == 'true'
-        run("document.querySelector('[data-wake-test]').click();return true;")
-        wait_for(lambda: 'Test ready' in run("return document.querySelector('#wakeDevices').textContent"))
-        assert run("return wakeRequests[1].action") == 'test'
-        run("wakeTest='verified';document.querySelector('#wakeRefresh').click();return true;")
-        wait_for(lambda: 'Game Mode confirmed' in run("return document.querySelector('#wakeDevices').textContent"))
+    wait_for(lambda: run("return document.querySelector('#overviewRemoteStatus')?.textContent") == 'Backend · active')
+    assert run("return !document.querySelector('#overviewLanStatus')") == 'true'
+    assert run("return !!document.querySelector('#installAll') && !document.querySelector('#uninstallDecky')") == 'true'
+    wait_for(lambda: 'Local HTTP · Active' in run(
+        "return document.querySelector('#overviewRemoteConnections').textContent"))
+    assert run("return document.querySelectorAll('#overviewRemoteConnections .chip').length") == '3'
+    assert run("return !document.querySelector('#installRemoteConnections') && !document.querySelector('#overview [data-goto=screens]')") == 'true'
+    open_remote = "document.querySelector('[data-tab=bsm-remote]').click();return true;"
+    leave = "document.querySelector('[data-tab=overview]').click();return true;"
+    run(open_remote)
+    wait_for(lambda: run("return document.querySelector('#remoteInvite').disabled") == 'false')
+    wait_for(lambda: run("return document.querySelector('#lanWakeAdapters code')?.textContent") == '02:00:00:00:00:01')
+    run("document.querySelector('[data-lan-wake-action=enable]').click();return true;")
+    wait_for(lambda: 'Ethernet wake setting saved' in run("return document.querySelector('#lanWakeMessage').textContent"))
+
+    run("""
+      document.querySelector('[data-connection-action=connection-tailscale]').click();
+      return true;
+    """)
+    wait_for(lambda: run("return document.querySelector('#remoteConnectionError').textContent") ==
+             'Tailscale HTTPS approval was not detected.')
+    assert run("return document.querySelector('[data-connection-action=connection-https]').disabled") == 'true'
+    assert run("return document.querySelector('[data-connection-action=connection-http]').disabled") == 'true'
+    assert run("return document.querySelector('#remotePairConnection').options.length") == '2'
+    assert run("return document.querySelector('[data-connection-action=disable-https]').disabled") == 'false'
+    run("""
+      remoteStates.https.state='Unavailable';
+      await refreshConnectionStatus();
+      return true;
+    """)
+    assert run("return document.querySelector('#remotePairConnection').options.length") == '1'
+    assert run("return document.querySelector('[data-connection-action=connection-https]').disabled") == 'false'
+    run("remoteStates.https.state='Active';await refreshConnectionStatus();return true;")
+    assert run("return document.querySelector('#remotePairConnection').options.length") == '2'
+    assert run("return !document.querySelector('#remoteTailnetDns').hidden") == 'true'
+    run("document.querySelector('#remoteTailnetDns').click();return true;")
+    assert run("return requests.includes('/api/lan/remote/tailnet-dns')") == 'true'
+
+    run("document.querySelector('#remoteDesktopStop').click();return true;")
+    wait_for(lambda: run("return document.querySelector('#remoteDesktopStop').disabled") == 'true')
+    assert run("return requests.includes('desktop-stop')") == 'true'
+    assert run("return document.querySelector('#operationResult').parentElement.tagName") == 'MAIN'
+    assert run("return document.querySelector('#bsm-remote').classList.contains('visible')") == 'true'
+
+    run("""
+      await refreshRemote();
+      desktopFailure=true;
+      document.querySelector('#remoteDesktopConfig').open=true;
+      document.querySelector('#remoteDesktopSetup').click();
+      return true;
+    """)
+    assert run("return document.querySelector('#remoteDesktopSetup').textContent") == 'Configuring…'
+    assert run("return document.querySelector('#remoteDesktopSetup').disabled") == 'true'
+    assert run("return requests.filter(item=>item==='desktop-configure').length") == '1'
+    run("finishDesktopCheck();return true;")
+    wait_for(lambda: run("return document.querySelector('#remoteDesktopStatus').textContent") == 'Sunshine screen capture was denied.')
+    assert run("return !document.querySelector('#remoteDesktopSetup').disabled") == 'true'
+    assert run("return !document.querySelector('#remotePairDevice').open") == 'true'
+    run("desktopFailure=false;document.querySelector('#remoteDesktopSetup').click();finishDesktopCheck();return true;")
+    wait_for(lambda: 'enable Desktop access for your paired device' in run(
+        "return document.querySelector('#remoteDesktopStatus').textContent"))
+    assert run("return document.querySelector('#remotePairDevice').open") == 'true'
+    assert run("return document.querySelector('#remoteQr').hidden && !document.querySelector('#remoteCode').value && !document.querySelector('#remoteLink').value && document.querySelector('#remoteCopyLink').disabled") == 'true'
+    assert run("return document.querySelector('#toast').textContent") == 'Sunshine pairing verified.'
+    assert run("return document.querySelector('#remoteDevices input').checked") == 'false'
+    run("window.confirm=()=>true;document.querySelector('#remoteDevices input').click();return true;")
+    wait_for(lambda: 'open Remote Desktop and select Start Streaming' in run(
+        "return document.querySelector('#remoteDesktopStatus').textContent"))
+    run("document.querySelector('#remoteConfigureHttps').click();return true;")
+    assert run("return document.querySelector('#remoteAutomatic').open") == 'true'
+    assert run("return document.querySelector('#remoteDnsName').value") == 'fixture'
+    wait_for(lambda: run("return document.querySelector('#remoteGeneratedUrl').textContent") == 'https://fixture.duckdns.org:8766')
+    assert run("return document.querySelector('#remoteProvision').disabled") == 'true'
+    run("document.querySelector('#remoteAgreement').click();document.querySelector('#remoteAgreementLink').click();return true;")
+    assert run("return document.querySelector('#remoteProvision').disabled") == 'false'
+    assert run("return requests.includes('/api/lan/remote/agreement')") == 'true'
+    run("""
+      const provider = document.querySelector('#remoteProvider');
+      const domain = document.querySelector('#remoteDnsName');
+      provider.value = 'desec';
+      provider.dispatchEvent(new Event('change'));
+      domain.value = 'fixture';
+      domain.dispatchEvent(new Event('input'));
+      return true;
+    """)
+    wait_for(lambda: run("return document.querySelector('#remoteGeneratedUrl').textContent") == 'https://fixture.dedyn.io:8766')
+    assert run("return document.querySelector('#remoteSuffixField').hidden") == 'false'
+    run("""
+      const domain = document.querySelector('#remoteDnsName');
+      domain.value = 'https://Staging.Example.NET:443/';
+      domain.dispatchEvent(new Event('input'));
+      return true;
+    """)
+    wait_for(lambda: run("return document.querySelector('#remoteGeneratedUrl').textContent") == 'https://staging.example.net:8766')
+    assert run("return document.querySelector('#remoteSuffix').value") == ''
+    run("""
+      failHostnamePreview = true;
+      document.querySelector('#remoteDnsName').dispatchEvent(new Event('input'));
+      return true;
+    """)
+    wait_for(lambda: run("return document.querySelector('#remoteDnsPreviewError').hidden") == 'false')
+    assert run("return document.querySelector('#remoteProvision').disabled") == 'true'
+    run("""
+      failHostnamePreview = false;
+      document.querySelector('#remoteDnsName').dispatchEvent(new Event('input'));
+      return true;
+    """)
+    wait_for(lambda: run("return document.querySelector('#remoteGeneratedUrl').textContent") == 'https://staging.example.net:8766')
+    assert run("return document.querySelector('#remoteDnsPreviewError').hidden") == 'true'
+    run("document.querySelector('#remoteAdvanced').open=true;document.querySelector('#remoteInvite').click();return true;")
+    wait_for(lambda: run("return document.querySelector('#remoteCode').value.length") == '43')
+    assert run("return document.querySelector('#remoteQr').hidden") == 'false'
+    assert run("const qr=document.querySelector('#remoteQr');return qr.getContext('2d').getImageData(25,25,1,1).data[0]") == '0'
+    run('window.confirm=()=>true;' + leave)
+    assert run("return document.querySelector('#remoteCode').value.length") == '0'
+    assert run("return document.querySelector('#remoteQr').hidden") == 'true'
+    assert run("return document.querySelector('#remoteAdvanced').open") == 'false'
+    assert run("return requests.filter(item=>item==='cancel-invite').length") == '1'
+    run(open_remote)
+    assert run("return document.querySelector('#remoteAutomatic').open === false && !document.querySelector('#remoteAgreement').checked") == 'true'
+    run("delayInvitation=true;document.querySelector('#remoteInvite').click();return true;")
+    run(leave)
+    wait_for(lambda: run("return requests.filter(item=>item==='cancel-invite').length") == '2')
+    assert run("return document.querySelector('#remoteCode').value.length") == '0'
+    run("""
+      document.querySelector('[data-tab=controllers]').click();
+      document.querySelector('#controllerWake').open = true;
+      return true;
+    """)
+    wait_for(lambda: 'Via USB hub' in run("return document.querySelector('#wakeDevices').textContent"))
+    run("document.querySelector('[data-wake-session]').click();return true;")
+    wait_for(lambda: run("return wakeRequests.length === 1 && !document.querySelector('[data-wake-session]').checked") == 'true')
+    assert run("return wakeRequests[0].id === 'usb-fixture' && wakeRequests[0].enabled === false") == 'true'
+    run("document.querySelector('[data-wake-test]').click();return true;")
+    wait_for(lambda: 'Test ready' in run("return document.querySelector('#wakeDevices').textContent"))
+    assert run("return wakeRequests[1].action") == 'test'
+    run("wakeTest='verified';document.querySelector('#wakeRefresh').click();return true;")
+    wait_for(lambda: 'Game Mode confirmed' in run("return document.querySelector('#wakeDevices').textContent"))
+    run("""
+      document.querySelector('#overviewReset').click();
+      document.querySelector('#completeCleanupPreview').click();
+      return true;
+    """)
+    wait_for(lambda: run("return !document.querySelector('#resetConfirmArea').hidden") == 'true')
+    run("""
+      const word = document.querySelector('#resetWord');
+      word.value = 'CLEANUP';
+      word.dispatchEvent(new Event('input'));
+      document.querySelector('#resetCheck').click();
+      document.querySelector('#resetNow').click();
+      return true;
+    """)
+    wait_for(lambda: run("return cleanupRequest?.confirmed && cleanupRequest.removeDependencies") == 'true')
+    wait_for(lambda: run("return document.querySelector('#operationLog').textContent") == 'FULL UNINSTALL COMPLETE')
     window.destroy()
 
 
@@ -197,10 +322,8 @@ if __name__ == '__main__':
             worker = Thread(target=server.serve_forever,kwargs={'poll_interval':.05},daemon=True)
             worker.start()
             try:
-                exercise(html,origin,1180,False)
-                exercise(html,origin,1180,True)
-                exercise(html,origin,390,True)
+                exercise(html,origin,1180)
             finally:
                 server.shutdown()
                 worker.join()
-    print('WebKitGTK verified per-controller wake controls, DNS completion, invitation lifecycle and the shared LAN layout.')
+    print('WebKitGTK verified controller wake, desktop pairing, DNS completion, invitations and full uninstall feedback.')

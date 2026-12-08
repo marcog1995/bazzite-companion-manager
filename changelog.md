@@ -1,5 +1,103 @@
 # Release notes
 
+## 1.9.0 — Experimental integration
+
+- Show live connection status in Overview, use one operation log and add verified Tailscale reconfiguration.
+- Preserve settings on ordinary uninstall. Add Complete Cleanup for Manager data, certificates and owned external changes.
+- Keep Local HTTP pairing through external QR links. Improve the HTTPS scanner flow and reuse valid Local HTTPS certificates.
+- Add Move View and a responsive Statistics overlay. Refine the movable Tools tab.
+- Customize Quick Access, search authorized actions and show read-only Ethernet wake information in BSM Remote.
+- Detect the initial physical controller in Decky while preserving Preferred Controller and saved mappings.
+
+## 1.8.0 — Experimental integration
+
+- Manage Local HTTP, Local HTTPS and Tailscale HTTPS independently from Connection Status.
+- Use Tailscale Serve for trusted HTTPS and keep the streaming media on the direct WebRTC path.
+- Choose the active address when creating a pairing invitation. Preserve installed connections and their compatible device authorizations during the update.
+
+## 1.7.2 — Experimental integration
+
+- Fix complete Manager updates when BSM Remote is installed. Preserve the device registry and active invitation in the private rollback snapshot.
+
+## 1.7.1 — Experimental integration
+
+- Recover the Remote listener when the LAN address is temporarily unavailable at startup.
+- Open the official Tailscale HTTPS consent flow during setup and continue after approval. Keep the specific result and next step in the BSM Remote panel.
+
+## 1.7.0 — Experimental integration
+
+- Combine the experimental connection and Ethernet wake work by AlbiB97 with the 1.6.8 Manager and Remote Desktop Streaming.
+- Add native Tailscale HTTPS certificate provisioning and renewal for new setups. Existing BSM Serve addresses retain their connection and device authorization.
+- Diagnose mismatches between public and local DNS. Keep private IPv4 publishing, LAN address updates and automatic certificate renewal through the selected provider.
+- Add the Ethernet MAC and Wake-on-LAN controls to the desktop Manager. Restore the earlier settings during removal or reset.
+- Keep the token-only BSM Remote interface, QR photo scanner, streaming permission and automatic display recovery. The legacy experimental HTTP origin keeps its port when upgraded on the same address.
+
+## 1.6.8
+
+- Fix standalone full and selective uninstall with Remote Desktop installed. Show the final cleanup result in the Manager.
+- Continue independent cleanup when a device, service or host dependency needs attention. Retain the records needed to retry.
+- Remove Manager-installed host dependencies and recorded external service changes on request.
+
+## 1.6.7
+
+- Open Tools from a small tab. Hold and drag it to any edge and keep its position on the client.
+- Release managed capture before restoring a temporary display layout. Verify the full result with stable KScreen reads and preserve the original snapshot when an output or mode is unavailable.
+- Serialize display changes and hold new streaming leases while earlier display recovery is pending.
+
+## 1.6.6
+
+- Prepare audio during Start Streaming, check WebRTC audio and playback progress, and retry stalled playback in the same stream.
+- Keep the streaming geometry stable under the native keyboard and update it on rotation. Reveal Tools from the right edge, top-right corner or keyboard shortcut.
+- Open Remote Desktop from Quick Access on authorized devices. Keep Sunshine's virtual sinks out of normal output selection and cycling.
+- Open the native QR photo picker on supported HTTP mobile browsers. Decode full images and enlarged regions locally with a shared QR worker, and distinguish scan errors from expired invitations.
+
+## 1.6.5
+
+- Open the device keyboard directly from the streaming Tools menu and send text, corrections and paste in real time. Fit the viewer above the keyboard when the browser resizes the viewport.
+- Set stream quality before starting and remember it per client. Keep quality adjustable from the same Tools menu during playback.
+- Show Switch Display only when Current Configuration or Display Profile has at least two active Sunshine capture targets. Refresh the list when the host display configuration changes.
+
+## 1.6.4
+
+- Start streaming in native fullscreen or Immersive Mode and combine BSM and Moonlight controls in one Tools menu.
+- Add Adaptive Streaming, Current Configuration and saved Display Profile modes with a per-client preference.
+- Restore temporary KDE layouts from a PC-side recovery journal after a stream ends. Keep the same viewing lease when changing display or quality.
+
+## 1.6.3
+
+- Expand the remote desktop viewer to the available viewport and add native fullscreen with an immersive fallback.
+- Start managed KDE capture on the primary display and reconnect automatically when switching displays or quality. Preserve the capture aspect ratio.
+- Separate remote text entry from physical key events and send literal UTF-8 through the existing Clipboard component.
+
+## 1.6.2
+
+- Show progress, confirmation and errors when pairing Sunshine in the Manager.
+- Open device permissions after configuring streaming when no paired device has desktop access.
+
+## 1.6.1
+
+- Restore in-app QR pairing with live camera access on HTTPS and on-device QR photo or image decoding on HTTP.
+- Pair Sunshine before enabling BSM Remote and allow approved devices to stream over WebRTC on trusted HTTP LANs with compatible browsers.
+- Handle signed-out Tailscale nodes, null CLI fields, missing MagicDNS or HTTPS Certificates, and ambiguous Serve configuration.
+
+## 1.6.0
+
+- Make BSM Remote the single browser interface and migrate earlier web installations and compatible paired devices.
+- Add Local HTTP, Local HTTPS and private Tailscale HTTPS connection modes, including provider-managed private IPv4 DNS records.
+- Adapt navigation and the display editor for larger screens. Add Manager tools for aliases, individual profiles and host diagnostics.
+- Add Install All for compatible missing components and use selective removal for the Decky plugin.
+
+## 1.5.1
+
+- Show live certificate setup progress and report DNS provider, propagation and Let's Encrypt failures separately.
+- Limit individual ACME HTTPS requests and recover certificate status reporting after temporary connection failures.
+
+## 1.5.0
+
+- Add the optional Remote Desktop Streaming component and the authenticated in-app WebRTC viewer.
+- Pair Sunshine through the Manager, grant desktop access per device and stop streams when the app disconnects or changes sessions.
+- Document display capture, Game Mode prerequisites and the remaining browser and hardware verification.
+
 ## 1.4.5
 
 - Detect wakes from wireless USB receivers such as the GameSir Nova Lite by matching a hub wake event with a gamepad reappearing on the same USB port.

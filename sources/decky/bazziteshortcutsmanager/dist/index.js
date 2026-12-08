@@ -83,13 +83,12 @@ function validate(data) {
   return '';
 }
 let draft = null;
-let lastController = null;
 function EditorPage(props) {
   // The picker is a real Steam navigation entry. B/Circle returns to the
   // previous editor route instead of closing the entire plugin.
   const pickerRoute = Boolean(props?.location?.pathname?.includes(PICKER_ROUTE) ||
     window.location?.pathname?.includes(PICKER_ROUTE));
-  const [which, setWhich] = useState(() => editorCache?.which || draft?.which || lastController || 'steam');
+  const [which, setWhich] = useState(() => editorCache?.which || draft?.which || 'steam');
   const [data, setData] = useState(() => editorCache?.data ? copy(editorCache.data) : draft?.data ? copy(draft.data) : null);
   const [selected, setSelected] = useState(() => editorCache?.selected ?? draft?.selected ?? 0);
   const [dirty, setDirty] = useState(() => Boolean(editorCache?.dirty ?? draft?.dirty));
@@ -107,14 +106,10 @@ function EditorPage(props) {
     const token = ++seq.current;
     setBusy(true); setError(''); setNotice(''); setPicker(null); setConfirmRemove(false); setConfirmDiscard(false);
     try {
-      let response = await getMappings(kind);
-      // On a fresh editor session, use the saved preferred controller.
-      if (!lastController && response.preferredController && kind !== response.preferredController) {
-        kind = response.preferredController;
-        response = await getMappings(kind);
-      }
+      const response = await getMappings(kind);
       if (!mounted.current || token !== seq.current) return;
-      draft = null; lastController = kind;
+      kind = response.which;
+      draft = null;
       editorCache = { data: copy(response), which: kind, selected: 0, dirty: false };
       setData(copy(response)); setWhich(kind); setSelected(0); setDirty(false);
     } catch (ex) {
@@ -126,7 +121,7 @@ function EditorPage(props) {
   useEffect(() => {
     mounted.current = true;
     if (!pickerRoute) activePicker = null; // also handles native B/Circle back
-    if (!editorCache?.data && !draft?.dirty) load(lastController || 'steam');
+    if (!editorCache?.data && !draft?.dirty) load('auto');
     return () => {
       mounted.current = false; ++seq.current;
       // Keep the draft when navigating editor -> picker, but not after exit.
@@ -360,8 +355,9 @@ function MappingReferencePage() {
   const refresh = async () => {
     setError('');
     try {
-      setReference(await getReference());
-      setIndex(0);
+      const response = await getReference();
+      setReference(response);
+      setIndex(Math.max(0,response.controllerOrder.indexOf(response.initialController)));
     } catch (ex) {
       setError(String(ex?.message || ex));
     }
@@ -472,7 +468,7 @@ function PluginHome() {
 }
 function QuickPanel() {
   const launch=(route)=>{
-    if(route===ROUTE && !draft?.dirty){lastController=null;editorCache=null;}
+    if(route===ROUTE && !draft?.dirty){editorCache=null;}
     autoOpenDestination=route;
     UI.Navigation.Navigate(HOME_ROUTE);
     UI.Navigation.CloseSideMenus?.();

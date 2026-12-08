@@ -20,7 +20,7 @@ if [[ "$action" != volume-mute && "$action" != microphone-mute && ${BAZZITE_AUDI
 fi
 case "$action" in
   cycle-output)
-    mapfile -t sinks < <(pactl list short sinks | cut -f2)
+    mapfile -t sinks < <(pactl list short sinks | awk '$2 !~ /^sink-sunshine-/ {print $2}')
     if ((${#sinks[@]} == 0)); then echo 'No audio output available' >&2; exit 1; fi
     current="$(pactl get-default-sink 2>/dev/null || true)"
     index=-1

@@ -26,7 +26,7 @@
 .service-panels p{margin:8px 0}
 .btn:disabled{cursor:default;opacity:.55}
 
-/* Compact expandable mapping editor shared conceptually with LAN Web. */
+/* Compact expandable mapping editor. */
 .controller-mappings{display:grid;gap:9px}
 .controller-card{border:1px solid var(--border);border-radius:12px;background:var(--panel2);overflow:hidden}
 .controller-card summary{display:flex;align-items:center;gap:12px;cursor:pointer;padding:16px;list-style:none}
@@ -104,17 +104,6 @@
 .controller-reference-panel .reference-plus{margin:0 4px}
 @media(max-width:800px){.controller-reference-panel .ref-row{grid-template-columns:minmax(0,1fr)}.controller-reference-panel .ref-row span:last-child{display:inline}}
 .chord-warning{background:#46391f;border:1px solid #a98b38;color:#ffe4a1;padding:11px 13px;border-radius:9px;margin:12px 0;font-size:0.867rem}
-.lan-mode [data-tab="bsm-remote"],.lan-mode #install input[type="checkbox"],
-.lan-mode #lanEnable,.lan-mode #lanDisable,.lan-mode .panel:has(#lanUsername),
-.lan-mode #chooseManagerUpdate,.lan-mode #applyManagerUpdate,.lan-mode #resetPanel,.lan-mode #overviewReset,
-.lan-mode #installKdeLauncher,.lan-mode #refreshKdeMenu,.lan-mode #installNow,.lan-mode #uninstallDecky,
-.lan-mode #installPreview,.lan-mode #componentSelectionNote,.lan-mode #selectedUninstallNow,.lan-mode #selectedUninstallPreview,
-.lan-mode [data-select-group],.lan-mode [data-clear-group],.lan-mode #restartManagedServices,.lan-mode #controllerTest,
-.lan-mode #controllerWake,.lan-mode #custom > .panel:has(#registerCustom,#customImportSlug),
-.lan-mode [data-remove-custom],.lan-mode #actionTestCommandPreview,.lan-mode #actionTestCommandExecute,
-.lan-mode .panel:has(#actionTestCommand) > .muted-sep,.lan-mode #actionTestCommand{display:none!important}
-.lan-mode label[for="actionTestCommand"]{display:none!important}
-@media(max-width:780px){.lan-mode button,.lan-mode select{min-height:44px}.lan-mode .content{min-width:0}}
 
 .remote-section{width:100%;margin:12px 0;border:1px solid var(--border,#34445e);border-radius:11px;background:#141e2e}
 .remote-section>summary{cursor:pointer;padding:12px 15px;font-weight:650}
@@ -122,14 +111,21 @@
 .remote-section-content .controls,.remote-section-content .field,.remote-section-content p{margin:0}
 .remote-section-content .grid2{align-items:start}
 .remote-section-content code{overflow-wrap:anywhere}
+.remote-connections{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.remote-connection{min-width:0;padding:13px;border:1px solid var(--border);border-radius:11px;background:#141e2e}
+.remote-connection h4,.remote-connection p{margin:0}
+.remote-connection p,.remote-connection .field{margin-top:8px}
+.remote-connection .controls{margin:10px 0 0}
+.remote-connection .filename{display:block;overflow-wrap:anywhere;margin-top:8px}
+.remote-connection .chip.success{background:#234c42}
+
 .remote-consent{display:flex;align-items:center;gap:8px}
-#remoteQr{max-width:100%;height:auto}
+#remoteQr{max-width:100%;height:auto;image-rendering:pixelated;background:#fff}
 </style></head>
 <body><div class="layout">
 <nav><div class="brand"><img src="/icon.png" alt="" width="48" height="48"><div><h1>Bazzite Shortcuts</h1><small>Controller &amp; System Shortcuts</small></div></div>
 <button class="active" data-tab="overview"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Overview</button>
 <button data-tab="install"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4"/><path d="M4 17v4h16v-4"/></svg> Install &amp; updates</button>
-<button data-tab="lan"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg> LAN Web</button>
 <button data-tab="bsm-remote"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg> BSM Remote</button>
 <button data-tab="screens"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="19" height="14" rx="2"/><path d="M8 21h8m-4-3.5V21"/></svg> Displays</button>
 <button data-tab="controllers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8h10c2.5 0 4 2 4.5 6.5.3 2.3-1 4-3 3.5l-3.5-2H9l-3.5 2c-2 .5-3.3-1.2-3-3.5C3 10 4.5 8 7 8Z"/><path d="M7 11v5m-2.5-2.5h5m7.5-.5h.01m2 2h.01"/></svg> Controllers</button>
@@ -143,12 +139,15 @@
 <button class="bottom" id="quit">Exit manager</button></nav>
 <main class="content">
 <input type="file" id="configurationFileInput" accept=".json,application/json" hidden>
+<details class="command-section" id="operationResult" hidden>
+  <summary id="operationSummary">Operation log</summary>
+  <div class="command-body"><pre id="operationLog"></pre></div>
+</details>
 <section class="view visible" id="overview"><div class="topline"><div><h2>Shortcuts Manager</h2><p class="lead">Configure shortcuts for controllers, keyboard and SSH.</p></div><span class="chip" id="overviewMode">Local only · 127.0.0.1</span></div>
 <div id="selfUpdateBanner" class="panel" style="border-color:#658ed0;background:#1e2b3e" hidden><div class="topline"><div><h3 style="margin:0 0 4px">Update available</h3><p class="mini-note" id="selfUpdateBannerText" style="margin:0">Update the permanent KDE application and all installed components to this version while keeping your settings.</p></div><button class="btn primary" id="overviewSelfUpdate" type="button">Update Installed Manager</button></div></div>
 <p role="status">KDE application · <strong id="overviewAppStatus">Checking…</strong></p>
-<div class="controls"><button class="btn primary" data-goto="install">Install components</button><button class="btn" data-goto="screens">Configure displays</button><button class="btn warning" id="overviewReset">Cleanup &amp; Restore</button></div>
-<div class="grid2"><div class="panel"><h3>LAN Web Interface</h3><span id="overviewLanStatus">Checking…</span></div>
-<div class="panel"><h3>BSM Remote</h3><span id="overviewRemoteStatus">Checking…</span></div></div>
+<div class="controls"><button class="btn primary" data-goto="install">Install components</button><button class="btn warning" id="overviewReset">Cleanup &amp; Restore</button></div>
+<div class="panel"><h3>BSM Remote</h3><span id="overviewRemoteStatus">Checking…</span><div id="overviewRemoteConnections" class="controls" role="status"></div></div>
 <div class="topline service-heading"><h3>Services</h3><button class="btn tiny" id="refreshState">Refresh status</button></div>
 <div class="grid2 service-panels">
   <section class="panel" aria-labelledby="managedServicesTitle">
@@ -162,10 +161,6 @@
   </section>
 </div></section>
 <section class="view" id="install"><h2>Install &amp; updates</h2><p class="lead">Choose components to install or remove. Preview is optional.</p>
-<details class="command-section" id="operationResult" hidden>
-  <summary id="operationSummary">Operation log</summary>
-  <div class="command-body"><pre id="operationLog"></pre></div>
-</details>
 <div class="panel">
   <div class="topline"><div><h3>Application version</h3><p class="mini-note">Running Manager: <strong id="runningVersion">Loading…</strong> · Permanent KDE installation: <strong id="installedAppVersion">Checking…</strong></p></div></div>
   <p class="mini-note">Creates one permanent KDE application and launcher. You can delete the downloaded files afterward.</p>
@@ -198,55 +193,68 @@
 <label class="component-choice"><input id="controllerInstall" type="checkbox"><span><strong>Controllers</strong><small>Shortcut readers for Steam Controller, DualSense, DualShock 4 and Xbox controllers.</small></span><em data-installed="controllers">Optional</em></label>
 </div>
 </div>
-<div class="panel" data-install-group="interfaces"><div class="topline"><h3>Optional interfaces</h3><div class="controls"><button class="btn tiny" type="button" data-select-group="interfaces">Select All</button><button class="btn tiny ghost" type="button" data-clear-group="interfaces">Clear Selection</button></div></div><p class="mini-note">Decky, LAN Web and BSM Remote share saved Manager settings and update with the Manager.</p>
+<div class="panel" data-install-group="interfaces"><div class="topline"><h3>Optional interfaces</h3><div class="controls"><button class="btn tiny" type="button" data-select-group="interfaces">Select All</button><button class="btn tiny ghost" type="button" data-clear-group="interfaces">Clear Selection</button></div></div><p class="mini-note">Decky and BSM Remote share saved Manager settings and update with the Manager.</p>
 <div class="component-grid optional-interface-list">
-<label class="component-choice"><input type="checkbox" data-component="lan-web"><span><strong>LAN Web Interface</strong><small>Manage mappings and run registered commands from a browser. Configure access under LAN Web in the menu.</small></span><em data-installed="lan-web">Not installed</em></label>
-<label class="component-choice"><input type="checkbox" data-component="bsm-remote"><span><strong>BSM Remote</strong><small>Install the phone app for secure access.</small></span><em data-installed="bsm-remote">Not installed</em></label>
-<div class="optional-interface-row"><label class="component-choice"><input type="checkbox" data-component="decky"><span><strong>Decky Loader Plugin</strong><small>View and edit controller shortcuts in Steam Game Mode. Requires Decky Loader.</small></span><em data-installed="decky">Not installed</em></label><button class="btn warning" id="uninstallDecky" type="button">Uninstall Decky Plugin</button></div>
-</div><p class="mini-note">Removes the plugin only; Decky Loader and your mappings remain.</p></div>
-<div class="panel"><div id="componentSelectionNote" class="notice">No optional components selected.</div><div class="controls"><button class="btn" id="installPreview">Preview selected components</button><button class="btn primary" id="installNow" disabled>Install selected components</button></div><p class="mini-note">The installation opens in Konsole. Unselected components are unchanged.</p><pre id="installLog" hidden></pre></div>
+<label class="component-choice"><input type="checkbox" data-component="bsm-remote"><span><strong>BSM Remote</strong><small>Open the Manager through any combination of Local HTTP, Local HTTPS and Tailscale HTTPS.</small></span><em data-installed="bsm-remote">Not installed</em></label>
+<label class="component-choice"><input type="checkbox" data-component="remote-desktop"><span><strong>Remote Desktop Streaming</strong><small>Stream and control the local desktop through BSM Remote. Includes BSM Remote if needed.</small></span><em data-installed="remote-desktop">Not installed</em></label>
+<div class="optional-interface-row"><label class="component-choice"><input type="checkbox" data-component="decky"><span><strong>Decky Loader Plugin</strong><small>View and edit controller shortcuts in Steam Game Mode. Requires Decky Loader.</small></span><em data-installed="decky">Not installed</em></label></div>
+</div></div>
+<div class="panel"><div id="componentSelectionNote" class="notice">No optional components selected.</div><div class="controls"><button class="btn" id="installPreview">Preview selected components</button><button class="btn primary" id="installNow" disabled>Install selected components</button><button class="btn" id="installAll">Install All</button></div><p class="mini-note">The installation opens in Konsole. Unselected components are unchanged.</p><pre id="installLog" hidden></pre></div>
 <div class="panel"><h3>Uninstall selected components</h3><p class="mini-note">Select components above and choose Uninstall. Other components and saved mappings remain. Mappings for removed features are inactive until reinstallation. To remove everything, use Cleanup &amp; Restore below.</p><div class="controls"><button class="btn" id="selectedUninstallPreview" disabled>Preview selected removal</button><button class="btn warning" id="selectedUninstallNow" disabled>Uninstall selected components</button></div><pre id="selectedUninstallLog" hidden></pre></div>
 <div class="panel" id="resetPanel" style="border-color:#785354"><h3>Cleanup &amp; Restore</h3>
 <p><strong>Reset Components</strong> removes managed components and settings but keeps the KDE application.</p>
-<p><strong>Uninstall Everything</strong> also removes the permanent app, launcher and icon.</p>
-<div class="notice">Both operations permanently erase Manager-managed settings and imported custom actions. Preview the exact targets before confirming. Decky Loader, Steam, KDE and unrelated files are kept. System dependencies are kept unless you opt in to dependency removal.</div>
-<div class="controls"><button id="resetPreview" class="btn">Preview Component Reset</button><button id="uninstallPreview" class="btn warning">Uninstall Everything…</button><label class="check"><input id="removeDependencies" type="checkbox"> Remove Installed Dependencies</label></div>
+<p><strong>Uninstall Manager</strong> removes installed components and keeps settings and certificates for reinstallation. <strong>Complete Cleanup</strong> also removes saved profiles, pairing records, certificates and copied custom actions.</p>
+<div class="controls"><button id="resetPreview" class="btn">Preview Component Reset</button><button id="uninstallPreview" class="btn">Uninstall Manager…</button><button id="completeCleanupPreview" class="btn warning">Complete Cleanup…</button><label class="check"><input id="removeDependencies" type="checkbox" checked> Remove Manager-installed dependencies with Complete Cleanup</label></div>
 <pre id="resetLog" hidden></pre>
 <div id="resetConfirmArea" hidden>
   <p class="mini-note" id="cleanupDescription"></p>
   <div class="field compact"><label for="resetWord" id="cleanupWordLabel">Confirmation phrase</label><input id="resetWord" autocomplete="off" spellcheck="false"></div>
-  <div class="controls"><label><input id="resetCheck" type="checkbox"> I understand this action permanently removes managed settings, scripts, services and installed optional components.</label></div>
+  <div class="controls"><label><input id="resetCheck" type="checkbox"> I understand the removal shown in the preview.</label></div>
   <button id="resetNow" class="btn warning" disabled>Confirm Component Reset</button>
 </div>
 </div></section>
-<section class="view" id="lan">
-<h2>LAN Web</h2>
-<p class="lead">Manage browser access on a trusted local network. HTTP sends credentials without encryption.</p>
-<div class="notice" id="lanInstallNotice" hidden>Install LAN Web Interface under Optional interfaces. <button class="btn tiny" type="button" data-goto="install">Open Install &amp; updates</button></div>
-<div class="panel"><h3>LAN Web control</h3><pre id="lanStatus" role="status">Checking status…</pre><div class="controls"><button class="btn" id="lanRefresh">Refresh status</button><button class="btn primary" id="lanEnable" disabled>Enable LAN Web</button><button class="btn warning" id="lanDisable" disabled>Disable LAN Web</button></div></div>
-<div class="panel"><h3>LAN Web sign-in</h3><div class="grid2"><label class="field">Username<input id="lanUsername" autocomplete="off" spellcheck="false" maxlength="32" placeholder="3–32 letters, numbers, _ or -"></label><label class="field">Password<div class="password-row"><input id="lanPassword" type="password" autocomplete="new-password" minlength="4" maxlength="128" placeholder="4–128 characters"><button type="button" class="btn" id="lanShowPassword" aria-pressed="false">Show</button></div></label></div><div class="controls"><button class="btn primary" id="lanSaveCredentials">Save / change credentials</button><button class="btn warning" id="lanResetCredentials" disabled>Reset credentials</button></div></div>
-</section>
 <section class="view" id="bsm-remote">
 <h2>BSM Remote</h2>
 <div class="panel" id="remotePanel">
-<div class="topline"><h3>Setup and pairing</h3><div class="toolbar"><button class="btn tiny" type="button" data-doc="remote" data-doc-jump="diagnostics">BSM Remote guide</button></div></div>
-<p>LAN Web opens in a browser while the PC is on. BSM Remote installs on your phone, saves edits offline and syncs when the PC returns. Trusted HTTPS enables offline use and direct clipboard access.</p>
-<div class="notice" id="remoteInstallNotice" hidden>Install BSM Remote under Optional interfaces. <button class="btn tiny" type="button" data-goto="install">Open Install &amp; updates</button></div>
-<p class="mini-note" id="remotePhoneAddress" hidden>Open in Safari or Chrome on your phone <code id="remotePhoneUrl"></code></p>
-<details id="remoteAutomatic" class="remote-section" open>
-<summary>HTTPS Setup</summary>
+<div class="header-bar"><h3>Connection Status</h3><div class="toolbar"><button class="btn tiny" type="button" data-doc="remote" data-doc-jump="diagnostics">BSM Remote guide</button></div></div>
+<p class="mini-note" id="remoteConnectionState" role="status"></p>
+<div class="notice" id="remoteInstallNotice" hidden>Install BSM Remote under Optional interfaces.</div>
+<div class="remote-connections" id="remoteConnections">
+ <article class="remote-connection" data-remote-connection="http">
+  <div class="topline"><h4>Local HTTP</h4><span class="chip" data-connection-state>Checking</span></div>
+  <code class="filename" data-connection-address hidden></code><p class="mini-note" data-connection-detail hidden></p>
+  <p class="mini-note">Unencrypted. Use a trusted local network. Browser camera access and some features require HTTPS.</p>
+  <label class="field">Local network<select id="remoteNetwork"></select></label>
+  <div class="controls"><button class="btn tiny primary" data-connection-action="connection-http">Enable</button><button class="btn tiny" data-connection-action="disable-http">Disable</button></div>
+ </article>
+ <article class="remote-connection" data-remote-connection="https">
+  <div class="topline"><h4>Local HTTPS</h4><span class="chip" data-connection-state>Checking</span></div>
+  <code class="filename" data-connection-address hidden></code><p class="mini-note" data-connection-detail hidden></p>
+  <div class="controls"><button class="btn tiny" id="remoteConfigureHttps" type="button">Configure</button><button class="btn tiny primary" data-connection-action="connection-https">Enable Local HTTPS</button><button class="btn tiny" data-connection-action="disable-https">Disable</button></div>
+ </article>
+ <article class="remote-connection" data-remote-connection="tailscale">
+  <div class="topline"><h4>Tailscale HTTPS</h4><span class="chip" data-connection-state>Checking</span></div>
+  <code class="filename" data-connection-address hidden></code><p class="mini-note" data-connection-detail hidden></p>
+  <div class="controls"><button class="btn tiny primary" data-connection-action="connection-tailscale">Set up Tailscale HTTPS</button><button class="btn tiny" data-connection-action="disable-tailscale">Disable</button><button class="btn tiny" data-connection-action="reconfigure-tailscale">Reconfigure Tailscale</button></div>
+  <p class="mini-note"><a id="remoteTailnetDns" href="https://login.tailscale.com/admin/dns" target="_blank" rel="noopener noreferrer" hidden>Tailnet DNS settings</a></p>
+ </article>
+</div>
+<p class="notice" id="remoteConnectionError" role="status" hidden></p>
+<details id="remoteAutomatic" class="remote-section">
+<summary>Local HTTPS setup</summary>
 <div class="remote-section-content">
 <div class="notice" id="remoteDependency" hidden>
   <span id="remoteDependencyStatus" role="status"></span>
-  <button class="btn tiny" type="button" id="remoteInstallCertificates" hidden>Install certificate support</button>
 </div>
 <div class="grid2">
+<label class="field">Local network<select id="remoteHttpsNetwork"></select></label>
 <label class="field">DNS provider<select id="remoteProvider"></select></label>
 <label class="field" id="remoteSuffixField" hidden>DNS suffix<select id="remoteSuffix"></select></label>
 <label class="field"><span id="remoteDnsLabel">DuckDNS subdomain</span><input id="remoteDnsName" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
 <label class="field">DNS API token<input id="remoteDnsToken" type="password" autocomplete="off" spellcheck="false"></label>
 </div>
-<p class="mini-note">The name must already point to this PC on your LAN. The Manager uses the token to obtain and renew a trusted certificate. DNS-01 checks ownership through your DNS provider, so no router port forwarding is needed.</p>
+<label class="remote-consent"><input type="checkbox" id="remoteManageDns" checked> Publish the selected private IPv4 address through the DNS provider.</label>
+<p class="mini-note">The Manager uses DNS-01 to issue and renew the certificate. If you already manage the DNS record, clear this option. Some routers block public DNS answers containing private addresses.</p>
 <p class="mini-note" id="remoteGenerated" hidden>HTTPS address <code id="remoteGeneratedUrl"></code></p>
 <p class="mini-note" id="remoteDnsPreviewError" role="status" hidden>Could not check the DNS name. Edit the name to retry.</p>
 <div class="controls"><a id="remoteAgreementLink" href="https://letsencrypt.org/repository/#let-s-encrypt-subscriber-agreement" rel="noopener noreferrer" target="_blank">Read the Let’s Encrypt Subscriber Agreement</a></div>
@@ -255,7 +263,7 @@
 <p class="mini-note" role="status" id="remoteProvisionStatus"></p>
 </div></details>
 <details id="remoteAdvanced" class="remote-section">
-<summary>Advanced settings</summary><div class="remote-section-content">
+<summary>Local HTTPS — Advanced Settings</summary><div class="remote-section-content">
 <ul id="remoteSetupHints" class="mini-note" hidden></ul>
 <div class="grid2">
 <label class="field">PC name<input id="remoteName" maxlength="64" placeholder="Bazzite PC"></label>
@@ -268,19 +276,39 @@
 </div>
 <div class="controls"><button class="btn" type="button" id="remoteEnable">Apply manual HTTPS settings</button></div>
 </div></details>
-<div class="controls"><button class="btn warning" id="remoteDisable">Disable BSM Remote</button></div>
-<details class="remote-section"><summary>Pair a device</summary><div class="remote-section-content">
+<details id="remoteDesktopConfig" class="remote-section" hidden><summary>Remote Desktop Streaming</summary><div class="remote-section-content">
+<p id="remoteDesktopStatus" role="status"></p>
+<p class="mini-note" id="remoteDesktopDiagnostics"></p>
+<p class="mini-note" id="remoteDesktopManaged">Keep the local KDE session open while the Manager checks screen capture and available video encoders.</p>
+<div class="grid2" id="remoteDesktopExisting">
+<label class="field">Existing Sunshine username<input id="remoteDesktopUser" maxlength="128" autocomplete="off"></label>
+<label class="field">Existing Sunshine password<input id="remoteDesktopPassword" type="password" maxlength="256" autocomplete="off"></label>
+<label class="field">Sunshine HTTP port<input id="remoteDesktopPort" type="number" min="1025" max="65534" value="47989"></label>
+</div>
+<div class="controls"><button class="btn primary" id="remoteDesktopSetup">Configure and pair</button><button class="btn" id="remoteDesktopRestart">Recheck services</button><button class="btn warning" id="remoteDesktopStop">Stop streaming services</button></div>
+</div></details>
+<details class="remote-section" id="remotePairDevice"><summary>Pair a device</summary><div class="remote-section-content">
+<label class="field">Connection<select id="remotePairConnection"></select></label>
 <div class="controls"><label><input id="remoteControl" type="checkbox"> Run PC actions</label>
 <label><input id="remoteClipboard" type="checkbox"> Transfer clipboard text</label>
-<label><input id="remoteCustom" type="checkbox"> Run registered custom actions</label></div>
+<label><input id="remoteCustom" type="checkbox"> Run registered custom actions</label>
+<label id="remoteStreamingScope" hidden><input id="remoteStreaming" type="checkbox"> View and control the desktop</label></div>
 <div class="controls"><button class="btn" id="remoteInvite">Create pairing QR and code</button></div>
 <p class="mini-note" id="remoteStatus" role="status"></p><canvas id="remoteQr" hidden aria-label="One-time pairing QR code"></canvas>
 <div id="remoteInviteField" hidden>
 <label class="field">Pairing link<input id="remoteLink" readonly spellcheck="false" autocomplete="off"></label>
+<button class="btn tiny" type="button" id="remoteCopyLink" disabled>Copy link</button>
 <label class="field">Pairing code<input id="remoteCode" readonly spellcheck="false" autocomplete="off"></label>
 </div>
 <div id="remoteDevices" class="controls"></div>
 </div></details>
+</div>
+<div class="panel" id="lanWakePanel">
+ <div class="header-bar"><h3>Wake-on-LAN (Ethernet)</h3><button class="btn tiny" type="button" id="lanWakeRefresh">Refresh Adapters</button></div>
+ <p class="mini-note">View your wired Ethernet MAC address and enable Magic Packet wake. Use a dedicated Wake-on-LAN app or your router to wake this PC, then control it with BSM Remote once online.</p>
+ <div id="lanWakeDiagnostics" role="status"></div>
+ <div id="lanWakeAdapters" class="wake-devices" aria-live="polite"></div>
+ <p class="mini-note" id="lanWakeMessage" role="status" hidden></p>
 </div>
 </section>
 <section class="view" id="screens"><h2>Display profiles</h2><p class="lead">Create up to 10 display profiles, detect outputs and preview layouts before applying them.</p>
@@ -346,11 +374,11 @@
 <div class="field"><label for="actionTestCommand">Command</label><input id="actionTestCommand" spellcheck="false" autocomplete="off" placeholder="~/.local/share/bazzite-shortcuts-manager/bin/audio-control volume-up"></div>
 <div class="controls"><button class="btn primary" id="actionTestCommandPreview">Preview command</button><button class="btn warning" id="actionTestCommandExecute">Execute command</button></div><p class="mini-note">Ordinary actions run immediately. Only Display Manager restart, power-off and reboot ask for confirmation in the browser. Preview never runs a command.</p><pre id="actionTestLog" hidden></pre></div></section>
 <section class="view" id="diagnostics"><h2>Diagnostics &amp; documentation</h2><p class="lead">Review the dependencies, systemd services and installed scripts. Run safe checks without changing your system.</p><div class="panel"><h3>Diagnostics</h3><div class="controls"><button class="btn primary" id="runDiagnostic">Run checks</button><button class="btn" id="refreshDiagnosticState">Refresh services</button></div><pre id="diagnosticLog" hidden></pre></div>
-<div class="panel"><h3>Guides</h3><div class="controls"><button class="btn" data-doc="start">Installation quick start</button><button class="btn" data-doc="iphone">iPhone SSH guide</button><button class="btn" data-doc="android">Android SSH guide</button><button class="btn" data-doc="controllers">Controller guide</button><button class="btn" data-doc="remote">BSM Remote guide</button></div><pre id="docLog" hidden></pre></div><div class="panel"><h3>Safety</h3><p>The KDE interface is local to this PC. LAN Web needs a login and should be used only on trusted networks. Install or update from trusted release ZIPs.</p></div></section>
+<div class="panel"><h3>Guides</h3><div class="controls"><button class="btn" data-doc="start">Installation quick start</button><button class="btn" data-doc="iphone">iPhone SSH guide</button><button class="btn" data-doc="android">Android SSH guide</button><button class="btn" data-doc="controllers">Controller guide</button><button class="btn" data-doc="remote">BSM Remote guide</button></div><pre id="docLog" hidden></pre></div><div class="panel"><h3>Safety</h3><p>The KDE interface is local to this PC. Use Local HTTP on trusted networks. Install or update from trusted release ZIPs.</p></div></section>
 </main></div><div class="toast" id="toast"></div>
 <script>
 __DISPLAY_LAYOUT__
-// Shared 32x32 controller glyphs: the same vectors are used in KDE, LAN Web,
+// Shared 32x32 controller glyphs: the same vectors are used in KDE, BSM Remote,
 // printable PDF; avoid font-dependent View/Menu symbols.
 const BSM_GLYPHS = __CONTROLLER_GLYPHS__;
 function bsmGlyphOps(which,key){return (BSM_GLYPHS[which]||{})[key]||[['r',5,9,22,14],['t',String(key)]]}
@@ -389,16 +417,14 @@ function initCategoryPickers(){
 initCategoryPickers();
 
 const TOKEN='__SESSION_TOKEN__';
-const LAN_MODE=TOKEN==='lan';
-if(LAN_MODE)document.body.classList.add('lan-mode');
 const $=id=>document.getElementById(id);
 let preferredController='steam',controllerPreferenceInitialized=false,controllersInstalled=false;const CONTROLLER_ORDER=['steam','dualsense','dualshock4','xbox'];
 let screens=null,screenBaseline=null,curScreen='',detectedDisplays=[],detectedAudio={available:false,outputs:[],current:null},audioOptionTargets=new Map();let controller=null,controllerKind='steam';let keyboard=null;let customRegistry={actions:{}},aliasRegistry=null,refDoc=null,refSelected=new Set();
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function notify(message,bad=false){let t=$('toast');t.textContent=message;t.className='toast'+(bad?' bad':'');t.style.display='block';clearTimeout(notify.h);notify.h=setTimeout(()=>t.style.display='none',5000)}
-async function api(path,data,keepalive=false){const opts={keepalive,headers:{'X-Bazzite-Token':TOKEN}};if(LAN_MODE)opts.headers['X-BSM-Request']='1';if(data!==undefined){opts.method='POST';opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(data)}let res=await fetch(path,opts),r=await res.json();if(LAN_MODE&&res.status===401)location.reload();if(!res.ok)throw Error(r.error||'Request failed');return r}
+async function api(path,data,keepalive=false,signal){const opts={keepalive,signal,headers:{'X-Bazzite-Token':TOKEN}};if(data!==undefined){opts.method='POST';opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(data)}let res=await fetch(path,opts),r=await res.json();if(!res.ok)throw Error(r.error||'Request failed');return r}
 async function run(fn){try{await fn()}catch(e){notify(e.message,true)}}
-function output(id,txt){const el=$(id);if(!el.closest('.view')?.classList.contains('visible'))return;el.hidden=false;el.textContent=txt}
+function output(id,txt){const el=$(id),view=el.closest('.view');if(view&&!view.classList.contains('visible'))return;el.hidden=false;el.textContent=txt}
 let currentTab='overview';
 let installedModules={};
 function updateCategoryChoices(){
@@ -456,13 +482,6 @@ function resetInstallDraft(){
   $('cleanupWordLabel').textContent='Confirmation phrase';
   $('cleanupDescription').textContent='';
 }
-function resetLanDraft(){
-  $('lanUsername').value='';
-  $('lanPassword').value='';
-  $('lanShowPassword').textContent='Show';
-  $('lanShowPassword').setAttribute('aria-pressed','false');
-  $('lanPassword').type='password';
-}
 const changedSections=new Set();
 const draftControls='#controllerRows input,#controllerRows select,#controllerSync,#keyboardRows input,#keyboardRows select,#aliasActionRows input,#screenDescription,#screenOutputs input,#screenOutputs select,#displayAudioPanel input,#displayAudioPanel select,#custom input:not([type=hidden]),#remoteAdvanced input,#remoteDnsName,#remoteDnsToken';
 function trackDraft(event){
@@ -473,14 +492,17 @@ document.addEventListener('change',trackDraft);
 function resetSection(which){
  if(!which)return;
  if(which==='install')resetInstallDraft();
- if(which==='lan')resetLanDraft();
  if(which==='bsm-remote'){
+  clearTimeout(remoteStatusTimer);
+  $('remoteConnectionError').hidden=true;
   clearRemoteInvite();
   remoteEdited.clear();
   $('remoteDnsToken').value='';
   $('remoteAgreement').checked=false;
   remoteDnsEdited=false;
-  for(const id of ['remoteControl','remoteClipboard','remoteCustom'])$(id).checked=false;
+  for(const id of ['remoteControl','remoteClipboard','remoteCustom','remoteStreaming'])$(id).checked=false;
+  $('lanWakeMessage').textContent='';
+  $('lanWakeMessage').hidden=true;
  }
  if(which==='reference')refSelected.clear();
  if(which==='screens'){curScreen='';$('screenSnap').checked=true;$('displayLayoutSvg').replaceChildren();$('displayLayoutDetails').textContent='';}
@@ -513,10 +535,10 @@ function tab(which){
  if(which==='controllers'&&installedModules.controllers){$('controllerSelect').value=preferredController;run(loadController);}
  if(which==='keyboard')run(loadKeyboard);
  if(which==='overview'||which==='install')run(loadState);
- if(which==='lan')run(refreshLan);
+ scheduleRemoteStatus();
  if(which==='bsm-remote'){
-  $('remoteAutomatic').open=true;
   run(async()=>{await loadState();await refreshRemote();await watchRemoteSetup();});
+  run(refreshLanWake);
  }
  if(which==='custom')run(loadCustomActions);
  if(which==='reference')run(loadReference);
@@ -554,7 +576,6 @@ async function loadState(){
  if($('runningVersion'))$('runningVersion').textContent=s.version;
  if($('installedAppVersion'))$('installedAppVersion').textContent=s.application?.version||(s.installedCoreVersion?s.installedCoreVersion+' (core only)':'Not installed');
  if($('kdeLauncherState'))$('kdeLauncherState').textContent=appInstalled?'Installed (menu entry registered)':'Not installed';
- if($('uninstallDecky'))$('uninstallDecky').disabled=!s.components?.decky;
  if($('selfUpdateBanner')){
   $('selfUpdateBanner').hidden=!s.needsSelfUpdate;
   if(s.needsSelfUpdate)$('selfUpdateBannerText').textContent=`Installed version (${s.application?.version||s.installedCoreVersion||'older'}) can be updated to v${s.version} in 1 click, preserving all settings.`;
@@ -568,9 +589,9 @@ async function loadState(){
   el.textContent=found?'Installed':'Not installed';
   el.classList.toggle('installed',found);
  });
- $('overviewLanStatus').textContent=s.interfaces?.['lan-web']||'Unknown';
  $('overviewRemoteStatus').textContent=s.interfaces?.['bsm-remote']||'Unknown';
  renderServices(s.services);
+ if(currentTab==='overview')await refreshConnectionStatus();
  return s;
 }
 const SERVICE_LABELS={
@@ -598,7 +619,7 @@ const SERVICE_LABELS={
  'bazzite-session-hotkey.service':'Session hotkey (legacy)',
  'bazzite-controller-steam.service':'Steam Controller shortcuts',
  'bazzite-controller-gamepads.service':'Gamepad shortcuts',
- 'bazzite-shortcuts-lan.service':'Shared LAN and BSM Remote service',
+ 'bazzite-shortcuts-lan.service':'BSM Remote service',
 };
 const ALTERNATIVE_SERVICE_PAIRS=[
  ['system:sshd.service','system:sshd.socket'],
@@ -645,20 +666,6 @@ function renderServices({dependencies,managed}){
  }
  $('restartManagedServices').disabled=!managed.length;
 }
-let lanCredentialsConfigured=false;
-async function refreshLan(){
- const info=await api('/api/lan/info');
- if(currentTab!=='lan')return;
- const el=$('lanStatus');
- const lanUrl=info.url||(info.host&&!info.host.startsWith('(')?'http://'+info.host+':'+info.port:'http://<PC-LAN-IP>:'+info.port);
- el.textContent=`Service: ${info.installed?(info.active?'active':'stopped'):'not installed'}\nCredentials: ${info.configured?'configured':'not configured'}${info.username?' ('+info.username+')':''}`+(info.installed?`\nPort: ${info.port}\nConnection: ${lanUrl}`:'');
- $('lanInstallNotice').hidden=info.installed;
- lanCredentialsConfigured=info.configured;
- $('lanEnable').disabled=!info.installed;
- $('lanResetCredentials').disabled=!info.configured;
- $('lanDisable').disabled=!info.installed;
- if(info.username&&!$('lanUsername').value)$('lanUsername').value=info.username;
-}
 const remoteFields=['name','bind','endpoint','app','certificate','key','staticDirectory'];
 const remoteField=key=>$('remote'+key[0].toUpperCase()+key.slice(1));
 const remoteEdited=new Set();
@@ -670,16 +677,132 @@ function remoteApp(value){
 function remoteHostname(value){
  try{return new URL(value).hostname;}catch{return '';}
 }
-function updateRemotePhoneAddress(){
- const address=remoteField('app').value.trim();
- $('remotePhoneUrl').textContent=address;
- $('remotePhoneAddress').hidden=!remoteHostname(address);
-}
-let lastRemoteEndpoint='';
 let remoteInviteTimeout, remoteInviteVersion=0, remoteInviteBusy=false;
+let remoteInviteConnection='',remoteInviteAddress='';
 let remoteIdleStatus='';
 window.addEventListener('pagehide',()=>{if(currentTab==='bsm-remote')clearRemoteInvite();});
 let remoteProvisionTimer;
+let remoteConnection;
+let remoteDesktopOperation='',remoteDesktopError='';
+let remoteConnectionBusy='';
+let remoteStatusTimer,remoteStatusGeneration=0;
+const connectionLabels={http:'Local HTTP',https:'Local HTTPS',tailscale:'Tailscale HTTPS'};
+async function refreshConnectionStatus(){
+ if(remoteConnectionBusy||!['overview','bsm-remote'].includes(currentTab))return;
+ const view=currentTab, generation=++remoteStatusGeneration;
+ const live=await api('/api/lan/remote/status'+(view==='bsm-remote'?'?streaming=1':''));
+ if(view!==currentTab||generation!==remoteStatusGeneration)return;
+ if(view==='overview'){
+  $('overviewRemoteStatus').textContent=live.installed?'Backend · '+(live.backend||'unknown'):'Component not installed';
+  $('overviewRemoteConnections').replaceChildren(...Object.entries(connectionLabels).map(([kind,label])=>{
+   const state=live.status?.[kind]?.state||'Not Configured';
+   const item=document.createElement('span');
+   item.className='chip'+(state==='Active'?' success':'');
+   item.textContent=label+' · '+state;
+   return item;
+  }));
+ }else if(remoteConnection){
+  Object.assign(remoteConnection,live);
+  Object.assign(remoteConnection.streaming,live.streamingServices);
+  renderConnections();
+  renderRemoteDesktop();
+ }
+}
+
+function renderConnections(){
+ const current=remoteConnection||{}, states=current.status||{}, options=[];
+ const active=Object.values(states).filter(row=>row.state==='Active').length;
+ $('remoteConnectionState').textContent=!current.installed?'Component not installed':current.compatible===false?
+  'Update the installed Manager from Install & updates to manage connections.':
+  'Backend '+({active:'running',activating:'starting',deactivating:'stopping',failed:'error',inactive:'stopped'}[current.backend]||'checking')+
+  ' · '+active+' of 3 active on this PC';
+ for(const item of $('remoteConnections').querySelectorAll('[data-remote-connection]')){
+  const kind=item.dataset.remoteConnection, data=states[kind]||{};
+  const enabling=remoteConnectionBusy==='connection-'+kind || (kind==='tailscale'&&remoteConnectionBusy==='reconfigure-tailscale');
+  const disabling=remoteConnectionBusy==='disable-'+kind;
+  const setup=kind==='https'&&(remoteProvisionRunning||remoteCertificateInstalling);
+  const status=item.querySelector('[data-connection-state]');
+  status.textContent=enabling||setup?'Starting':disabling?'Stopping':(data.state||'Checking');
+  status.classList.toggle('success',status.textContent==='Active');
+  const address=item.querySelector('[data-connection-address]');
+  address.textContent=data.address||'';
+  address.hidden=!data.address;
+  const detail=item.querySelector('[data-connection-detail]');
+  detail.textContent=[data.certificate,data.message].filter(Boolean).join(' · ');
+  detail.hidden=!detail.textContent;
+  const enable=item.querySelector('[data-connection-action^="connection-"]');
+  const disable=item.querySelector('[data-connection-action^="disable-"]');
+  const changed=kind==='http'&&$('remoteNetwork').value!==data.interface;
+  enable.disabled=!current.installed||current.compatible===false||!!remoteConnectionBusy||setup||
+   (kind==='https'&&!data.configured)||(kind==='http'&&!$('remoteNetwork').options.length)||
+   (data.state==='Active'&&!changed&&!data.legacy);
+  disable.disabled=!current.installed||current.compatible===false||!!remoteConnectionBusy||setup||!data.enabled;
+  if(kind==='http')enable.textContent=changed&&data.enabled?'Apply network':'Enable';
+  if(kind==='tailscale')item.querySelector('[data-connection-action=reconfigure-tailscale]').disabled=
+   !current.installed||current.compatible===false||!!remoteConnectionBusy||!data.configured;
+  if(kind==='tailscale')enable.textContent=data.legacy?'Migrate to Serve':data.configured?'Enable':'Set up Tailscale HTTPS';
+  if(current.compatible!==false&&data.state==='Active'&&data.address)options.push([kind,connectionLabels[kind]+' · '+data.address]);
+ }
+ $('remoteConfigureHttps').disabled=!current.installed||current.compatible===false||remoteProvisionRunning||!!remoteConnectionBusy;
+ const ts=current.tailscale;
+ $('remoteTailnetDns').hidden=!ts?.running||(ts.certificates&&ts.magicDNS);
+ const picker=$('remotePairConnection'), prior=picker.value;
+ if(JSON.stringify(options)!==picker.dataset.options){
+  picker.replaceChildren(...options.map(([kind,address])=>new Option(address,kind)));
+  picker.dataset.options=JSON.stringify(options);
+  if(options.some(([kind])=>kind===prior))picker.value=prior;
+ }
+ if(remoteInviteConnection&&!options.some(([kind])=>kind===remoteInviteConnection&&states[kind].address===remoteInviteAddress))clearRemoteInvite();
+ $('remoteInvite').disabled=!picker.options.length||remoteInviteBusy;
+ picker.disabled=!picker.options.length||remoteInviteBusy;
+}
+function scheduleRemoteStatus(){
+ clearTimeout(remoteStatusTimer);
+ if(!['overview','bsm-remote'].includes(currentTab)||document.hidden)return;
+ remoteStatusTimer=setTimeout(()=>run(async()=>{
+  try{
+   await refreshConnectionStatus();
+  }finally{scheduleRemoteStatus();}
+ }),15000);
+}
+document.addEventListener('visibilitychange',scheduleRemoteStatus);
+$('remoteNetwork').onchange=renderConnections;
+$('remotePairConnection').onchange=()=>clearRemoteInvite();
+$('remoteConfigureHttps').onclick=()=>{
+ $('remoteAutomatic').open=true;
+ $('remoteAutomatic').scrollIntoView({block:'nearest'});
+};
+$('remoteTailnetDns').addEventListener('click',event=>{
+ if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.shiftKey)return;
+ event.preventDefault();
+ run(()=>api('/api/lan/remote/tailnet-dns',{}));
+});
+$('remoteConnections').onclick=event=>{
+ const button=event.target.closest('[data-connection-action]');
+ if(!button||button.disabled||remoteConnectionBusy)return;
+ run(async()=>{
+  const operation=button.dataset.connectionAction;
+  remoteStatusGeneration++;
+  remoteConnectionBusy=operation;
+  $('remoteConnectionError').hidden=true;
+  renderConnections();
+  try{
+   const result=await api('/api/lan/remote',{operation,interface:$('remoteNetwork').value});
+   if(result.jobToken){
+    const status=await watchComponentOperation(result,'BSM Remote connection',{announce:false,refresh:false});
+    if(!status?.success){
+     const detail=status?.output?.trim().split('\n').at(-1)?.slice(0,320);
+     throw Error(detail||'Connection setup has not completed. Check Konsole and the operation log.');
+    }
+   }
+  }catch(error){output('remoteConnectionError',error.message);}
+  finally{
+   try{if(currentTab==='bsm-remote')await refreshRemote();}
+   finally{remoteConnectionBusy='';renderConnections();}
+  }
+ });
+};
+let remoteProvisionDeadline=0;
 let remoteProvisionRunning=false;
 let remoteCertificateSupport;
 let remoteCertificateInstalling=false;
@@ -763,13 +886,12 @@ function setAutomaticHostname(){
  $('remoteDnsName').value=suffix?(hostname.endsWith(ending)?hostname.slice(0,-ending.length):''):hostname;
 }
 function updateRemoteProvisionButton(){
- $('remoteProvision').disabled=remoteProvisionRunning||remoteCertificateInstalling||!remoteCertificateSupport?.available||!$('remoteAgreement').checked||!automaticHostname();
+ $('remoteProvision').disabled=!!remoteConnectionBusy||remoteProvisionRunning||remoteCertificateInstalling||(!remoteCertificateSupport?.available&&remoteCertificateSupport?.state!=='missing')||!$('remoteAgreement').checked||!automaticHostname();
 }
 function renderRemoteCertificateSupport(){
  const support=remoteCertificateSupport;
  const status=$('remoteDependencyStatus');
  $('remoteDependency').hidden=!support;
- $('remoteInstallCertificates').hidden=remoteCertificateInstalling||support?.state!=='missing';
  status.classList.toggle('success',!remoteCertificateInstalling&&Boolean(support?.available));
  status.textContent=remoteCertificateInstalling?'Installing certificate support… Follow any prompts in Konsole.':
   (support?.state==='missing'&&remoteCertificateError)||support?.message||'';
@@ -778,7 +900,6 @@ function renderRemoteCertificateSupport(){
 for(const key of remoteFields){
  remoteField(key).addEventListener('input',()=>{
   remoteEdited.add(key);
-  if(key==='app')updateRemotePhoneAddress();
   if(key!=='endpoint')return;
   updateRemoteOrigin();
   if(!remoteDnsEdited)setAutomaticHostname();
@@ -793,27 +914,35 @@ function updateRemoteOrigin(){
   remoteEdited.add('app');
  }
  lastRemoteEndpoint=endpoint;
- updateRemotePhoneAddress();
 }
 function cancelRemoteInvite(code){
  return api('/api/lan/remote',{operation:'cancel-invite',code},true);
 }
 function clearRemoteInvite(){
  ++remoteInviteVersion;
+ remoteInviteConnection=remoteInviteAddress='';
  const code=$('remoteCode').value;
  if(code)run(()=>cancelRemoteInvite(code));
  clearTimeout(remoteInviteTimeout);
- $('remoteInviteField').hidden=$('remoteQr').hidden=true;
+ $('remoteInviteField').hidden=$('remoteQr').hidden=$('remoteCopyLink').disabled=true;
  $('remoteCode').value=$('remoteLink').value='';
  $('remoteQr').width=1;
  $('remoteStatus').textContent=remoteIdleStatus;
 }
 async function refreshRemote(){
- const {config,defaults={},setupHints=[],devices,qrAvailable,installed,automaticSetup}=await api('/api/lan/remote');
+ const {connections={},status={},backend,compatible,httpsConfig={},defaults={},setupHints=[],devices,
+   qrAvailable,installed,automaticSetup,streaming={},networks=[],tailscale={}}=await api('/api/lan/remote');
  if(currentTab!=='bsm-remote')return;
  $('remoteInstallNotice').hidden=installed;
- $('remoteEnable').disabled=remoteProvisionRunning||(!installed&&!config.enabled);
- remoteCertificateSupport=installed?automaticSetup:null;
+ remoteConnection={connections,status,backend,compatible,installed,tailscale,httpsConfig,streaming,devices};
+ for(const [id,kind] of [['remoteNetwork','http'],['remoteHttpsNetwork','https']]){
+  const select=$(id), chosen=select.value||connections[kind]?.interface;
+  select.replaceChildren(...networks.map(item=>new Option(item.interface+' · '+item.address,item.interface)));
+  if(networks.some(item=>item.interface===chosen))select.value=chosen;
+ }
+ renderConnections();
+ $('remoteEnable').disabled=remoteProvisionRunning||!installed||compatible===false;
+ remoteCertificateSupport=installed&&compatible!==false?automaticSetup:null;
  renderRemoteCertificateSupport();
  const providers=$('remoteProvider');
  const initialSetup=!providers.options.length;
@@ -822,16 +951,15 @@ async function refreshRemote(){
    const option=document.createElement('option');
    option.value=value;option.textContent=name;providers.append(option);
   }
-  providers.value=config.acmeProvider||'duckdns';
+  providers.value=httpsConfig.acmeProvider||'duckdns';
  }
  for(const key of remoteFields){
-  if(!remoteEdited.has(key))remoteField(key).value=config[key]??defaults[key]??'';
+  if(!remoteEdited.has(key))remoteField(key).value=httpsConfig[key]??defaults[key]??'';
  }
  lastRemoteEndpoint=remoteField('endpoint').value;
  if(initialSetup||!remoteDnsEdited)showSuffixes(true);
  if(!remoteDnsEdited)setAutomaticHostname();
  refreshHostnamePreview();
- updateRemotePhoneAddress();
  const hints=$('remoteSetupHints');
  hints.replaceChildren(...setupHints.map(message=>{
   const item=document.createElement('li');
@@ -839,34 +967,135 @@ async function refreshRemote(){
   return item;
  }));
  hints.hidden=!setupHints.length;
- remoteIdleStatus=(config.enabled?'Open BSM Remote on your phone and choose Pair a PC.':'BSM Remote is disabled.')+
+ remoteIdleStatus=($('remotePairConnection').options.length?'Choose a connection and create an invitation.':'Activate a connection before pairing.')+
    (qrAvailable?'':' Pair with the link and code.');
  if(!$('remoteCode').value)$('remoteStatus').textContent=remoteIdleStatus;
- $('remoteDisable').disabled=remoteProvisionRunning||!config.enabled;
- $('remoteInvite').disabled=$('remoteDisable').disabled||remoteInviteBusy;
+ renderRemoteDesktop();
+ $('remoteStreamingScope').hidden=!streaming.available;
+ $('remoteDesktopExisting').hidden=!!streaming.managed;
+ $('remoteDesktopManaged').hidden=!streaming.managed;
+ if(streaming.configured)$('remoteDesktopPort').value=streaming.sunshinePort;
  $('remoteDevices').replaceChildren(...devices.map(device=>{
   const button=document.createElement('button');
   button.className='btn warning';
-  button.textContent='Revoke '+device.name;
+  button.textContent='Revoke '+device.name+(device.realm==='http'?' (Local HTTP)':'');
   button.onclick=()=>run(async()=>{
    if(!confirm('Revoke access for '+device.name+'?'))return;
    await api('/api/lan/remote',{operation:'revoke',id:device.id});
    await refreshRemote();
   });
-  return button;
- }));
+  if(!streaming.configured)return button;
+  const label=document.createElement('label');
+  const check=document.createElement('input');
+  check.type='checkbox';
+  check.checked=device.scopes.includes('streaming');
+  check.onchange=()=>run(async()=>{
+   const enabled=check.checked;
+   if(enabled&&!confirm('Allow '+device.name+' to view and control the desktop?')){check.checked=false;return;}
+   check.disabled=true;
+   try{await api('/api/lan/remote',{operation:'streaming-permission',id:device.id,enabled});}
+   finally{await refreshRemote();}
+  });
+  label.append(check,' Desktop access for '+device.name);
+  return [button,label];
+ }).flat());
+}
+function remoteDesktopPermission(){
+ const {status,devices}=remoteConnection;
+ const realms=new Set(Object.entries(status).filter(([,row])=>row.state==='Active')
+   .map(([kind])=>kind==='http'?'http':'https'));
+ const paired=devices.filter(device=>realms.has(device.realm||'https'));
+ if(paired.some(device=>device.scopes.includes('streaming')))return 'ready';
+ return paired.length?'grant':'pair';
+}
+function renderRemoteDesktop(){
+ const {streaming}=remoteConnection;
+ const busy=!!remoteDesktopOperation;
+ $('remoteDesktopConfig').hidden=!streaming.installed;
+ $('remoteDesktopSetup').disabled=busy||!streaming.installed;
+ $('remoteDesktopRestart').disabled=busy||!streaming.configured;
+ $('remoteDesktopStop').disabled=busy||!streaming.canStop;
+ $('remoteDesktopSetup').textContent=remoteDesktopOperation==='desktop-configure'?'Configuring…':'Configure and pair';
+ const status=$('remoteDesktopStatus');
+ status.classList.toggle('error',!!remoteDesktopError);
+ const next={
+  pair:'Pair a device and select “View and control the desktop”.',
+  grant:'Under Pair a device, enable Desktop access for your paired device.',
+  ready:'On your approved device, open Remote Desktop and select Start Streaming.'
+ };
+ status.textContent=remoteDesktopError||(busy
+  ? (remoteDesktopOperation==='desktop-stop'?'Stopping streaming services…':'Checking Sunshine and its pairing. Approve screen capture on this PC if prompted.')
+  : !streaming.configured?'Configure Sunshine and pair it with BSM Remote.'
+  : 'Sunshine is paired. '+(streaming.available?next[remoteDesktopPermission()]:'Enable BSM Remote to connect from a browser.'));
+ $('remoteDesktopDiagnostics').textContent=[
+  streaming.session==='game'?'Game Mode':streaming.session==='unavailable'?'No active graphical session':'Desktop Mode',
+  ...streaming.gpu||[],
+  streaming.capture,
+  ...Object.entries(streaming.codecs||{}).map(([codec,encoder])=>codec+' '+encoder),
+  streaming.displays?.length?streaming.displays.length+' connected displays.':'',
+  streaming.audioAvailable?streaming.audioOutputs+' audio outputs detected.':'Audio output detection is unavailable.',
+  streaming.captureIssue,
+  streaming.inputReady?'':'Host input access needs attention.',
+ ].filter(Boolean).join(' ');
+}
+for(const [id,operation] of [['remoteDesktopSetup','desktop-configure'],['remoteDesktopRestart','desktop-restart'],['remoteDesktopStop','desktop-stop']]){
+ $(id).onclick=()=>run(async()=>{
+  if(remoteDesktopOperation)return;
+  const password=$('remoteDesktopPassword');
+  remoteDesktopOperation=operation;
+  remoteDesktopError='';
+  renderRemoteDesktop();
+  try{
+   const result=await api('/api/lan/remote',{operation,username:$('remoteDesktopUser').value,password:password.value,port:Number($('remoteDesktopPort').value)});
+   Object.assign(remoteConnection.streaming,result);
+  }catch(error){
+   remoteDesktopError=error.message;
+  }finally{
+   password.value='';
+   remoteDesktopOperation='';
+  }
+  if(currentTab!=='bsm-remote')return;
+  renderRemoteDesktop();
+  if(remoteDesktopError){notify(remoteDesktopError,true);return;}
+  notify(operation==='desktop-stop'?'Streaming services stopped.':'Sunshine pairing verified.');
+  if(operation==='desktop-configure'&&remoteConnection.streaming.available&&remoteDesktopPermission()!=='ready'){
+   const pairing=$('remotePairDevice');
+   clearRemoteInvite();
+   pairing.open=true;
+   pairing.scrollIntoView({block:'nearest'});
+  }
+  await refreshRemote();
+ });
 }
 async function watchRemoteSetup(){
  clearTimeout(remoteProvisionTimer);
- const result=await api('/api/lan/remote/setup');
- if(!result.message)return;
+ if(currentTab!=='bsm-remote')return;
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),6000);
+ let result;
+ try{
+  result=await api('/api/lan/remote/setup',undefined,false,controller.signal);
+ }catch(error){
+  if(!remoteProvisionRunning)throw error;
+  if(Date.now()>=remoteProvisionDeadline){
+   remoteProvisionRunning=false;
+   updateRemoteProvisionButton();
+   $('remoteProvisionStatus').textContent='Certificate progress is unavailable. Reopen BSM Remote in the Manager to check the request.';
+   return;
+  }
+  $('remoteProvisionStatus').textContent='Waiting for the Manager to report certificate progress…';
+  remoteProvisionTimer=setTimeout(()=>run(watchRemoteSetup),2000);
+  return;
+ }finally{clearTimeout(timeout);}
+ if(currentTab!=='bsm-remote')return;
  const wasRunning=remoteProvisionRunning;
- remoteProvisionRunning=result.running;
+ remoteProvisionRunning=result.running===true;
+ if(remoteProvisionRunning&&!wasRunning)remoteProvisionDeadline=Date.now()+300000;
  updateRemoteProvisionButton();
- $('remoteEnable').disabled=result.running||!installedModules['bsm-remote'];
- $('remoteProvisionStatus').textContent=result.message;
- if(result.running){
-  $('remoteDisable').disabled=$('remoteInvite').disabled=true;
+ $('remoteEnable').disabled=remoteProvisionRunning||!installedModules['bsm-remote']||remoteConnection?.compatible===false;
+ $('remoteProvisionStatus').textContent=result.message||(wasRunning?'Certificate setup ended. Start a new request to try again.':'');
+ if(remoteProvisionRunning){
+  renderConnections();
   remoteProvisionTimer=setTimeout(()=>run(watchRemoteSetup),1500);
  }else if(wasRunning){
   if(result.success)remoteEdited.clear();
@@ -874,24 +1103,24 @@ async function watchRemoteSetup(){
   if(result.success)notify(result.message);
  }
 }
-$('remoteInstallCertificates').onclick=()=>run(async()=>{
- if(remoteCertificateInstalling||remoteCertificateSupport?.state!=='missing')return;
+async function installRemoteCertificateSupport(){
  remoteCertificateInstalling=true;
  remoteCertificateError='';
  renderRemoteCertificateSupport();
  try{
-  const result=await api('/api/install/start',{components:['bsm-remote'],choice:'none',confirmed:true});
+  const result=await api('/api/lan/remote',{operation:'certificate-support'});
   const completed=await watchComponentOperation(result,'Certificate support installation',{announce:false});
   if(!completed?.success)remoteCertificateError=completed?
-   'Certificate support installation failed. See the operation log in Install & updates.':
+   'Certificate support installation failed. See the operation log above.':
    'Could not confirm the installation. Check Konsole and reopen BSM Remote.';
+  return completed?.success && currentTab==='bsm-remote' && remoteCertificateSupport?.available;
  }catch(e){
   remoteCertificateError=e.message;
  }finally{
   remoteCertificateInstalling=false;
   renderRemoteCertificateSupport();
  }
-});
+}
 $('remoteProvision').onclick=()=>run(async()=>{
  const token=$('remoteDnsToken');
  if(!token.value.trim()){
@@ -902,15 +1131,19 @@ $('remoteProvision').onclick=()=>run(async()=>{
   $('remoteDnsName').focus();
   throw Error('Enter your DNS name.');
  }
+ if(remoteCertificateSupport?.state==='missing'&&!await installRemoteCertificateSupport())return;
  $('remoteProvision').disabled=true;
  try{
-  await api('/api/lan/remote',{operation:'provision',provider:$('remoteProvider').value,
-      hostname:automaticHostname(),suffix:$('remoteSuffix').value,token:token.value,confirmed:$('remoteAgreement').checked});
+  const result=await api('/api/lan/remote',{operation:'provision',provider:$('remoteProvider').value,
+      hostname:automaticHostname(),suffix:$('remoteSuffix').value,token:token.value,confirmed:$('remoteAgreement').checked,
+      interface:$('remoteHttpsNetwork').value,manageDns:$('remoteManageDns').checked});
   token.value='';
   $('remoteAgreement').checked=false;
   remoteDnsEdited=false;
   changedSections.delete('bsm-remote');
   remoteProvisionRunning=true;
+  remoteProvisionDeadline=Date.now()+300000;
+  $('remoteProvisionStatus').textContent=result.message;
   await watchRemoteSetup();
  }finally{
   updateRemoteProvisionButton();
@@ -930,79 +1163,120 @@ $('remoteEnable').onclick=()=>run(async()=>{
  changedSections.delete('bsm-remote');
  await refreshRemote();
 });
-$('remoteDisable').onclick=()=>run(async()=>{
- if(!confirm('Disable BSM Remote access?'))return;
- clearRemoteInvite();
- await api('/api/lan/remote',{operation:'disable'});
- await refreshRemote();
+$('remoteCopyLink').onclick=()=>run(async()=>{
+ const link=$('remoteLink');
+ if(!link.value)return;
+ try{await navigator.clipboard.writeText(link.value);}
+ catch{link.focus();link.select();if(!document.execCommand('copy'))throw Error('Use Copy on the selected link.');}
+ notify('Pairing link copied.');
 });
 $('remoteInvite').onclick=()=>run(async()=>{
- if(remoteInviteBusy)return;
+ if(remoteInviteBusy||!$('remotePairConnection').value)return;
  clearRemoteInvite();
+ const connection=$('remotePairConnection').value;
+ const address=remoteConnection.status[connection].address;
  const version=remoteInviteVersion;
- remoteInviteBusy=$('remoteInvite').disabled=true;
+ remoteInviteBusy=true;
+ renderConnections();
  let invite;
  try{
-  invite=await api('/api/lan/remote',{operation:'invite',control:$('remoteControl').checked,
-     clipboard:$('remoteClipboard').checked,custom:$('remoteCustom').checked});
+  invite=await api('/api/lan/remote',{operation:'invite',connection,control:$('remoteControl').checked,
+     clipboard:$('remoteClipboard').checked,custom:$('remoteCustom').checked,
+     streaming:!$('remoteStreamingScope').hidden&&$('remoteStreaming').checked});
  }finally{
   remoteInviteBusy=false;
-  $('remoteInvite').disabled=$('remoteDisable').disabled;
+  renderConnections();
  }
- if(currentTab!=='bsm-remote'||version!==remoteInviteVersion){
+ if(currentTab!=='bsm-remote'||version!==remoteInviteVersion||remoteConnection.status[connection]?.address!==address){
   await cancelRemoteInvite(invite.code);
   return;
  }
+ remoteInviteConnection=connection;
+ remoteInviteAddress=address;
  $('remoteCode').value=invite.code;
  $('remoteLink').value=invite.link;
- $('remoteInviteField').hidden=false;
- $('remoteStatus').textContent='In BSM Remote, choose Scan QR code or use the pairing link and code below. Keep this section open until pairing finishes. Each code works once and expires in five minutes.';
- if(invite.qr.length){
-  const canvas=$('remoteQr'), size=(invite.qr.length+8)*4;
+ $('remoteInviteField').hidden=$('remoteCopyLink').disabled=false;
+ $('remoteStatus').textContent=(invite.qr?.length
+  ? (connection==='http'?'Scan this QR with your device camera or use the link and code.':
+     'Scan this QR in BSM Remote or use the link and code.')
+  : 'QR generation is unavailable. Use the link and code.')+' Keep this section open until pairing finishes. The code expires in five minutes.';
+ if(invite.qr?.length){
+  const canvas=$('remoteQr'), moduleSize=6, margin=4, size=(invite.qr.length+2*margin)*moduleSize;
   canvas.width=canvas.height=size;
   canvas.style.maxWidth='100%';
   const context=canvas.getContext('2d');
   context.fillStyle='#fff';context.fillRect(0,0,size,size);
   context.fillStyle='#000';
-  invite.qr.forEach((row,y)=>row.forEach((bit,x)=>{if(bit)context.fillRect((x+4)*4,(y+4)*4,4,4)}));
+  invite.qr.forEach((row,y)=>row.forEach((bit,x)=>{if(bit)context.fillRect(
+   (x+margin)*moduleSize,(y+margin)*moduleSize,moduleSize,moduleSize)}));
   canvas.hidden=false;
  }
  remoteInviteTimeout=setTimeout(clearRemoteInvite,300000);
 });
-$('lanSaveCredentials').onclick=()=>run(async()=>{
- const username=$('lanUsername').value.trim(),password=$('lanPassword').value;
- const r=await api('/api/lan/credentials',{username,password});
- $('lanPassword').value='';notify(r.message);await refreshLan();
+$('remotePairDevice').addEventListener('toggle',event=>{
+ if(!event.currentTarget.open)clearRemoteInvite();
 });
-$('lanShowPassword').onclick=()=>{const input=$('lanPassword'),shown=input.type==='password';input.type=shown?'text':'password';$('lanShowPassword').textContent=shown?'Hide':'Show';$('lanShowPassword').setAttribute('aria-pressed',shown?'true':'false')};
-$('lanResetCredentials').onclick=()=>run(async()=>{if(!confirm('Clear LAN Web credentials and sign out LAN Web sessions?'))return;const r=await api('/api/lan/credentials/reset',{});$('lanUsername').value='';$('lanPassword').value='';notify(r.message);await refreshLan()});
-$('lanRefresh').onclick=()=>run(refreshLan);
-$('lanEnable').onclick=()=>run(async()=>{
- const username=$('lanUsername').value.trim(),password=$('lanPassword').value;
- if(!lanCredentialsConfigured&&(!username||!password)){
-  $(username?'lanPassword':'lanUsername').focus();
-  notify('Enter a username and password to enable LAN access.',true);
+let lanWakeBusy=false;
+async function refreshLanWake(){
+ const payload=await api('/api/lan/wake');
+ if(currentTab!=='bsm-remote')return;
+ $('lanWakeDiagnostics').innerHTML=(payload.diagnostics||[]).map(message=>'<p class="mini-note">'+esc(message)+'</p>').join('');
+ $('lanWakeAdapters').innerHTML=(payload.adapters||[]).map(adapter=>{
+  const copy='<button class="btn tiny" type="button" data-copy-mac="'+esc(adapter.mac)+'">Copy MAC</button>';
+  const enable=adapter.canEnable?'<button class="btn tiny primary" type="button" data-lan-wake-action="enable" data-profile="'+
+   esc(adapter.id)+'">Enable Wake-on-LAN</button>':'';
+  const restore=adapter.canRestore?'<button class="btn tiny" type="button" data-lan-wake-action="restore" data-profile="'+
+   esc(adapter.id)+'">Restore Previous Setting</button>':'';
+  return '<article class="wake-device"><div><strong>'+esc(adapter.interface)+'</strong><p class="mini-note">MAC address <code>'+
+   esc(adapter.mac)+'</code></p></div><div class="controls"><span class="chip">'+
+   esc(adapter.state)+'</span>'+copy+enable+restore+'</div></article>';
+ }).join('')||'<p class="mini-note">Connect Ethernet to a NetworkManager wired profile, then refresh.</p>';
+}
+$('lanWakeRefresh').onclick=()=>run(refreshLanWake);
+$('lanWakeAdapters').onclick=event=>{
+ const button=event.target.closest('button');
+ if(!button)return;
+ const {copyMac,lanWakeAction,profile}=button.dataset;
+ if(copyMac){
+  run(async()=>{
+   if(navigator.clipboard&&navigator.clipboard.writeText){
+    await navigator.clipboard.writeText(copyMac);
+   }else{
+    const area=document.createElement('textarea');
+    area.value=copyMac;area.style.position='fixed';area.style.opacity='0';
+    document.body.appendChild(area);area.select();
+    const copied=document.execCommand('copy');
+    area.remove();
+    if(!copied)throw Error('Clipboard is unavailable: select and copy the MAC address manually.');
+   }
+   notify('MAC address copied.');
+  });
   return;
  }
- if(!confirm('Enable LAN access on this computer? Use only on a trusted local network.'))return;
- if(!lanCredentialsConfigured){
-  await api('/api/lan/credentials',{username,password});
-  $('lanPassword').value='';
-  await refreshLan();
- }
- await api('/api/lan/toggle',{enabled:true});
- await refreshLan();
- await loadState();
-});
-$('lanDisable').onclick=()=>run(async()=>{await api('/api/lan/toggle',{enabled:false});await refreshLan();await loadState();});
+ if(!lanWakeAction||lanWakeBusy)return;
+ run(async()=>{
+  lanWakeBusy=true;
+  const buttons=$('lanWakePanel').querySelectorAll('button');
+  buttons.forEach(item=>item.disabled=true);
+  try{
+   await reportWakeJob('/api/lan/wake',{id:profile,action:lanWakeAction},'lanWakeMessage');
+  }
+  finally{
+   lanWakeBusy=false;
+   buttons.forEach(item=>item.disabled=false);
+   await refreshLanWake();
+  }
+ });
+};
 $('refreshState').onclick=()=>run(loadState);
-$('restartManagedServices').onclick=()=>run(async()=>{if(!confirm('Restart installed Bazzite Shortcuts services?\n\nIntentionally disabled services will remain stopped. Controllers and LAN access may briefly disconnect. SSH, Steam and the display manager will not be restarted.'))return;const r=await api('/api/services/restart',{});notify(r.message+' Review the Konsole window for results.');});
+$('restartManagedServices').onclick=()=>run(async()=>{if(!confirm('Restart installed Bazzite Shortcuts services?\n\nIntentionally disabled services will remain stopped. Controllers and BSM Remote may briefly disconnect. SSH, Steam and the display manager will not be restarted.'))return;const r=await api('/api/services/restart',{});notify(r.message+' Review the Konsole window for results.');});
 $('overviewReset').onclick=()=>{tab('install');$('resetPanel').scrollIntoView({behavior:'smooth'})};
-async function waitForComponentJob(token){
+async function waitForComponentJob(token, progress){
  for(let i=0;i<240;i++){
   await new Promise(resolve=>setTimeout(resolve,2500));
   const status=await api('/api/install/job?token='+encodeURIComponent(token));
   if(status.finished)return status;
+  progress?.(status);
  }
  return null;
 }
@@ -1012,36 +1286,48 @@ async function reportWakeJob(path,data,statusId){
   const result=await api(path,data);
   output(statusId,result.message);
   if(!result.jobToken)return;
-  const status=await waitForComponentJob(result.jobToken);
+  const status=await watchComponentOperation(result,'Wake settings',{announce:false,refresh:false});
   if(!status)throw Error('Operation status is unavailable. Check Konsole and refresh the device list.');
   if(!status.success)throw Error(status.output.trim()||'Wake operation failed.');
   output(statusId,status.output.trim()||'Wake settings updated.');
  }catch(e){output(statusId,e.message);notify(e.message,true);}
 }
-async function watchComponentOperation(result,label,{announce=true}={}){
+async function watchComponentOperation(result,label,{announce=true,refresh=true}={}){
  const token=result?.jobToken;
  if(!token){await loadState();return;}
  const epoch=installDraftEpoch;
  // Konsole runs independently; refresh only after the command actually exits.
  let status;
- try{status=await waitForComponentJob(token);}
- catch(e){if(announce)notify('Could not check the operation: '+e.message,true);await loadState();return;}
+ const log=$('operationResult');
+ const showProgress=state=>{
+  if(log.dataset.operation!==token)return;
+  $('operationSummary').textContent=label+' in progress · Operation log';
+  output('operationLog',state.output||result.message||'Waiting for operation output…');
+ };
+ log.dataset.operation=token;
+ log.hidden=false;log.open=true;
+ showProgress({});
+ try{status=await waitForComponentJob(token,showProgress);}
+ catch(e){if(log.dataset.operation===token)$('operationSummary').textContent=label+' · Status unavailable';if(announce)notify('Could not check the operation: '+e.message,true);await loadState();return;}
  if(!status){
+  if(log.dataset.operation===token)$('operationSummary').textContent=label+' · Status unavailable';
   await loadState();
   if(announce)notify('Operation is still running or its status is unavailable. Check Konsole and use Overview → Refresh status.',true);
   return;
  }
+ if(log.dataset.operation!==token)return status;
  const summary=status.success?label+' finished':label+' failed (exit '+status.exitCode+')';
  $('operationSummary').textContent=summary+' · Operation log';
  $('operationResult').dataset.source='component';
  $('operationResult').hidden=false;
- $('operationResult').open=!status.success;
+ $('operationResult').open=!status.success||!refresh;
  output('operationLog',status.output||summary);
- if(announce)notify(summary+'. See the operation log in Install & updates.',!status.success);
- await loadState();
- if(currentTab==='install'&&epoch===installDraftEpoch)resetInstallDraft();
- if(currentTab==='lan')await refreshLan();
- if(currentTab==='bsm-remote')await refreshRemote();
+ if(announce)notify(summary+'. See the operation log above.',!status.success);
+ if(refresh){
+  await loadState();
+  if(currentTab==='install'&&epoch===installDraftEpoch)resetInstallDraft();
+  if(currentTab==='bsm-remote')await refreshRemote();
+ }
  return status;
 }
 function watchOperation(result,label){void watchComponentOperation(result,label).catch(e=>notify(e.message,true));}
@@ -1067,6 +1353,16 @@ $('installPreview').onclick=()=>run(async()=>{selectedInstallPreference();const 
 $('installNow').onclick=()=>run(async()=>{const pref=selectedInstallPreference();const epoch=installDraftEpoch;const preview=await api('/api/install/preview',{components:selectedComponents(),choice:controllerChoice()});if(epoch!==installDraftEpoch||currentTab!=='install')return;output('installLog',preview.output);
  if(!confirm(`Install these components?\n\n${preview.components.join(', ')}${preview.controller!=='none'?'\nController reader: '+preview.controller:''}\n\nKonsole may request administrator permissions. Decky Loader itself is not installed by this application.`))return;
  const r=await api('/api/install/start',{components:selectedComponents(),choice:controllerChoice(),preferredController:pref,confirmed:true});notify(r.message);watchOperation(r,'Installation')});
+$('installAll').onclick=()=>run(async()=>{
+ const plan=await api('/api/install/all',{});
+ if(currentTab!=='install')return;
+ output('installLog',plan.output);
+ if(!plan.components.length&&plan.controller==='none')return;
+ if(!confirm('Install all compatible missing components? Konsole may request administrator permissions.'))return;
+ const result=await api('/api/install/all',{confirmed:true});
+ if(result.jobToken)watchOperation(result,'Install All');
+ else output('installLog',result.output);
+});
 $('selectedUninstallPreview').onclick=()=>run(async()=>{
  const epoch=installDraftEpoch;
  const components=selectedComponents(),choice=controllerChoice();
@@ -1097,10 +1393,6 @@ $('refreshKdeMenu').onclick=()=>run(async()=>{
  const r=await api('/api/launcher/refresh',{});
  output('kdeInstallDetails',r.message);notify(r.message,!r.refreshed);await loadState();
 });
-$('uninstallDecky').onclick=()=>run(async()=>{
- if(!confirm('Remove only the Bazzite Shortcuts Manager Decky plugin? Decky Loader and all controller mappings will be preserved.'))return;
- const r=await api('/api/decky/uninstall',{confirmed:true});notify(r.message);watchOperation(r,'Decky removal');
-});
 let pendingManagerRelease=null;
 let updateRefreshTimer=null;
 let updateLogTimer=null;
@@ -1108,6 +1400,7 @@ function showManagerUpdate(status){
  const result=$('operationResult');
  const summary=status.running?'Manager update in progress':status.success?'Manager update finished':'Manager update failed (exit '+status.exitCode+')';
  result.dataset.source='update';
+ result.dataset.operation='update';
  result.hidden=false;
  result.open=true;
  $('operationSummary').textContent=summary+' · Operation log';
@@ -1126,14 +1419,12 @@ async function watchManagerUpdate({reload=false,deadline=Date.now()+60*60*1000}=
   const status=await api('/api/update/log');
   if(status.running || status.restarting){
    reload=true;
-   if($('operationResult').hidden)tab('install');
    showManagerUpdate(status);
   }else if(status.finished){
    if(reload && status.success){
     window.location.reload();
     return;
    }
-   tab('install');
    showManagerUpdate(status);
    return;
   }else if(!reload){
@@ -1167,7 +1458,6 @@ async function triggerSelfUpdate(){
  const currentVer=$('runningVersion')?.textContent||'this release';
  if(!confirm(`Update the installed Manager and all installed components to v${currentVer}?\n\nExisting settings and service paths will be preserved.`))return;
  const result=await api('/api/update/self',{confirmed:true});
- tab('install');
  showManagerUpdate({running:true,output:result.message});
  void watchManagerUpdate({reload:true});
 }
@@ -1629,7 +1919,7 @@ $('controllerSelect').onchange=()=>run(async()=>{
  changedSections.delete('controllers');
  await loadController();
 });
-$('controllerPreferred').onchange=()=>run(async()=>{const which=$('controllerPreferred').value;const result=await api('/api/controller/preference',{which});preferredController=which;const order=result.controllerOrder;reorderControllerSelect($('controllerSelect'),order);reorderControllerSelect($('controllerPreferred'),order);notify('Preferred controller saved. It will appear first in KDE, LAN Web, Decky and PDF.');});
+$('controllerPreferred').onchange=()=>run(async()=>{const which=$('controllerPreferred').value;const result=await api('/api/controller/preference',{which});preferredController=which;const order=result.controllerOrder;reorderControllerSelect($('controllerSelect'),order);reorderControllerSelect($('controllerPreferred'),order);notify('Preferred controller saved. It will appear first in KDE, BSM Remote, Decky and PDF.');});
 $('controllerAdd').onclick=()=>run(async()=>{
  const defaultAction=aliasOptions()[0];
  if(!defaultAction)throw Error('Create an action alias before adding a shortcut.');
@@ -1882,49 +2172,51 @@ async function previewCleanup(mode){
   resetToken=null;cleanupMode=null;
   selectedRemovalToken=null;selectedRemovalComponents=null;
   $('resetConfirmArea').hidden=true;$('resetWord').value='';$('resetCheck').checked=false;
-  const removeDependencies=mode==='uninstall'&&$('removeDependencies').checked;
+  const removeDependencies=mode==='complete'&&$('removeDependencies').checked;
   const r=await api('/api/reset/preview',{mode,removeDependencies});
   if(epoch!==installDraftEpoch||currentTab!=='install')return;
   output('resetLog',r.output);
   resetToken=r.resetToken;cleanupMode=mode;
-  const phrase=mode==='uninstall'?'UNINSTALL':'RESET';
+  const phrase={uninstall:'UNINSTALL',complete:'CLEANUP',reset:'RESET'}[mode];
   $('cleanupWordLabel').textContent=`Type ${phrase} to confirm irreversible removal`;
   $('resetWord').placeholder=phrase;
-  $('cleanupDescription').textContent=mode==='uninstall'
-    ? 'Full uninstall: the KDE application, launcher, icon, all managed modules and user settings will be removed.'
-    : 'Component reset: settings and installed modules will be removed, but the KDE application remains available.';
-  $('resetNow').textContent=mode==='uninstall'?'Confirm Uninstall Everything':'Confirm Component Reset';
+  $('cleanupDescription').textContent={
+   uninstall:'Remove installed components while keeping settings and certificates for reinstallation.',
+   complete:'Permanently remove Manager data, certificates, settings and the KDE application.',
+   reset:'Remove settings and components while keeping the KDE application.'
+  }[mode];
+  $('resetNow').textContent={uninstall:'Confirm Uninstall',complete:'Confirm Complete Cleanup',reset:'Confirm Component Reset'}[mode];
   $('resetConfirmArea').hidden=false;
   updateResetEnabled();notify('Cleanup preview generated. No changes made.');
 }
 $('resetPreview').onclick=()=>run(()=>previewCleanup('reset'));
 $('uninstallPreview').onclick=()=>run(()=>previewCleanup('uninstall'));
+$('completeCleanupPreview').onclick=()=>run(()=>previewCleanup('complete'));
 $('removeDependencies').onchange=()=>{
  resetToken=null;
  $('resetConfirmArea').hidden=true;
  $('resetLog').hidden=true;
 };
 function updateResetEnabled(){
-  const phrase=cleanupMode==='uninstall'?'UNINSTALL':'RESET';
+  const phrase={uninstall:'UNINSTALL',complete:'CLEANUP',reset:'RESET'}[cleanupMode];
   $('resetNow').disabled=!(resetToken&&cleanupMode&&$('resetWord').value===phrase&&$('resetCheck').checked);
 }
 $('resetWord').oninput=updateResetEnabled;$('resetCheck').onchange=updateResetEnabled;
 $('resetNow').onclick=()=>run(async()=>{
   if(!resetToken||!cleanupMode)throw Error('Preview the selected cleanup mode first.');
-  const phrase=cleanupMode==='uninstall'?'UNINSTALL':'RESET';
+  const phrase={uninstall:'UNINSTALL',complete:'CLEANUP',reset:'RESET'}[cleanupMode];
   if($('resetWord').value!==phrase||!$('resetCheck').checked)throw Error('Type '+phrase+' and confirm the cleanup.');
-  const warning=cleanupMode==='uninstall'
-    ? 'FINAL CONFIRMATION: Completely uninstall the Manager, the KDE application/launcher, Decky plugin, all optional modules, custom actions and settings? This cannot be undone.'
-    : 'FINAL CONFIRMATION: Remove all installed Manager modules, settings and custom actions, while keeping the KDE application? This cannot be undone.';
+  const warning=$('cleanupDescription').textContent+' Continue with removal?';
   if(!confirm(warning))return;
   const mode=cleanupMode;
-  const r=await api('/api/reset/start',{resetToken,mode,confirmation:phrase,confirmed:true,removeDependencies:mode==='uninstall'&&$('removeDependencies').checked});
+  const r=await api('/api/reset/start',{resetToken,mode,confirmation:phrase,confirmed:true,removeDependencies:mode==='complete'&&$('removeDependencies').checked});
   resetToken=null;cleanupMode=null;
   selectedRemovalToken=null;selectedRemovalComponents=null;
   selectionState();
   notify(r.message);$('resetConfirmArea').hidden=true;
-  watchOperation(r,mode==='reset'?'Component reset':'Full uninstall');
-  output('resetLog','Complete the confirmation in Konsole. The operation log will appear above when cleanup finishes.');
+  output('resetLog','Follow any administrator prompts in Konsole. The operation log will appear above when cleanup finishes.');
+  const status=await watchComponentOperation(r,{reset:'Component reset',uninstall:'Uninstall',complete:'Complete Cleanup'}[mode],{refresh:false});
+  if(status?.success)output('resetLog','Cleanup finished. You can close the Manager.');
 });
 $('runDiagnostic').onclick=()=>run(async()=>{const r=await api('/api/diagnose',{});output('diagnosticLog',r.output)});
 $('refreshDiagnosticState').onclick=()=>run(async()=>{await loadState();notify('Service status refreshed.');});
@@ -1934,16 +2226,10 @@ document.querySelectorAll('[data-doc]').forEach(button=>button.onclick=()=>run(a
  output('docLog',result.text);
  if(button.dataset.docJump)$('docLog').scrollIntoView({block:'start'});
 }));
-if(LAN_MODE){
- $('custom').querySelector('.lead')?.append(' Use KDE Manager to import, register or remove scripts.');
- $('overviewMode').textContent='LAN Web Interface';
- $('quit').textContent='Sign out';
- $('install').querySelector('.lead').textContent='Review installed components. Use the KDE Manager for local installation, updates and removal.';
- $('quit').onclick=()=>run(async()=>{await api('/api/logout',{});location.reload();});
-}else $('quit').onclick=()=>run(async()=>{if(!confirm('Close Bazzite Shortcuts Manager?'))return;await api('/api/stop',{});document.body.innerHTML='<main style="padding:4rem;color:white;font:20px system-ui">Manager closed. You can close this window.</main>';try{window.close()}catch(_){}});
+ $('quit').onclick=()=>run(async()=>{if(!confirm('Close Bazzite Shortcuts Manager?'))return;await api('/api/stop',{});document.body.innerHTML='<main style="padding:4rem;color:white;font:20px system-ui">Manager closed. You can close this window.</main>';try{window.close()}catch(_){}});
 run(async()=>{
  const state=await loadState();
  if(!state.installed.core&&!state.installed.controllers)tab('install');
 });
-if(!LAN_MODE)void watchManagerUpdate();
+void watchManagerUpdate();
 </script></body></html>

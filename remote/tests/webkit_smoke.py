@@ -8,11 +8,13 @@ import tempfile
 import threading
 import time
 import sys
+import ssl
+import subprocess
 
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('WebKit', '6.0')
-from gi.repository import GLib, Gtk, WebKit
+from gi.repository import Gio, GLib, Gtk, WebKit
 
 
 class StaticHandler(SimpleHTTPRequestHandler):
@@ -75,15 +77,33 @@ def main():
         sys.path.insert(0,str(root/'sources'))
         from remote_access import qr_matrix
 
-        payload = {'endpoint':'https://fixture.example.test:8766','name':'QR Fixture',
+        cert, key = Path(work)/'fixture.crt', Path(work)/'fixture.key'
+        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+                        '-subj','/CN=localhost.localdomain','-addext','subjectAltName=DNS:localhost.localdomain',
+                        '-out',str(cert),'-keyout',str(key)],check=True,capture_output=True)
+        class LocalTLS(ThreadingHTTPServer):
+            address_family = __import__('socket').AF_INET6
+        https = LocalTLS(('::1',0),partial(StaticHandler,directory=directory))
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert,key)
+        https.socket = tls.wrap_socket(https.socket,server_side=True)
+        worker = threading.Thread(target=https.serve_forever,daemon=True)
+        worker.start()
+        session.allow_tls_certificate_for_host(Gio.TlsCertificate.new_from_file(str(cert)),'localhost.localdomain')
+        tls_url = f'https://localhost.localdomain:{https.server_port}/'
+        view.load_uri(tls_url)
+        loaded()
+        payload = {'endpoint':tls_url.rstrip('/'),'name':'QR Fixture',
                    'mac':'','code':'a'*43}
         fragment = urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip('=')
-        matrix = qr_matrix(url + '#pair=' + fragment)
+        matrix = qr_matrix(tls_url + '#pair=' + fragment)
         assert matrix, 'libqrencode is required for the camera fixture'
         run("location.hash='#settings';return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Settings')
         run('const matrix = ' + json.dumps(matrix) + '''
           const camera = document.createElement('canvas');
+          camera.style.cssText = 'position:fixed;left:0;top:0;width:8px;height:8px;pointer-events:none';
+          document.body.append(camera);
           const size = camera.width = camera.height = (matrix.length + 8) * 7;
           const draw = camera.getContext('2d');
           const frame = () => {
@@ -95,15 +115,81 @@ def main():
             }));
           };
           frame();
+          await new Promise(resolve=>requestAnimationFrame(resolve));
           const stream = camera.captureStream(12);
-          const timer = setInterval(() => stream.active ? frame() : clearInterval(timer), 90);
+          const track = stream.getVideoTracks()[0];
+          const timer = setInterval(() => {
+            if (!stream.active) { clearInterval(timer); camera.remove(); return; }
+            frame();
+            track.requestFrame?.();
+          },90);
           window.cameraFixture = stream;
-          Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async () => stream}});
+          window.qrImageFixture = camera;
+          Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async () => stream},configurable:true});
           [...document.querySelectorAll('button')].find(button => button.textContent === 'Scan QR code').click();
           return true;
         ''')
-        wait_for(lambda: 'Pair with QR Fixture' in run('return document.querySelector("main").innerText'))
+        try:
+            wait_for(lambda: 'Pair with QR Fixture' in run('return document.querySelector("main").innerText'))
+        except AssertionError as error:
+            raise AssertionError(run("""const v=document.querySelector('.scanner video');
+              return JSON.stringify({message:document.querySelector('.scanner [role=status]')?.textContent,
+              ready:v?.readyState,width:v?.videoWidth,playing:!v?.paused,
+              active:window.cameraFixture?.active,banner:document.querySelector('#banner').textContent});""")) from error
         assert run('return window.cameraFixture.active') == 'false'
+        assert 'Pairing code' not in run('return document.querySelector("main").innerText')
+        run("""
+          const button = text => [...document.querySelectorAll('button')].find(item => item.textContent === text);
+          button('Use another invitation').click();
+          navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+          button('Scan QR code').click();
+          return true;
+        """)
+        wait_for(lambda: 'Camera access was denied.' in run('return document.querySelector(".scanner").innerText'))
+        assert run('return document.querySelector("input[data-qr-image=photo]").getAttribute("capture")') == 'environment'
+        run("""
+          const blob = await new Promise(resolve => window.qrImageFixture.toBlob(resolve));
+          const files = new DataTransfer();
+          files.items.add(new File([blob],'pairing.png',{type:'image/png'}));
+          const picker = document.querySelector('input[data-qr-image=file]');
+          picker.files = files.files;
+          picker.dispatchEvent(new Event('change'));
+          return true;
+        """)
+        wait_for(lambda: 'Pair with QR Fixture' in run('return document.querySelector("main").innerText'))
+        assert run('return !document.querySelector(".scanner")') == 'true'
+        run("""
+          const button = text => [...document.querySelectorAll('button')].find(item => item.textContent === text);
+          button('Use another invitation').click();
+          button('Scan QR code').click();
+          const photo = document.createElement('canvas');
+          photo.width = 4480; photo.height = 2900;
+          const draw = photo.getContext('2d');
+          draw.fillStyle = '#aaa'; draw.fillRect(0,0,4480,2900);
+          draw.translate(4070,280); draw.rotate(Math.PI/2);
+          draw.imageSmoothingEnabled = false;
+          draw.drawImage(window.qrImageFixture,0,0,172,172);
+          const blob = await new Promise(resolve => photo.toBlob(resolve,'image/jpeg',.84));
+          const files = new DataTransfer();
+          files.items.add(new File([blob],'photo.jpg',{type:'image/jpeg'}));
+          const picker = document.querySelector('input[data-qr-image=photo]');
+          picker.files = files.files;
+          picker.dispatchEvent(new Event('change'));
+          return true;
+        """)
+        wait_for(lambda: 'Pair with QR Fixture' in run('return document.querySelector("main").innerText'))
+        view.load_uri(url)
+        loaded()
+        https.shutdown()
+        worker.join(timeout=3)
+        https.server_close()
+        run("location.hash='#settings';return true;")
+        wait_for(lambda: 'Scan the Manager QR with your device camera' in run('return document.querySelector("main").innerText'))
+        assert run('return ![...document.querySelectorAll("button")].some(b=>b.textContent==="Scan QR code")') == 'true'
+        payload['endpoint'] = url.rstrip('/')
+        external = urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip('=')
+        run(f"location.hash={json.dumps('pair=' + external)};return true;")
+        wait_for(lambda: 'Pair with QR Fixture' in run('return document.querySelector("main").innerText'))
         assert 'Pairing code' not in run('return document.querySelector("main").innerText')
         del payload['code']
         manual = urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip('=')
@@ -140,7 +226,20 @@ def main():
         view.load_uri(url)
         loaded()
         assert run("return document.querySelector('.hero h2')?.textContent") == 'Alpha'
-        assert run("return [...document.querySelectorAll('.quick a')].every(link=>link.getAttribute('aria-label') && !link.textContent)") == 'true'
+        assert run("return [...document.querySelectorAll('.quick a')].every(link=>link.querySelector('svg') && link.textContent.trim())") == 'true'
+        run("""
+          document.querySelector('.quick').closest('.card').querySelector('button').click();
+          const quick = document.querySelector('dialog[aria-label="Edit Quick Access"]');
+          quick.querySelector('button[aria-label="Move Keyboard up"]').click();
+          const clipboard = quick.querySelector('[data-quick-choice="clipboard"] input');
+          clipboard?.click();
+          [...quick.querySelectorAll('button')].find(button=>button.textContent==='Save').click();
+          return true;
+        """)
+        wait_for(lambda: run("return document.querySelector('.quick a').textContent") == 'Keyboard')
+        assert run("return !document.querySelector('.quick a[href=\"#clipboard\"]')") == 'true'
+        assert run("""const store=await import('./storage.js');
+          return (await store.pcs()).find(pc=>pc.id==='alpha').quickAccess[0]""") == 'keyboard'
         run("document.querySelector('#mobile-menu summary').click();return true;")
         assert run("return document.querySelector('#mobile-menu').open") == 'true'
         run("document.querySelector('#navigation a[href=\"#displays\"]').click();return true;")
@@ -241,7 +340,7 @@ def main():
         run("location.hash='#settings'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Settings')
         guide = run("return (await fetch(document.querySelector('main a[href=\"./guide.txt\"]').href)).text()")
-        assert 'Install on the phone' in guide
+        assert 'Pair and install the app on your device' in guide
         assert 'Send Phone Clipboard' in guide
         run("location.hash='#controllers'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Controllers')
@@ -318,6 +417,9 @@ def main():
           window.fetch = (url, opts) => {
             if (!url.startsWith(pc.endpoint + '/remote/v1/')) return original(url, opts);
             const route = url.split('/').at(-1);
+            if (route === 'wake-on-lan') return Promise.resolve(Response.json({observed:true,adapters:[
+              {interface:'eno1',mac:'02:00:00:00:00:07',supported:true,enabled:true}
+            ]}));
             window.syncRequests.push(route);
             if (route === 'connected-displays') return Promise.resolve(Response.json({canSelect:true,connected:outputs}));
             if (route === 'select-display') {
@@ -375,6 +477,7 @@ def main():
         """)
         wait_for(lambda: run('return window.syncRequests.filter(route => route === "status").length >= 2') == 'true')
         assert json.loads(run('return JSON.stringify(window.syncRequests.slice(0,4))')) == ['snapshot','sync','status','status']
+        wait_for(lambda: '02:00:00:00:00:07' in run('return document.querySelector("#wake-on-lan-info").textContent'))
         run("location.hash='#audio'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Audio')
         run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Scan audio outputs').click();return true;")
@@ -446,6 +549,25 @@ def main():
         assert run("return document.querySelector('#banner').textContent") == ''
         run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Run').click();return true;")
         wait_for(lambda: run('return window.lastAction?.action') == 'fixture-power')
+        run("""
+          location.hash = '#actions';
+          return true;
+        """)
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Actions')
+        run("""
+          [...document.querySelectorAll('button')].find(item => item.textContent === 'Search Actions').click();
+          const search = document.querySelector('dialog input[type=search]');
+          search.value = 'fixture power';
+          search.dispatchEvent(new Event('input'));
+          return true;
+        """)
+        assert 'Fixture power action' in run('return document.querySelector("dialog").innerText')
+        run("""
+          window.lastAction = null;
+          [...document.querySelectorAll('dialog button')].find(button => button.textContent === 'Run').click();
+          return true;
+        """)
+        wait_for(lambda: run('return window.lastAction?.action') == 'fixture-power')
         run("location.hash='#displays'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Displays')
         run("""
@@ -459,7 +581,137 @@ def main():
         """)
         wait_for(lambda: run("return document.querySelector('#banner').textContent") == 'Changes saved on this device.')
         assert run("return !document.querySelector('main details[open], [data-apply-profile]') && scrollY === 0") == 'true'
+        keyboard_batches = json.loads(run(r"""
+          const {DesktopKeyboard} = await import('./desktop-keyboard.js');
+          const batches = [], controller = new AbortController();
+          const keyboard = new DesktopKeyboard(document,{
+            send:async edits => batches.push(edits), state:()=>{}, forward:()=>{},
+            error:message => {throw Error(message);}, signal:controller.signal,
+          });
+          if (!keyboard.toggle() || document.activeElement !== keyboard.input) throw Error('Proxy did not get focus');
+          const type = (text,inputType='insertText',isComposing=false) => {
+            keyboard.input.value = '\u200b'+text;
+            keyboard.input.dispatchEvent(new InputEvent('input',{inputType,isComposing,bubbles:true}));
+          };
+          type('C');type('Ca');type('Caf');type('Cafe 42');
+          await keyboard.flush();
+          type('Café 42','insertReplacementText');
+          await keyboard.flush();
+          keyboard.input.dispatchEvent(new CompositionEvent('compositionstart'));
+          type('Café 42 日','insertCompositionText',true);
+          await keyboard.flush();
+          if (batches.length !== 2) throw Error('Forwarded unfinished composition');
+          keyboard.input.dispatchEvent(new CompositionEvent('compositionend'));
+          type('Café 42 日本','insertCompositionText');
+          await keyboard.flush();
+          keyboard.input.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertLineBreak',cancelable:true}));
+          await keyboard.flush();
+          type('x');type('','deleteContentBackward');
+          await keyboard.flush();
+          keyboard.input.dispatchEvent(new InputEvent('beforeinput',{inputType:'deleteContentBackward',cancelable:true}));
+          await keyboard.flush();
+          type('Voce: sì!','insertReplacementText');
+          await keyboard.flush();
+          keyboard.paste('\n--copy 😀');
+          await keyboard.flush();
+          keyboard.toggle();
+          if (keyboard.active || document.activeElement === keyboard.input) throw Error('Proxy was not closed');
+          controller.abort();
+          return JSON.stringify(batches);
+        """))
+        assert keyboard_batches == [
+            [{'erase':0,'text':'Cafe 42'}], [{'erase':4,'text':'é 42'}],
+            [{'erase':0,'text':' 日本'}], [{'key':'Enter'}], [{'erase':1}],
+            [{'erase':0,'text':'Voce: sì!'}], [{'erase':0,'text':'\n--copy 😀'}],
+        ], keyboard_batches
+        assert run("""
+          const {playbackState} = await import('./desktop-audio.js');
+          return playbackState({packets:10,samples:480,time:1},{packets:30,samples:1440,time:2}) === 'playing' &&
+            playbackState({packets:10,samples:480,time:1},{packets:30,samples:480,time:2}) === 'stalled' &&
+            playbackState({packets:10,samples:480,time:1},{packets:10,samples:480,time:1}) === 'waiting';
+        """) == 'true'
+        assert run("""
+          const {desktopPage} = await import('./ui.js');
+          const {trackDesktopTools} = await import('./desktop-viewer.js');
+          const element = desktopPage({});
+          document.body.append(element);
+          const stage = element.querySelector('#desktop-stage'); stage.hidden = false;
+          const menu = stage.querySelector('#desktop-controls');
+          const tab = stage.querySelector('#desktop-tools-tab');
+          const area = stage.querySelector('#desktop-tools-area');
+          area.getBoundingClientRect = () => ({left:0,top:0,width:400,height:700});
+          localStorage.removeItem('bsm-stream-tools-position');
+          const aborter = new AbortController();
+          const tools = trackDesktopTools(stage,aborter.signal);
+          const emit = (type,x,y,pointerType='touch') => tab.dispatchEvent(new PointerEvent(type,{
+            bubbles:true,cancelable:true,pointerId:8,isPrimary:true,clientX:x,clientY:y,
+            pointerType,
+          }));
+          const click = () => tab.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+          if (area.dataset.edge !== 'left' || tab.style.top !== '350px') throw Error('Unexpected default Tools position');
+          emit('pointerdown',22,350); emit('pointerup',22,350); click();
+          if (!menu.open) throw Error('A tap did not open Tools');
+          tools.close();
+          emit('pointerdown',22,350); emit('pointercancel',22,350); click();
+          if (menu.open) throw Error('A cancelled drag opened Tools');
+          emit('pointerdown',22,350);
+          await new Promise(resolve=>setTimeout(resolve,360));
+          emit('pointermove',380,240); emit('pointerup',380,240); click();
+          if (menu.open || area.dataset.edge !== 'right') throw Error('A touch drag did not dock on the right');
+          emit('pointerdown',378,240,'mouse');
+          await new Promise(resolve=>setTimeout(resolve,360));
+          emit('pointermove',210,15,'mouse'); emit('pointerup',210,15,'mouse'); click();
+          if (menu.open || area.dataset.edge !== 'top') throw Error('A mouse drag did not dock on top');
+          aborter.abort();
+          const resumed = new AbortController();
+          trackDesktopTools(stage,resumed.signal);
+          if (area.dataset.edge !== 'top' || tab.style.left !== '210px') throw Error('Tools position was not restored');
+          area.getBoundingClientRect = () => ({left:0,top:0,width:700,height:290});
+          stage.dispatchEvent(new Event('desktop-viewport'));
+          if (tab.style.left !== '367.5px') throw Error('Rotation did not preserve the position on the edge');
+          document.dispatchEvent(new KeyboardEvent('keydown',{code:'F10',ctrlKey:true,shiftKey:true}));
+          if (!menu.open) throw Error('The shortcut did not open Tools');
+          resumed.abort();
+          const closed = !menu.open;
+          element.remove();
+          return closed;
+        """) == 'true'
+        assert run("""
+          const {desktopPage} = await import('./ui.js');
+          const {desktopPan} = await import('./desktop-viewer.js');
+          const element = desktopPage({});
+          document.body.append(element);
+          const stage = element.querySelector('#desktop-stage'); stage.hidden = false;
+          stage.querySelector('#desktop-tools-area').getBoundingClientRect = () => ({top:0,height:350});
+          const pan = stage.querySelector('#desktop-pan');
+          pan.setPointerCapture = () => {};
+          const iframe = document.createElement('iframe');
+          stage.querySelector('#desktop-viewer').append(iframe);
+          iframe.getBoundingClientRect = () => ({top:0,width:400,height:750});
+          const controller = new AbortController();
+          const move = desktopPan(stage,controller.signal,{close(){}});
+          move.attach(iframe,controller.signal);
+          stage.classList.add('desktop-keyboard-open');
+          move.toggle();
+          const emit = (type,x,y) => pan.dispatchEvent(new PointerEvent(type,{
+            bubbles:true,cancelable:true,isPrimary:true,pointerId:4,button:0,clientX:x,clientY:y,
+          }));
+          emit('pointerdown',180,300); emit('pointermove',250,180); emit('pointerup',250,180);
+          const css = iframe.contentDocument.documentElement.style;
+          if (css.getPropertyValue('--view-x') !== '70px' || css.getPropertyValue('--view-y') !== '-120px')
+            throw Error('Move View did not translate the viewer');
+          if (stage.querySelector('#desktop-reset-view').hidden) throw Error('No reset for shifted viewer');
+          stage.classList.remove('desktop-keyboard-open');
+          stage.dispatchEvent(new Event('keyboard-visibility'));
+          if (css.getPropertyValue('--view-y') !== '0px') throw Error('Keyboard dismissal did not restore the view');
+          move.toggle();
+          if (!pan.hidden) throw Error('Local drag layer blocked remote inputs after leaving Move View');
+          controller.abort();
+          element.remove();
+          return true;
+        """) == 'true'
         print('WebKitGTK verified display profile confirmations, in-app QR scanning, clipboard controls, direct display, action and audio selection, offline launch and independent drafts.')
+        print('WebKitGTK verified native keyboard editing, audio progress diagnostics, HTTPS QR photo recovery, movable Tools and local view panning.')
         page.destroy()
 
 

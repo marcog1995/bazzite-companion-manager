@@ -10,7 +10,6 @@ from release_manager import _atomic_bytes
 
 COMMANDS = {
     'ssh': {'sshd':'openssh-server'},
-    'bsm-remote': {'lego':'lego'},
     'clipboard': {'ydotool':'ydotool','ydotoold':'ydotool','wl-copy':'wl-clipboard',
                   'wl-paste':'wl-clipboard','xclip':'xclip'},
     'audio': {'pactl':'pulseaudio-utils','playerctl':'playerctl'},
@@ -18,7 +17,9 @@ COMMANDS = {
     'steam': {'xprop':'xprop'},
     'system': {'bluetoothctl':'bluez','nmcli':'NetworkManager'},
 }
-PACKAGES = frozenset({'bluez','qrencode-libs'} | {package for group in COMMANDS.values() for package in group.values()})
+PACKAGES = frozenset({'bluez','qrencode-libs','lego','tailscale'} |
+                     {package for group in COMMANDS.values() for package in group.values()})
+EXTERNAL_SERVICES = {'tailscaled.service':'tailscale','ydotool.service':'ydotool'}
 ZONE = re.compile(r'[A-Za-z0-9_-]{1,63}')
 
 
@@ -43,6 +44,10 @@ def read(home):
             raise ValueError('Invalid Manager dependency ledger.')
     if not isinstance(data.get('ssh',{}),dict) or not isinstance(data.get('firewall',[]),list):
         raise ValueError('Invalid Manager dependency ledger.')
+    services = data.get('services',{})
+    if not isinstance(services,dict) or any(
+            unit not in EXTERNAL_SERVICES or not isinstance(state,dict) for unit,state in services.items()):
+        raise ValueError('Invalid Manager service ownership record.')
     return data
 
 
@@ -90,7 +95,8 @@ def stage(home, packages, runner, *, idempotent=False):
     if before is not None and after is not None:
         owned = set(data.get('packages',[])) & PACKAGES
         data['packages'] = sorted((owned & after) | (pending & new & (after-before)))
-    data['preexisting'] = sorted((set(data.get('preexisting',[])) | preexisting) & PACKAGES)
+    data['preexisting'] = sorted(((set(data.get('preexisting',[])) | preexisting) &
+                                  PACKAGES) - set(data.get('packages',[])))
     write(home,data)
 
 
@@ -110,6 +116,17 @@ def remember_ssh(home, *, enabled=False, started=False, zone=None, permanent=Fal
     write(home,data)
 
 
+def remember_service(home, unit, *, enabled=False, started=False):
+    if unit not in EXTERNAL_SERVICES:
+        raise ValueError('Unknown external service.')
+    if enabled or started:
+        data = read(home)
+        previous = data.setdefault('services',{}).get(unit,{})
+        data['services'][unit] = {'enabled':enabled or previous.get('enabled') is True,
+                                  'started':started or previous.get('started') is True}
+        write(home,data)
+
+
 def plan(home):
     data = read(home)
     layers = requested_layers()
@@ -124,22 +141,29 @@ def plan(home):
             'preserved':sorted(package for package in PACKAGES
                                if package in preexisting or (layers is not None and package not in layers
                                                               and rpm_present(package) is True)),
-            'firewall':firewall,'ssh':ssh,'layersAvailable':layers is not None}
+            'firewall':firewall,'ssh':ssh,'services':data.get('services',{}),'layersAvailable':layers is not None}
 
 
 def description(plan):
     lines = ['Dependency removal preview (applies only to a full uninstall).']
+    if plan.get('error'):
+        return lines[0]+' External cleanup is unavailable: '+plan['error']
     if not plan['layersAvailable']:
         lines.append('RPM deployment information unavailable. Installed packages will be preserved.')
     lines.append('Manager-installed RPM layers: '+(', '.join(plan['known']) or 'none'))
     lines.append('Layered packages with unknown origin: '+(', '.join(plan['unknown']) or 'none'))
     if plan['unknown']:
-        lines.append('Unknown layers require separate confirmation in Konsole.')
+        lines.append('Layers with unknown ownership are preserved.')
     lines.append('System or pre-existing packages kept: '+(', '.join(plan['preserved']) or 'none detected'))
     if plan['ssh'].get('enabled') is True:
         lines.append('Restore the prior disabled state of sshd.service.')
     if plan['ssh'].get('started') is True:
         lines.append('Stop sshd.service (started by the Manager).')
+    for unit,state in plan['services'].items():
+        if state.get('enabled') is True:
+            lines.append('Restore the prior disabled state of '+unit+'.')
+        if state.get('started') is True:
+            lines.append('Stop '+unit+' (started by the Manager).')
     for entry in plan['firewall']:
         lines.append('Remove the Manager SSH firewall allowance for zone '+entry['zone']+
                      (' (permanent).' if entry['permanent'] else ' (runtime).'))
@@ -147,37 +171,68 @@ def description(plan):
     return '\n'.join(lines)
 
 
-def remove(home, shown, *, include_unknown, runner=subprocess.run):
+def remove(home, shown, *, keep_packages=(), runner=subprocess.run):
+    if shown.get('error'):
+        raise ValueError(shown['error'])
     current = plan(home)
     if shown != current:
         raise ValueError('Dependency or service state changed. Review a new uninstall preview.')
     selected = set(current['known'])
-    if include_unknown:
-        selected.update(current['unknown'])
     data = read(home)
-    if selected:
-        runner(['sudo','rpm-ostree','uninstall',*sorted(selected)],check=True)
-        data['packages'] = sorted(set(data.get('packages',[]))-selected)
-        write(home,data)
+    errors = []
+    selected.difference_update(keep_packages)
+    if not current['layersAvailable'] and data.get('packages'):
+        errors.append('RPM deployment information is unavailable. The package record was kept.')
+    if 'tailscale' not in keep_packages and (
+            'tailscale' in selected or 'tailscaled.service' in current['services']):
+        import remote_tailscale
+        try:
+            if 'tailscale' not in data.get('packages',[]) or remote_tailscale.other_uses():
+                print('Tailscale was kept because it is pre-existing or has other network settings or routes.')
+                keep_packages = {*keep_packages,'tailscale'}
+        except ValueError as error:
+            errors.append(str(error))
+            keep_packages = {*keep_packages,'tailscale'}
+    selected.difference_update(keep_packages)
     for entry in current['firewall']:
         cmd = ['sudo','firewall-cmd', '--zone='+entry['zone']]
         if entry['permanent']:
             cmd.append('--permanent')
-        result = runner([*cmd,'--query-service=ssh'],capture_output=True)
-        if result.returncode == 0:
-            runner([*cmd,'--remove-service=ssh'],check=True)
-        elif result.returncode != 1 or result.stdout.strip() != b'no':
-            raise ValueError('Could not verify the Manager SSH firewall rule. Start firewalld and retry.')
-        data['firewall'].remove(entry)
-        write(home,data)
-    ssh = current['ssh']
-    for action, key in (('disable','enabled'),('stop','started')):
-        if ssh.get(key) is True:
-            result = runner(['systemctl','show','--property=LoadState','--value','sshd.service'],
-                            capture_output=True,check=True)
-            if result.stdout.strip() != b'not-found':
-                runner(['sudo','systemctl',action,'sshd.service'],check=True)
-            data['ssh'].pop(key,None)
+        try:
+            result = runner([*cmd,'--query-service=ssh'],capture_output=True)
+            if result.returncode == 0:
+                runner([*cmd,'--remove-service=ssh'],check=True)
+            elif result.returncode != 1 or result.stdout.strip() != b'no':
+                raise ValueError('Could not verify the Manager SSH firewall rule. Start firewalld and retry.')
+            data['firewall'].remove(entry)
             write(home,data)
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            errors.append(f'SSH firewall rule for {entry["zone"]}: {error}')
+    services = {'sshd.service':data.setdefault('ssh',{}),**data.get('services',{})}
+    for unit,state in services.items():
+        package = EXTERNAL_SERVICES.get(unit,'openssh-server')
+        if package in keep_packages:
+            continue
+        for action,key in (('disable','enabled'),('stop','started')):
+            if state.get(key) is not True:
+                continue
+            try:
+                result = runner(['systemctl','show','--property=LoadState','--value',unit],
+                                capture_output=True,check=True)
+                if result.stdout.strip() != b'not-found':
+                    runner(['sudo','systemctl',action,unit],check=True)
+                state.pop(key,None)
+                write(home,data)
+            except (OSError,ValueError,subprocess.SubprocessError) as error:
+                errors.append(f'{action} {unit}: {error}')
+                selected.discard(package)
     if selected:
-        print('Dependency removal staged. Restart Bazzite to complete it.')
+        try:
+            runner(['sudo','rpm-ostree','uninstall',*sorted(selected)],check=True)
+            data['packages'] = sorted(set(data.get('packages',[]))-selected)
+            write(home,data)
+            print('Dependency removal staged. Restart Bazzite to complete it.')
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            errors.append(f'RPM layers: {error}')
+    if errors:
+        raise ValueError('\n'.join(errors))

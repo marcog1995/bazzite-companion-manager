@@ -13,7 +13,8 @@ import subprocess
 import sys
 import tempfile
 
-from release_manager import KEYBOARD_UNITS, LEGACY_KEYBOARD_UNITS, installation_lock, lan_http_marker
+from release_manager import (KEYBOARD_UNITS, LEGACY_KEYBOARD_UNITS, REMOTE_DEVICES_FILE,
+                             REMOTE_INVITE_FILE, installation_lock, lan_http_marker)
 
 HOME = Path.home()
 APP = HOME / '.local/share/bazzite-shortcuts-manager'
@@ -74,10 +75,12 @@ def snapshot_paths(parts, directory, system_backups, extra_paths=()):
     privileged = []
     if 'displays' in parts:
         user.append(CONF/'displays.json')
-    if parts & {'lan-web','bsm-remote'}:
-        user.extend([USER_UNITS/LAN_UNIT,lan_http_marker(HOME)])
     if 'bsm-remote' in parts:
-        user.extend([APP/'remote-app',CONF/'remote-tls/imported',CONF/'remote-settings.json'])
+        user.extend([USER_UNITS/LAN_UNIT,lan_http_marker(HOME),CONF/'lan-credentials.json',
+                     APP/'remote-app',CONF/'remote-tls/imported',CONF/'remote-settings.json',
+                     CONF/'remote-https-settings.json',CONF/REMOTE_DEVICES_FILE,CONF/REMOTE_INVITE_FILE])
+    if 'remote-desktop' in parts:
+        user.extend([APP/'remote-desktop',CONF/'remote-desktop'])
     if 'controller-runtime' in parts:
         user.extend([APP/'controllers', CONF/'controllers/steam.json',
                      CONF/'controllers/generic.json', CONF/'preferences.json'])
@@ -132,7 +135,7 @@ def snapshot_paths(parts, directory, system_backups, extra_paths=()):
 
 def snapshot_services(parts, *, installing):
     user, system = [], []
-    if parts & {'lan-web','bsm-remote'}:
+    if 'bsm-remote' in parts:
         user.append(LAN_UNIT)
     if 'controller-runtime' in parts:
         user.extend(CONTROLLER_UNITS)

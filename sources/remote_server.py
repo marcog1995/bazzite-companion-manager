@@ -1,59 +1,140 @@
-"""Version 1 of the optional HTTPS listener hosted by the LAN service."""
+"""Shared BSM Remote application and independent connection listeners."""
 from __future__ import annotations
 
 from collections import deque
-from http.server import BaseHTTPRequestHandler
+from http.client import HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import re
+import signal
 import ssl
 import subprocess
 import threading
 import time
+import release_manager
 from urllib.parse import urlsplit, parse_qs
 
 import manager as bsm
 import remote_access as access
 import remote_acme
+import remote_tailscale
+import remote_desktop as desktop
+import remote_layout
 import remote_sync as sync
-from lan_server import LimitedServer
 
 PREFIX = '/remote/v1/'
 STATIC = access.STATIC
 ROUTES = {
-    'GET': {'status', 'snapshot', 'audio', 'audio-outputs', 'displays', 'connected-displays', 'changes'},
-    'POST': {'pair', 'sync', 'action', 'clipboard', 'apply-display', 'custom-details', 'select-audio-output', 'select-display'},
+    'GET': {'status', 'snapshot', 'audio', 'audio-outputs', 'displays', 'connected-displays', 'changes',
+            'desktop-displays', 'aliases', 'host-info', 'wake-on-lan'},
+    'POST': {'pair', 'sync', 'action', 'clipboard', 'apply-display', 'custom-details', 'select-audio-output', 'select-display',
+             'desktop-start', 'desktop-refresh', 'desktop-stop', 'desktop-text', 'aliases-update', 'profile-exchange',
+             'diagnostics', 'action-preview', 'display-preview', 'display-audio-test','keyboard-defaults'},
 }
 
 
-class RemoteServer(LimitedServer):
-    def __init__(self, config):
-        self.config = config
-        self.tls = access.tls_context(config)
-        self.attempts = {'pair': deque(), 'auth': deque()}
-        endpoint = urlsplit(config['endpoint'])
-        super().__init__((config['bind'], endpoint.port or 443), RemoteHandler)
+def action_entry(action, scopes):
+    entry = next((entry for group in sync.catalog()['groups'] for entry in group['entries']
+                  if entry['id'] == action and entry['runnable']), None)
+    if entry is None or 'control' not in scopes or (entry['custom'] and 'custom' not in scopes):
+        raise PermissionError
+    return entry
+
+
+class RemoteApplication:
+    def __init__(self):
+        self.desktop = desktop.Sessions({},bsm.connected_displays,remote_layout.Layout(bsm.SCREENS,desktop.session_kind))
+        self.attempts = {'pair':deque(),'auth':deque()}
+        self.slots = threading.BoundedSemaphore(12)
+        self.action_gate = threading.BoundedSemaphore(1)
+        self.session_lock = threading.Lock()
         try:
             self.changes = sync.ConfigurationChanges()
         except OSError:
             self.changes = None
 
+    def close(self):
+        try:
+            self.desktop.close()
+        finally:
+            if self.changes is not None:
+                self.changes.close()
+                self.changes = None
+
+
+class RemoteServer(ThreadingHTTPServer):
+    daemon_threads = True
+    block_on_close = False
+    request_queue_size = 16
+    allow_reuse_address = True
+
+    def __init__(self, config, application=None):
+        self.config = config
+        kind = access.mode(config)
+        if kind not in ('http','https','tailscale') or urlsplit(config['endpoint']).scheme != (
+                'http' if kind == 'http' else 'https'):
+            raise ValueError('The BSM Remote connection mode and address do not match.')
+        direct = access.direct_tailscale(config)
+        if direct:
+            remote_tailscale.local_tailscale_address(config['bind'])
+        self.tls = access.tls_context(config) if kind == 'https' or direct else None
+        self.finished = threading.Event()
+        self.application = None
+        self.owns_application = application is None
+        # socketserver can call server_close() before the listener has started.
+        super().__init__(access.listener(config), RemoteHandler)
+        if application is None:
+            application = RemoteApplication()
+        self.application = application
+        self.desktop = application.desktop
+        self.changes = application.changes
+        self.attempts = application.attempts
+        self.slots = application.slots
+        self.action_gate = application.action_gate
+        self.session_lock = application.session_lock
+
     def server_close(self):
-        if self.changes:
-            self.changes.close()
-            self.changes = None
-        super().server_close()
+        self.finished.set()
+        try:
+            if self.application is not None:
+                if self.owns_application:
+                    self.application.close()
+                else:
+                    self.desktop.end(remote=self.config)
+        finally:
+            super().server_close()
 
     def process_request_thread(self, request, client_address):
         try:
             request.settimeout(8)
-            with self.tls.wrap_socket(request, server_side=True) as secure:
-                self.finish_request(secure, client_address)
+            if self.tls is None:
+                self.finish_request(request, client_address)
+            else:
+                with self.tls.wrap_socket(request, server_side=True) as secure:
+                    self.finish_request(secure, client_address)
         except (OSError, ssl.SSLError):
             pass
         finally:
             self.shutdown_request(request)
             self.slots.release()
+
+    def process_request(self,request,client_address):
+        config = self.config
+        kind = access.mode(config)
+        if ((kind == 'http' and not access.same_lan(config, client_address[0]))
+                or (kind == 'tailscale' and not (
+                    access.tail_ipv4(client_address[0]) if access.direct_tailscale(config)
+                    else client_address[0] == '127.0.0.1'))
+                or not self.slots.acquire(blocking=False)):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request,client_address)
+        except Exception:
+            self.slots.release()
+            raise
 
     def rate(self, key, limit, seconds):
         with self.session_lock:
@@ -83,14 +164,24 @@ class ClipboardError(ValueError):
     pass
 
 
-def clipboard(data):
+def clipboard(data, *, plain=False):
     command = bsm.BIN / 'clipboard-ssh'
     if not command.is_file():
         raise ClipboardError('Install the Clipboard component in the Manager.')
     operation = data.get('operation')
     read = operation == 'read'
     encoded = b''
-    if not read:
+    if plain and operation == 'live-edits':
+        edits = data.get('edits')
+        if not isinstance(edits,list) or not 1 <= len(edits) <= 32:
+            raise ClipboardError('Invalid remote keyboard batch.')
+        try:
+            encoded = json.dumps(edits,ensure_ascii=False,allow_nan=False).encode('utf-8')
+        except (UnicodeEncodeError,ValueError) as error:
+            raise ClipboardError('Invalid remote keyboard input.') from error
+        if len(encoded) > 65536:
+            raise ClipboardError('The remote keyboard batch is too large.')
+    elif not read:
         if operation not in ('insert', 'type', 'send', 'paste'):
             raise ClipboardError('Unknown clipboard operation.')
         value = data.get('text')
@@ -110,7 +201,8 @@ def clipboard(data):
     failure = ('Could not read the active PC clipboard. Copy plain text on the PC and try again.' if read else
                'The PC did not confirm text insertion. Check the Clipboard component and the active text field.')
     try:
-        result = subprocess.run(argv + (['--read'] if read else []), input=encoded,
+        option = ['--read'] if read else ['--live-edits'] if operation == 'live-edits' else ['--plain'] if plain else []
+        result = subprocess.run(argv + option, input=encoded,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=27)
         if result.returncode == 0:
             return {'text': result.stdout.decode('utf-8')} if read else {
@@ -122,10 +214,7 @@ def clipboard(data):
 
 def run_action(data, scopes):
     action = data.get('action')
-    entry = next((entry for group in sync.catalog()['groups'] for entry in group['entries']
-                  if entry['id'] == action and entry['runnable']), None)
-    if entry is None or 'control' not in scopes or (entry['custom'] and 'custom' not in scopes):
-        raise PermissionError
+    entry = action_entry(action,scopes)
     if entry['confirm'] and data.get('confirmation') != entry['confirm']:
         raise ValueError('Explicit confirmation required')
     result = bsm.run_test_action(action, '', True, data.get('confirmation'))
@@ -139,7 +228,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def send(self, code, payload=b'', mime='application/json; charset=utf-8', extra=None):
+    def send(self, code, payload=b'', mime='application/json; charset=utf-8', extra=None, *, embedded=False):
         if isinstance(payload, dict):
             payload = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode()
         self.send_response(code)
@@ -147,7 +236,9 @@ class RemoteHandler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(payload)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('X-Frame-Options', 'SAMEORIGIN' if embedded else 'DENY')
+        if embedded:
+            self.send_header('Permissions-Policy', 'camera=(), microphone=()')
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('Vary', 'Origin')
         origin = self.headers.get('Origin')
@@ -161,15 +252,45 @@ class RemoteHandler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
 
     def host_allowed(self):
-        return self.headers.get_all('Host') == [urlsplit(self.server.config['endpoint']).netloc]
+        config = self.server.config
+        hosts = self.headers.get_all('Host') or []
+        if len(hosts) != 1:
+            return False
+        kind = access.mode(config)
+        if kind == 'tailscale' and not access.direct_tailscale(config):
+            peers = self.headers.get_all('X-Forwarded-For') or []
+            if (self.client_address[0] != '127.0.0.1' or self.headers.get_all('X-Forwarded-Proto') != ['https']
+                    or self.headers.get_all('Tailscale-Funnel-Request')
+                    or len(peers) != 1 or not access.tail_peer(peers[0])):
+                return False
+        port = urlsplit(config['endpoint']).port
+        if kind == 'http' and hosts[0].lower() in [f'{name}:{port}' for name in config.get('aliases', ())]:
+            return True
+        return hosts[0] == urlsplit(config['endpoint']).netloc
+
+    def request_origin(self):
+        if access.mode(self.server.config) == 'http':
+            return 'http://' + self.headers['Host']
+        return self.server.config['origin']
+
+    def media_peer(self):
+        config = self.server.config
+        if access.mode(config) == 'tailscale' and not access.direct_tailscale(config):
+            peers = self.headers.get_all('X-Forwarded-For') or []
+            return remote_tailscale.peer_ipv4(peers[0]) if len(peers) == 1 else ''
+        return self.client_address[0]
 
     def request_origin_allowed(self):
         origin = self.headers.get_all('Origin') or []
-        if origin == [self.server.config['origin']]:
+        if origin == [self.request_origin()]:
             return True
         return not origin and self.server.config['origin'] == self.server.config['endpoint'] and self.command == 'GET'
 
     def do_OPTIONS(self):
+        if self.path.startswith(desktop.PREFIX):
+            return self.desktop_proxy()
+        if access.mode(self.server.config) in ('http','tailscale'):
+            return self.send(403, {'error': 'Cross-origin access is unavailable in this connection mode'})
         method = self.headers.get('Access-Control-Request-Method')
         headers = {h.strip().lower() for h in self.headers.get('Access-Control-Request-Headers', '').split(',')}
         route = urlsplit(self.path).path.removeprefix(PREFIX)
@@ -194,12 +315,20 @@ class RemoteHandler(BaseHTTPRequestHandler):
         return data
 
     def do_GET(self):
+        if self.path.startswith(desktop.PREFIX):
+            return self.desktop_proxy()
         if self.path.startswith(PREFIX):
             return self.dispatch()
         if not self.host_allowed():
             return self.send(403, {'error': 'Request denied'})
+        config = self.server.config
+        if not access.active_config(config):
+            return self.send(503, {'error':'This connection is disabled or restarting'})
         route = urlsplit(self.path).path.removeprefix('/') or 'index.html'
-        root = self.server.config.get('staticDirectory')
+        if route == '.well-known/bsm-remote':
+            kind = 'tailscale-cert' if access.direct_tailscale(config) else access.mode(config)
+            return self.send(204, extra={'X-BSM-Connection':kind})
+        root = config.get('staticDirectory')
         if not root or route not in STATIC:
             return self.send(404, {'error': 'Not found'})
         directory = Path(root).resolve()
@@ -209,7 +338,40 @@ class RemoteHandler(BaseHTTPRequestHandler):
         self.send(200, target.read_bytes(), STATIC[route])
 
     def do_POST(self):
+        if self.path.startswith(desktop.PREFIX):
+            return self.desktop_proxy()
         self.dispatch()
+
+    def do_PATCH(self):
+        self.desktop_proxy()
+
+    def do_DELETE(self):
+        self.desktop_proxy()
+
+    def desktop_proxy(self):
+        origin = self.headers.get_all('Origin') or []
+        config = self.server.config
+        if (not access.active_config(config) or not desktop.local_app(config)
+                or not self.path.startswith(desktop.PREFIX) or not self.host_allowed()
+                or (origin and origin != [self.request_origin()])
+                or self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin'
+                or (self.command in ('POST','PATCH','DELETE') and not origin)):
+            return self.send(403, {'error':'Request denied'})
+        sizes = self.headers.get_all('Content-Length') or ['0']
+        if self.headers.get('Transfer-Encoding') or len(sizes) != 1 or not re.fullmatch(r'[0-9]{1,6}', sizes[0]):
+            return self.send(400, {'error':'Invalid signaling request'})
+        size = int(sizes[0])
+        if size > 96_000:
+            return self.send(413, {'error':'Signaling request is too large'})
+        token = desktop.cookie_token('; '.join(self.headers.get_all('Cookie') or []), access.mode(config))
+        try:
+            code, result, mime, headers = self.server.desktop.forward(
+                token, self.media_peer(), self.command, self.path, self.headers, self.rfile.read(size),remote=config)
+        except PermissionError:
+            return self.send(403, {'error':'Remote Desktop session unavailable'})
+        except (OSError, ValueError, RuntimeError, HTTPException):
+            return self.send(503, {'error':'Remote Desktop signaling unavailable'})
+        return self.send(code,result,mime,headers,embedded=True)
 
     def dispatch(self):
         if not self.host_allowed() or not self.request_origin_allowed() or self.headers.get('X-BSM-Remote') != '1':
@@ -219,23 +381,72 @@ class RemoteHandler(BaseHTTPRequestHandler):
             return self.send(404, {'error': 'Unknown API route', 'protocol': 1})
         try:
             # Honor Disable immediately, including while the process is restarting.
-            config = access.settings()
-            if config != self.server.config or not config.get('enabled'):
+            config = self.server.config
+            if not access.active_config(config):
                 return self.send(503, {'error': 'BSM Remote is disabled or restarting'})
             if route == 'pair':
                 if not self.server.rate('pair', 8, 60):
                     return self.send(429, {'error': 'Wait before pairing again'})
                 data = self.content()
-                result = access.redeem(data.get('code'), data.get('deviceName'))
+                try:
+                    result = access.redeem(data.get('code'), data.get('deviceName'), config)
+                except access.ExpiredInvitation:
+                    return self.send(410,{'error':'This pairing invitation expired. Create a new code in the Manager.'})
                 return self.send(200, {**result, 'protocol': 1, 'manager': bsm.APP_VERSION})
             try:
-                device, scopes = access.authorize(self.headers.get('Authorization', ''))
+                device, scopes = access.authorize(self.headers.get('Authorization', ''),mode=access.mode(config))
             except PermissionError:
                 if not self.server.rate('auth', 40, 60):
                     return self.send(429, {'error': 'Wait before retrying authentication'})
                 return self.send(401, {'error': 'Pair this device again in the Manager'})
             if route in {'snapshot','sync','displays','changes','audio-outputs','connected-displays'} and 'configuration' not in scopes:
                 raise PermissionError
+            if route == 'desktop-displays':
+                streaming = desktop.status(self.server.config,diagnostics=False)
+                if 'streaming' not in scopes or not streaming['available']:
+                    raise PermissionError
+                session = self.server.desktop
+                changes = getattr(self.server,'changes',None)
+                cursor = changes.cursor if changes else None
+                with session.lock:
+                    layouts = None if session.current else session.layout.options()
+                    if layouts and not desktop.settings().get('managed'):
+                        layouts = {'adaptive':False,'profiles':[]}
+                    result = {'displays':desktop.display_options(session.inventory),'layouts':layouts,'cursor':cursor,
+                              'recoveryPending':session.layout_pending()}
+                return self.send(200,result)
+            if route.startswith('desktop-'):
+                data = self.content()
+                if 'streaming' not in scopes or not desktop.local_app(self.server.config):
+                    raise PermissionError
+                if route == 'desktop-start':
+                    if not self.server.action_gate.acquire(blocking=False):
+                        raise ValueError('Another action is running.')
+                    try:
+                        result, cookie = self.server.desktop.begin(device,self.media_peer(),data,remote=config)
+                    finally:
+                        self.server.action_gate.release()
+                    kind = access.mode(config)
+                    flags = '; Secure' if kind != 'http' else ''
+                    result['textAvailable'] = (bsm.BIN/'clipboard-ssh').is_file() and result.get('textMode') in ('wayland','game')
+                    return self.send(200,result,extra={'Set-Cookie':
+                        f'{desktop.cookie_name(kind)}={cookie}; Path=/desktop/; HttpOnly; SameSite=Strict{flags}'})
+                if route == 'desktop-text':
+                    live = 'edits' in data
+                    if live and not isinstance(data.get('inputId'),str):
+                        raise PermissionError
+                    payload = {'operation':'live-edits','edits':data['edits']} if live else {
+                        'operation':'insert','text':data.get('text')}
+                    result = self.server.desktop.insert_text(device,self.media_peer(),data.get('lease'),
+                        lambda: clipboard(payload,plain=True),input_id=data.get('inputId'),remote=config)
+                    return self.send(200,result)
+                if route == 'desktop-refresh':
+                    active = self.server.desktop.refresh(device,data.get('lease'),remote=config)
+                    changes = getattr(self.server,'changes',None)
+                    return self.send(200,{'active':active,'cursor':changes.cursor if changes else None})
+                else:
+                    self.server.desktop.end(device,data.get('lease'),remote=config)
+                    return self.send(200,{'active':False,'recoveryPending':self.server.desktop.layout_pending()})
             if self.command == 'GET':
                 result = self.read_route(route, scopes, device)
             elif route == 'sync':
@@ -249,9 +460,11 @@ class RemoteHandler(BaseHTTPRequestHandler):
         except sync.RevisionConflict:
             return self.send(409, {'error': 'Configuration changed. Read the latest revision.'})
         except (ValueError, KeyError, TypeError, RecursionError, RuntimeError) as error:
-            message = str(error)[:350] if route in {'sync', 'select-audio-output', 'apply-display', 'select-display'} and isinstance(error, ValueError) else 'Manager rejected the request. Check the action, session and configuration.'
+            message = str(error)[:350] if route in {'sync', 'select-audio-output', 'apply-display', 'select-display',
+                'desktop-start','desktop-stop','desktop-text','aliases-update','profile-exchange','action-preview','display-preview',
+                'display-audio-test'} and isinstance(error, ValueError) else 'Manager rejected the request. Check the action, session and configuration.'
             return self.send(422, {'error': message})
-        except OSError:
+        except (OSError, HTTPException):
             return self.send(503, {'error': 'The Manager could not access a required resource'})
         return self.send(200, result)
 
@@ -265,27 +478,97 @@ class RemoteHandler(BaseHTTPRequestHandler):
             cursor = changes.wait(since)
             if cursor is None:
                 raise ValueError('Change notifications are busy.')
-            access.authorize(self.headers['Authorization'])
+            access.authorize(self.headers['Authorization'],mode=access.mode(self.server.config))
             return {'protocol':1, 'cursor':cursor}
         if route == 'status':
             return {'protocol': 1, 'manager': bsm.APP_VERSION, 'scopes': scopes,
+                    'mode':access.mode(self.server.config),
+                    'desktop': 'streaming' in scopes and desktop.status(self.server.config)['available'],
                     'features': ['clipboard-send','clipboard-paste','clipboard-insert','display-audio'], 'cursor':cursor, **sync.version_info(device)}
         if route == 'snapshot':
-            return {**sync.snapshot(device), 'cursor':cursor}
+            return {**sync.snapshot(device), 'cursor':cursor,
+                    'desktop': 'streaming' in scopes and desktop.status(self.server.config)['available']}
         if route == 'displays':
             return bsm.detect_displays()
         if route == 'connected-displays':
             return bsm.connected_displays()
+        if route == 'aliases':
+            return self.aliases(scopes)
+        if route == 'wake-on-lan':
+            if 'configuration' not in scopes:
+                raise PermissionError
+            return bsm.wake_on_lan.public_inventory()
+        if route == 'host-info':
+            if 'configuration' not in scopes:
+                raise PermissionError
+            return {'components':bsm.installed_components(), 'controllers':bsm.installed_universal(),
+                    'services':bsm.visible_services(), 'controllerWake':bsm.wake_inventory() if bsm.installed_universal() else {}}
         if route == 'audio-outputs':
             return bsm.screen_audio_outputs()
         if 'control' not in scopes:
             raise PermissionError
         return audio()
 
+    def aliases(self, scopes):
+        if 'configuration' not in scopes:
+            raise PermissionError
+        data = bsm.get_aliases()
+        return {'revision':sync.revision(data['preferences']),
+                'targets':[{'id':row['target'],'label':row['label'],'aliases':row['aliases'],
+                            'defaultAlias':row['defaultAlias'],'category':row['category']}
+                           for row in data['targets'] if not row['target'].startswith('custom:') or 'custom' in scopes]}
+
     def run_route(self, route, scopes, data):
         if not self.server.action_gate.acquire(blocking=False):
             raise ValueError('Another action is running')
         try:
+            if route == 'keyboard-defaults':
+                if 'configuration' not in scopes:
+                    raise PermissionError
+                return bsm.restore_default_keyboard(data.get('confirmed'))
+            if route == 'diagnostics':
+                if 'control' not in scopes:
+                    raise PermissionError
+                return bsm.diagnose()
+            if route == 'action-preview':
+                action_entry(data.get('action'),scopes)
+                return bsm.preview_test_action(data['action'])
+            if route in ('display-preview','display-audio-test'):
+                if 'control' not in scopes:
+                    raise PermissionError
+                with bsm.controller_config_lock():
+                    if route == 'display-preview':
+                        return bsm.screen_preview(data.get('name'))
+                    return bsm.screen_test_audio(data.get('name'))
+            if route == 'profile-exchange':
+                if 'configuration' not in scopes:
+                    raise PermissionError
+                if 'document' in data:
+                    return bsm.import_portable_profile(data.get('section'),data['document'])
+                return bsm.export_portable_profile(data.get('section'))
+            if route == 'aliases-update':
+                with bsm.controller_config_lock():
+                    aliases = self.aliases(scopes)
+                    if aliases['revision'] != data.get('revision'):
+                        raise ValueError('Aliases changed on the PC. Load the latest aliases before saving.')
+                    current = bsm.ALIASES.load_preferences()
+                    changes = data.get('changes')
+                    known = {row['id']:row for row in aliases['targets']}
+                    if not isinstance(changes,dict) or not changes.keys() <= known.keys():
+                        raise ValueError('Choose an editable alias target.')
+                    for target, name in changes.items():
+                        if not isinstance(name,str):
+                            raise ValueError('Enter an alias name.')
+                        if target.startswith('hdr:'):
+                            current['extra'] = {key:value for key,value in current['extra'].items() if value != target}
+                            if name:
+                                if name in current['extra']:
+                                    raise ValueError('This alias name is already assigned.')
+                                current['extra'][name] = target
+                        else:
+                            current['overrides'][target] = name
+                    bsm.save_alias_settings(current)
+                    return self.aliases(scopes)
             if route == 'clipboard':
                 if 'clipboard' not in scopes:
                     raise PermissionError
@@ -328,25 +611,132 @@ class RemoteHandler(BaseHTTPRequestHandler):
             self.server.action_gate.release()
 
 
-def start():
-    config = access.settings()
-    if not config.get('enabled'):
+def start(config, application=None):
+    if not config.get('enabled') or not config.get('endpoint'):
         return None
-    with bsm.controller_config_lock():
-        sync.recover()
-    server = RemoteServer(config)
-    server.listen_thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 1}, daemon=True)
+    server = RemoteServer(config,application)
+    server.listen_thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval':.25}, daemon=True)
     server.listen_thread.start()
     if config.get('acmeProvider'):
         def renew_certificate():
-            while server.listen_thread.is_alive():
+            while not server.finished.is_set():
                 try:
                     if remote_acme.renew(config):
                         server.tls = access.tls_context(config)
-                        print('BSM Remote HTTPS certificate renewed.',flush=True)
+                        print('BSM Remote Local HTTPS certificate renewed.',flush=True)
                 except (OSError,ValueError):
-                    print('BSM Remote could not renew its HTTPS certificate. Check the DNS provider in the Manager.',flush=True)
-                # The existing service owns the listener and exits on disable.
-                time.sleep(24*60*60)
+                    print('BSM Remote could not renew its Local HTTPS certificate. Check the DNS provider in the Manager.',flush=True)
+                if server.finished.wait(24*60*60):
+                    return
         threading.Thread(target=renew_certificate,daemon=True).start()
     return server
+
+
+def refresh_address(config):
+    kind = access.mode(config)
+    if not config.get('enabled') or not (kind == 'http' or config.get('manageDns')):
+        return config
+    network = access.network_for(config.get('interface',''))
+    if not network or (network['address'] == config.get('bind')
+                       and (kind != 'http' or network['prefix'] == config.get('prefix'))):
+        return config
+    with release_manager.installation_lock():
+        entries = access.connections()
+        if entries.get(kind) != config:
+            return config
+        if kind == 'http':
+            updated = access.http_config(network,old=config)
+        else:
+            remote_acme.refresh_lan_dns(config,network['address'])
+            updated = {**config,'bind':network['address']}
+        entries[kind] = updated
+        access.save_connections(entries)
+    return updated
+
+
+class Listeners:
+    def __init__(self):
+        self.application = RemoteApplication()
+        self.listeners = {}
+        self.errors = {}
+        self.dns_refresh_due = 0
+
+    def close_listener(self, kind):
+        listener = self.listeners.pop(kind)
+        listener.shutdown()
+        listener.server_close()
+
+    def reconcile(self, entries):
+        effective = {kind: config for kind,config in entries.items() if config.get('enabled') and config.get('endpoint')}
+        # Close stale endpoints before binding their replacements. Each close
+        # can end the viewing lease only if it belongs to that listener.
+        for kind, listener in tuple(self.listeners.items()):
+            if listener.config != effective.get(kind):
+                self.close_listener(kind)
+        previous, self.errors = self.errors, {}
+        for kind,config in effective.items():
+            if kind in self.listeners:
+                continue
+            try:
+                self.listeners[kind] = start(config,self.application)
+            except (OSError,ValueError,TypeError,KeyError) as error:
+                message = str(error) if isinstance(error,OSError) else 'Invalid connection or certificate settings.'
+                self.errors[kind] = message
+                if previous.get(kind) != message:
+                    print(f'BSM Remote {kind}: {message}',flush=True)
+
+    def refresh_network(self, entries):
+        def refresh_https(config):
+            try:
+                refresh_address(config)
+            except (OSError,ValueError):
+                print('BSM Remote could not update the LAN DNS address. Check the provider and network settings.',flush=True)
+        https = entries.get('https',{})
+        if https.get('enabled') and https.get('manageDns') and time.monotonic() >= self.dns_refresh_due:
+            self.dns_refresh_due = time.monotonic()+120
+            threading.Thread(target=refresh_https,args=(https,),daemon=True).start()
+        http = entries.get('http',{})
+        if http.get('enabled'):
+            try:
+                refresh_address(http)
+            except (OSError,ValueError):
+                pass
+        return access.connections()
+
+    def close(self):
+        try:
+            for kind in tuple(self.listeners):
+                self.close_listener(kind)
+        finally:
+            self.application.close()
+
+
+def main():
+    if os.geteuid() == 0:
+        raise SystemExit('Run BSM Remote as the desktop user.')
+    stopping = threading.Event()
+    signal.signal(signal.SIGTERM,lambda *_:stopping.set())
+    with bsm.controller_config_lock():
+        sync.recover()
+    runtime = Listeners()
+    session = runtime.application.desktop
+    events = runtime.application.changes
+    try:
+        while not stopping.is_set():
+            try:
+                entries = runtime.refresh_network(access.connections())
+                runtime.reconcile(entries)
+                with session.lock:
+                    if session.current is None and desktop.audio_recovery_path().exists():
+                        desktop.restore_audio_output()
+                    session.recover_layout(event=events.hotplug_cursor if events else None)
+            except (OSError,ValueError,TypeError,KeyError):
+                # A pending configuration write or network change can recover.
+                pass
+            stopping.wait(2)
+    finally:
+        runtime.close()
+
+
+if __name__ == '__main__':
+    main()
