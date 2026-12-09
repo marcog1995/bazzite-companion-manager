@@ -27,6 +27,7 @@ Work on `experimental` coordinates Marco G. (`marcog1995`) and Alberto (`AlbiB97
 
 - [x] Reset the Manager scroll position when switching sections. Opening Guides from the sidebar starts at the page heading. Direct links to a guide or chapter still reveal the selected content.
 - [x] Verified navigation among long Install & Updates, BCM Remote and Guides pages in WebKitGTK. Selecting the current section keeps its scroll position.
+- [x] Removed the clipped outline on pointer interaction with native selects and retained an inset keyboard focus indicator. Verified mouse and keyboard input on Theme and Display Profile in WebKitGTK on X11.
 
 ## 1.0.5 Manager settings, manual and live activity
 

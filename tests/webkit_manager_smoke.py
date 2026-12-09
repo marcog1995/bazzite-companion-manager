@@ -604,6 +604,22 @@ def exercise(html, origin, width):
       return true;
     """)
     wait_for(lambda: run("return !document.querySelector('[data-tab=clipboard]').hidden") == 'true')
+    for section, selector in (('manager-settings', '#managerTheme'), ('screens', '#screenSelect')):
+        assert run(f"""
+          tab('{section}');
+          const field=document.querySelector('{selector}');
+          field.dispatchEvent(new PointerEvent('pointerdown', {{bubbles:true, pointerType:'mouse'}}));
+          field.focus({{preventScroll:true}});
+          return document.activeElement===field && getComputedStyle(field).outlineStyle==='none';
+        """) == 'true', selector
+        assert run(f"""
+          const field=document.querySelector('{selector}');
+          field.dispatchEvent(new KeyboardEvent('keydown', {{bubbles:true, key:'ArrowDown'}}));
+          const style=getComputedStyle(field);
+          const hasInsetOutline=style.outlineStyle==='solid' && parseFloat(style.outlineOffset)<0;
+          field.blur();
+          return hasInsetOutline;
+        """) == 'true', selector
     run("document.querySelector('[data-tab=clipboard]').click();return true;")
     for width,height in ((620,480),(620,900),(860,600),(1024,768),(1180,760),(1440,900),(1920,1080),(2560,1440),(3840,2160)):
         window.set_default_size(width,height)
