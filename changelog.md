@@ -1,5 +1,12 @@
 # Release notes
 
+## 1.0.3
+
+- Complete stream shutdown after the current start or quality change settles, then release the viewer and allow pending PWA updates.
+- Refresh Local HTTP addresses on Linux network events with a periodic fallback. Suspend idle stream checks while the viewer is hidden or the backend has no active lease.
+- Recheck Remote authorization when a notification or stream request resumes. Restrict privileged keyboard settings reads and reap completed shortcut processes.
+- Validate the shipped files and PWA identity. Replace verified experimental packages only after both new artifacts pass validation.
+
 ## 1.0.2
 
 - Update BCM Remote automatically on launch and foreground return while preserving pairing and saved preferences.

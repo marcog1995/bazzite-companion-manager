@@ -17,6 +17,12 @@ HERE = Path(__file__).resolve().parent
 SRC_DIR = HERE / "sources"
 MAP_FILE = HERE / "canonical_pyz_paths.json"
 SHEBANG = b"#!/usr/bin/env python3\n"
+RELEASE_DOCS = (
+    "GAMEMODE", "action_aliases", "android_ssh", "bcm_remote", "configuration_files",
+    "controllers", "custom_actions", "decky_loader", "dependencies", "desktop",
+    "displays_and_audio", "installation_and_updates", "ios_ssh", "maintenance",
+    "readme", "remote_desktop",
+)
 
 def bump_version(new_version: str) -> None:
     if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", new_version):
@@ -90,6 +96,8 @@ def build_release_zip(version: str, pyz_path: Path, output_dir: Path = HERE.pare
     parent_zip = output_dir / f"bazzite-companion-manager-{version}{suffix}.zip"
     with zipfile.ZipFile(parent_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         def add(source: Path, name: str, mode: int = 0o100644) -> None:
+            if not source.is_file() or source.is_symlink() or source.resolve() != source:
+                raise ValueError(f"Missing or unsafe release file: {source}")
             info = zipfile.ZipInfo(name)
             info.external_attr = mode << 16
             zf.writestr(info, source.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
@@ -97,14 +105,11 @@ def build_release_zip(version: str, pyz_path: Path, output_dir: Path = HERE.pare
         add(pyz_path, f"Bazzite-Companion-Manager-{version}.pyz", 0o100755)
         for name in ("readme.md", "changelog.md"):
             add(HERE / name, name)
-        # The executable already contains the official icon.
-        for folder_name in ("documentation", "profiles"):
-            folder = HERE / folder_name
-            if folder.is_dir():
-                for item in sorted(folder.rglob("*")):
-                    if item.is_file():
-                        rel = item.relative_to(HERE).as_posix()
-                        add(item, rel)
+        for name in RELEASE_DOCS:
+            entry = f"documentation/{name}.md"
+            add(HERE / entry, entry)
+        entry = "profiles/controller-defaults.json"
+        add(HERE / entry, entry)
     return parent_zip
 
 
@@ -114,24 +119,63 @@ def verify_build(pyz_path: Path, zip_path: Path) -> dict:
 
     if json.loads((HERE / "remote/package.json").read_text())["version"] != current_version():
         raise ValueError("BCM Remote package version does not match the Manager release")
+    with zipfile.ZipFile(pyz_path) as bundle:
+        if bundle.testzip() is not None:
+            raise ValueError("Manager PYZ contains a corrupt member")
+        remote_assets = {name.removeprefix('BCM-Remote/') for name in bundle.namelist()
+                         if name.startswith('BCM-Remote/')}
+        if remote_assets != {*release_manager.REMOTE_ASSETS, 'LICENSE'}:
+            raise ValueError("BCM Remote package contains an unexpected asset or is incomplete")
+        manifest = json.loads(bundle.read('BCM-Remote/manifest.webmanifest'))
+        if (manifest.get('id'), manifest.get('start_url'), manifest.get('scope')) != ('./bcm-remote', './', './'):
+            raise ValueError("BCM Remote manifest identity changed")
     pyz_meta = release_manager.inspect_pyz(pyz_path)
     zip_meta = release_manager.inspect_archive(zip_path)
     if (pyz_meta != {key: zip_meta[key] for key in pyz_meta}
             or pyz_meta["channel"] != release_manager.CHANNEL
             or pyz_meta["version"] != current_version()):
         raise ValueError("Build artifacts do not match the stable release metadata")
+    with zipfile.ZipFile(zip_path) as bundle:
+        if bundle.testzip() is not None:
+            raise ValueError("Release ZIP contains a corrupt member")
     return {"pyz": pyz_meta, "zip": zip_meta, "label": release_manager.VERSION_LABEL}
+
+
+def obsolete_experimental_packages(checkout, projects, version, inspect_pyz, inspect_zip):
+    """Find older verified BCM packages with the generated names in these directories."""
+    for folder, pattern, inspect in (
+        (checkout, r'bazzite-companion-manager-(\d+\.\d+\.\d+)\.pyz', inspect_pyz),
+        (checkout, r'bazzite-companion-manager-(\d+\.\d+\.\d+)-experimental\.zip', inspect_zip),
+        (projects, r'bazzite-companion-manager-(\d+\.\d+\.\d+)-experimental\.zip', inspect_zip),
+    ):
+        for path in folder.iterdir():
+            match = re.fullmatch(pattern, path.name)
+            if not match or path.is_symlink() or not path.is_file():
+                continue
+            same_copy = folder == checkout and path.suffix == '.zip' and match[1] == version
+            if not same_copy and tuple(map(int, match[1].split('.'))) >= tuple(map(int, version.split('.'))):
+                continue
+            try:
+                metadata = inspect(path)
+            except ValueError:
+                continue
+            if metadata['version'] == match[1]:
+                yield path
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build BCM .pyz and release .zip from unpacked sources/")
     ap.add_argument("--version", help="Update the X.Y.Z version before building")
     ap.add_argument("--experimental", action="store_true", help="Mark the ZIP filename as experimental")
+    ap.add_argument("--zip-dir", type=Path, default=HERE.parent, help="ZIP output directory (default: parent of the checkout)")
     ap.add_argument("--install", action="store_true", help="Also update the local BCM installation on this PC")
     args = ap.parse_args()
 
     if not SRC_DIR.is_dir():
         raise SystemExit(f"Sources directory not found: {SRC_DIR}")
+    zip_dir = args.zip_dir.resolve(strict=True)
+    if args.experimental and zip_dir.is_relative_to(HERE):
+        ap.error("The experimental ZIP output directory must be outside the checkout")
 
     previous = current_version()
     if args.version and args.version != previous:
@@ -140,16 +184,21 @@ def main() -> int:
     version = current_version()
     with (
         tempfile.TemporaryDirectory(prefix=".bcm-build-", dir=HERE) as pyz_stage,
-        tempfile.TemporaryDirectory(prefix=".bcm-build-", dir=HERE.parent) as zip_stage,
+        tempfile.TemporaryDirectory(prefix=".bcm-build-", dir=zip_dir) as zip_stage,
     ):
         staged_pyz = build_pyz(version, Path(pyz_stage))
         staged_zip = build_release_zip(version, staged_pyz, Path(zip_stage), experimental=args.experimental)
         verified = verify_build(staged_pyz, staged_zip)
         pyz_path = HERE / staged_pyz.name
-        zip_path = HERE.parent / staged_zip.name
+        zip_path = zip_dir / staged_zip.name
         os.replace(staged_zip, zip_path)
         os.replace(staged_pyz, pyz_path)
-    if version != previous:
+    if args.experimental:
+        from release_manager import inspect_archive, inspect_pyz
+        for old in obsolete_experimental_packages(HERE, zip_dir, version, inspect_pyz, inspect_archive):
+            old.unlink()
+            print(f"  - Removed: {old}")
+    elif version != previous:
         old_pyz = HERE / f"bazzite-companion-manager-{previous}.pyz"
         if old_pyz.is_file() and not old_pyz.is_symlink():
             old_pyz.unlink()

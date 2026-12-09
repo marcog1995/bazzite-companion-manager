@@ -1074,9 +1074,9 @@ def import_custom_action(slug,filename,content_b64,args=None,category='custom'):
     data=load_custom_actions()
     if 'user-'+slug in data['actions']:raise ValueError('Action already exists; create a variant instead')
     if len(data['actions'])>=64:raise ValueError('Maximum 64 custom actions')
-    ALIASES.validate_aliases(actions={'actions':{**data['actions'],'user-'+slug:{'script':filename,'args':args,'category':category}}})
-    new_alias=ALIASES.short_name(slug)
-    if filename in ALIASES.validate_aliases(actions={'actions':{**data['actions'],'user-'+slug:{'script':filename,'args':args,'category':category}}}) or filename in ('bcm-action','bcm_action_registry.py'):
+    actions = {**data['actions'],'user-'+slug:{'script':filename,'args':args,'category':category}}
+    aliases = ALIASES.validate_aliases(actions={'actions':actions})
+    if filename in aliases or filename in ('bcm-action','bcm_action_registry.py'):
         raise ValueError('Script filename conflicts with an internal SSH command; choose a different filename')
     if CUSTOM_BIN.is_symlink():raise ValueError('Custom actions directory must not be a symlink')
     CUSTOM_BIN.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -1512,8 +1512,6 @@ def sync_controller_plan(which, bindings):
             if target_index is None:
                 # Work with profiles created before stable IDs: pair by the
                 # occurrence of the SAME old action, never by current chord.
-                source_rank=sum(1 for b in previous[:old_index]
-                                if b['action']==old_binding['action'])
                 peers=[j for j,b in enumerate(old_target) if b['action']==old_binding['action']
                        and j not in consumed]
                 target_index=peers[0] if peers else None
@@ -3661,7 +3659,10 @@ def serve(no_browser=False, port=0, restart_fd=-1, force_browser=False):
     http.update_dir=Path(tempfile.mkdtemp(prefix='staging-',dir=cache))
     http.update_dir.chmod(0o700)
     url=f'http://127.0.0.1:{http.server_port}/?token={http.secret}'
-    print('Bazzite Companion Manager - local interface: '+url,flush=True)
+    if no_browser and restart_fd < 0 and sys.stdout.isatty():
+        print('Bazzite Companion Manager - local interface: '+url,flush=True)
+    else:
+        print(f'Bazzite Companion Manager listening on 127.0.0.1:{http.server_port}',flush=True)
     dedicated_window=False
     try:
         if not no_browser and not force_browser:

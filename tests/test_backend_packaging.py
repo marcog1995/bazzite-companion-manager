@@ -1,6 +1,8 @@
 """Exercise resources used by the installed and portable Manager backends."""
 
 from pathlib import Path
+import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -8,6 +10,7 @@ import unittest
 from zipfile import ZipFile
 from unittest.mock import patch
 
+import build_release
 from build_release import SRC_DIR, build_pyz, current_version
 from remote.build import site_files
 
@@ -16,6 +19,62 @@ import release_manager
 
 
 class BackendPackagingTests(unittest.TestCase):
+    def test_keyboard_service_reads_only_bounded_regular_user_configuration(self):
+        source = SRC_DIR/'bcm-components/bcm-toolkit/root/keyboard_hotkeys.py'
+        read_config = runpy.run_path(str(source))['user_config']
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = directory/'hotkeys.json'
+        path.write_text('{}')
+        self.assertEqual(read_config(path, os.getuid(), 16), {})
+        with self.assertRaises(ValueError):
+            read_config(path, os.getuid()+1, 16)
+        with self.assertRaises(ValueError):
+            read_config(path, os.getuid(), 1)
+        link = directory/'link'
+        link.symlink_to(path)
+        with self.assertRaises(OSError):
+            read_config(link, os.getuid(), 16)
+        fifo = directory/'pipe'
+        os.mkfifo(fifo)
+        with self.assertRaises(ValueError):
+            read_config(fifo, os.getuid(), 16)
+
+    def test_release_zip_excludes_local_notes_and_private_profiles(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in ('readme.md', 'changelog.md',
+                     *(f'documentation/{doc}.md' for doc in build_release.RELEASE_DOCS),
+                     'profiles/controller-defaults.json', 'documentation/private.env', 'profiles/device.json'):
+            path = directory / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text('fixture')
+        app = directory / 'app.pyz'
+        app.touch()
+        with patch.object(build_release, 'HERE', directory):
+            output = build_release.build_release_zip(current_version(), app, directory, experimental=True)
+        with ZipFile(output) as package:
+            self.assertNotIn('documentation/private.env', package.namelist())
+            self.assertNotIn('profiles/device.json', package.namelist())
+            self.assertIn('profiles/controller-defaults.json', package.namelist())
+
+    def test_experimental_cleanup_keeps_stable_newer_and_unverified_files(self):
+        projects = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        checkout = projects / 'experimental'
+        checkout.mkdir()
+        old = checkout / 'bazzite-companion-manager-1.0.2.pyz'
+        duplicate = checkout / 'bazzite-companion-manager-1.0.3-experimental.zip'
+        old_zip = projects / 'bazzite-companion-manager-1.0.2-experimental.zip'
+        fake = projects / 'bazzite-companion-manager-1.0.1-experimental.zip'
+        for path in (old, duplicate, old_zip, fake, checkout/'bazzite-companion-manager-1.0.3.pyz',
+                     projects/'bazzite-companion-manager-1.0.2.zip',
+                     projects/'bazzite-companion-manager-1.0.4-experimental.zip'):
+            path.touch()
+        def metadata(path):
+            if path == fake:
+                raise ValueError('Unverified package')
+            return {'version': '1.0.3' if path == duplicate else '1.0.2'}
+        self.assertEqual(set(build_release.obsolete_experimental_packages(
+            checkout, projects, '1.0.3', metadata, metadata)), {old, duplicate, old_zip})
+
     def test_bundled_remote_assets_are_required_and_checked(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         archive = build_pyz(current_version(), directory)

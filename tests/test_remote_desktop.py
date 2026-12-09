@@ -28,7 +28,8 @@ class RemoteDesktopTests(unittest.TestCase):
         self.sessions = desktop.Sessions(self.remote)
         self.peer_check = desktop.allowed_peer
         self.enterContext(patch.object(desktop.access,'devices',return_value={'device':self.device}))
-        self.enterContext(patch.object(desktop.access,'settings',return_value={'connections':{'https':self.remote}}))
+        self.enterContext(patch.object(desktop.access,'settings',side_effect=lambda: {
+            'connections':{desktop.access.mode(self.remote): self.remote}}))
         self.enterContext(patch.object(desktop,'settings',return_value=self.config))
         self.enterContext(patch.object(desktop,'allowed_peer',return_value=True))
         self.enterContext(patch.object(desktop,'installed',return_value=True))
@@ -84,6 +85,14 @@ class RemoteDesktopTests(unittest.TestCase):
         self.sessions.end('device',data['lease'])
         self.assertIsNone(self.sessions.current)
         self.stop.assert_called_once()
+
+    def test_disabled_listener_cannot_acquire_a_stream(self):
+        with patch.object(desktop.access,'active_config',return_value=False):
+            with self.assertRaises(PermissionError):
+                self.sessions.begin('device','192.168.10.3',self.preset)
+        desktop.start_bridge.assert_not_called()
+        self.assertIsNone(self.sessions.current)
+        self.stop.assert_not_called()
 
     def test_rejects_revoked_expired_cross_address_and_non_streaming_routes(self):
         data, cookie = self.sessions.begin('device','192.168.10.3',self.preset)

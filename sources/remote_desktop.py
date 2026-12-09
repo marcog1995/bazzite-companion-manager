@@ -781,6 +781,7 @@ class Sessions:
         self.recovery_failures = 0
         self.recovery_event = None
         self.lock = threading.RLock()
+        self.lease_changed = threading.Condition(self.lock)
         self.current = None
         self.done = threading.Event()
         self.monitor = None
@@ -843,11 +844,10 @@ class Sessions:
             raise ValueError('Choose a supported display configuration.')
         output = options.get('display','')
         replacement = options.get('replaceLease')
-        approved = access.devices().get(device,{})
-        if 'streaming' not in approved.get('scopes',[]):
-            raise PermissionError
         with self.lock:
-            if self.done.is_set():
+            approved = access.devices().get(device,{})
+            if (self.done.is_set() or 'streaming' not in approved.get('scopes',[])
+                    or not access.active_config(remote)):
                 raise PermissionError
             current = self.current
             mode = session_kind()
@@ -916,6 +916,7 @@ class Sessions:
             if self.monitor is None:
                 self.monitor = threading.Thread(target=self.watch,daemon=True,name='BCM desktop leases')
                 self.monitor.start()
+            self.lease_changed.notify()
         _,fps,bitrate = preset
         query = urlencode({'hostId':config['hostId'],'appId':config['appId'],'videoSize':'custom',
                            'videoSizeCustom.width':dimensions[0],'videoSizeCustom.height':dimensions[1],'fps':fps,
@@ -976,14 +977,20 @@ class Sessions:
             return self.current is None and remote_layout.journal_path().exists()
 
     def close(self):
-        self.done.set()
+        with self.lease_changed:
+            self.done.set()
+            self.lease_changed.notify()
         try:
             self.end()
         finally:
             self.recover_layout()
 
     def watch(self):
-        while not self.done.wait(4):
+        while True:
+            with self.lease_changed:
+                self.lease_changed.wait_for(lambda: self.current is not None or self.done.is_set())
+            if self.done.wait(4):
+                return
             with self.lock:
                 current = self.current
                 if not current:

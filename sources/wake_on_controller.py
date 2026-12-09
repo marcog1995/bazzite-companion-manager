@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field as dataclass_field
 import errno
 import fcntl
 import hashlib
@@ -152,10 +152,10 @@ def legacy_usb_keys(target, records):
 def migrate_usb_preferences(settings, key, legacy, receiver, records):
     candidates = [candidate for candidate in legacy if candidate != key]
     maps = ('classifications','aliases','wakeDesired')
-    for field in maps:
-        values = settings.get(field,{})
+    for setting in maps:
+        values = settings.get(setting,{})
         selected = [values[entry] for entry in (key,*candidates) if entry in values]
-        comparable = [value['classification'] for value in selected] if field == 'classifications' else selected
+        comparable = [value['classification'] for value in selected] if setting == 'classifications' else selected
         if comparable and any(value != comparable[0] for value in comparable):
             return False
     desired = {record['desired'] for candidate in candidates if (record := records.get(candidate))}
@@ -1246,7 +1246,7 @@ class Target:
     present: bool = True
     connected: bool | None = None
     paired: bool | None = None
-    names: list[str] = field(default_factory=list)
+    names: list[str] = dataclass_field(default_factory=list)
     location: str | None = None
     usb: tuple[str, ...] | None = None
     path: Path | None = None
@@ -2266,8 +2266,8 @@ def change_device(home, key, action, *, host=None, confirmed=False, interactive=
             receiver = row.get('usbReceiver')
             state['wakeDisabledReceivers'] = [item for item in state.get('wakeDisabledReceivers',[]) if item != receiver]
             if action == 'remove':
-                for field in ('classifications','aliases','observations','reconnections','usbDevices','pairedDevices'):
-                    state.get(field,{}).pop(key,None)
+                for setting in ('classifications','aliases','observations','reconnections','usbDevices','pairedDevices'):
+                    state.get(setting,{}).pop(key,None)
                 state.get('hubReceivers',{}).pop(receiver,None)
                 state['excluded'] = [item for item in state.get('excluded',[]) if item != key]
                 state['excludedReceivers'] = [item for item in state.get('excludedReceivers',[]) if item != receiver]

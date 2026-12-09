@@ -210,7 +210,10 @@ function stopDesktop(message = '') {
     showKeyboardState(false);
     clearTimeout(stream.timer);
     stream.frame?.remove();
-    const stopping = stream.lease ? request(stream.pc,'desktop-stop',{lease:stream.lease}) : stream.opening;
+    const stopping = (stream.opening || stream.lease) && (async () => {
+      await stream.opening?.catch(() => {});
+      if (stream.lease) return request(stream.pc,'desktop-stop',{lease:stream.lease});
+    })();
     if (stopping) {
       desktopClosing = stream;
       void stopping.then(result => {
@@ -271,10 +274,7 @@ function rememberDesktopQuality() {
 
 async function keepDesktop(stream) {
   if (stream !== desktopStream || stream.switching || stream.refreshing) return;
-  if (document.visibilityState === 'hidden') {
-    stream.timer = setTimeout(() => keepDesktop(stream),2500);
-    return;
-  }
+  if (document.visibilityState === 'hidden') return;
   stream.refreshing = true;
   const lease = stream.lease;
   try {
@@ -320,10 +320,8 @@ async function openDesktop(stream, options) {
   const result = await request(stream.pc,'desktop-start',options);
   if (typeof result.path !== 'string' || !result.path.startsWith('/bcm-desktop/stream.html?') ||
       typeof result.lease !== 'string') throw Error('The streaming service returned an invalid session.');
-  if (stream !== desktopStream) {
-    return request(stream.pc,'desktop-stop',{lease:result.lease});
-  }
   stream.lease = result.lease;
+  if (stream !== desktopStream) return;
   stream.display = result.display;
   stream.captureNotice = result.captureNotice || '';
   stream.textAvailable = result.textAvailable === true;
@@ -388,12 +386,12 @@ async function startDesktop() {
   updates.changed();
   desktopStatus = 'Starting Sunshine and opening the viewer…';
   updateDesktop();
-  stream.audio = new DesktopAudio(stage,stream.viewport.signal);
-  stream.controls = trackDesktopControls(stage,stream.viewport.signal);
-  stream.pan = desktopPan(stage,stream.viewport.signal,stream.controls);
-  trackDesktopViewport(stage,stream.viewport.signal,closeDesktopKeyboard);
-  toggleDesktopFullscreen(stage);
   try {
+    stream.audio = new DesktopAudio(stage,stream.viewport.signal);
+    stream.controls = trackDesktopControls(stage,stream.viewport.signal);
+    stream.pan = desktopPan(stage,stream.viewport.signal,stream.controls);
+    trackDesktopViewport(stage,stream.viewport.signal,closeDesktopKeyboard);
+    toggleDesktopFullscreen(stage);
     stream.opening = openDesktop(stream,options);
     await stream.opening;
     if (stream === desktopStream) {
@@ -424,11 +422,14 @@ async function changeDesktop(kind) {
     stream.viewer?.abort();
     stream.frame.remove();
     try {
-      await openDesktop(stream,{...options,replaceLease:stream.lease});
+      stream.opening = openDesktop(stream,{...options,replaceLease:stream.lease});
+      await stream.opening;
       if (kind === 'quality' && stream === desktopStream) rememberDesktopQuality();
     } catch (error) {
       if (stream !== desktopStream) return;
-      await openDesktop(stream,{...previous,replaceLease:stream.lease});
+      stream.opening = openDesktop(stream,{...previous,replaceLease:stream.lease});
+      await stream.opening;
+      if (stream !== desktopStream) return;
       showDesktopQuality(previous);
       stream.captureNotice = 'Restored the previous stream. '+message(error);
       updateDesktop();
@@ -1287,6 +1288,7 @@ async function load() {
     if (document.visibilityState === 'hidden') {
       clearRefresh();
       stopChangeMonitor();
+      clearTimeout(desktopStream?.timer);
       return;
     }
     if (desktopStream && !desktopStream.refreshing) {

@@ -70,13 +70,15 @@ class ConfigurationChanges:
             else:
                 self.drm_socket = uevents
         self.watches = {}
+        pipes = ()
         try:
             self.watch_directories()
-            self.stop_read, self.stop_write = os.pipe()
+            pipes = self.stop_read, self.stop_write = os.pipe()
             self.worker = threading.Thread(target=self.monitor, daemon=True)
             self.worker.start()
         except Exception:
-            os.close(self.fd)
+            for fd in (self.fd, *pipes):
+                os.close(fd)
             if self.drm_socket is not None:
                 self.drm_socket.close()
             raise
@@ -141,6 +143,8 @@ class ConfigurationChanges:
 
     def close(self):
         with self.lock:
+            if self.closed:
+                return
             self.closed = True
             self.lock.notify_all()
         os.write(self.stop_write,b'x')

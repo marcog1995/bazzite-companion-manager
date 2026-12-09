@@ -11,6 +11,7 @@ import pwd
 import re
 import select
 import shutil
+import stat
 import struct
 import subprocess
 import time
@@ -69,17 +70,27 @@ def custom_registry_entry(value):
         raise ValueError('Unsafe custom action arguments')
     return name,args
 
+def user_config(path, uid, limit):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC), 'rb') as config:
+        info = os.fstat(config.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_size > limit:
+            raise ValueError('Invalid configuration file')
+        data = config.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError('Invalid configuration file')
+    return json.loads(data.decode('utf-8'))
+
+
 def read_hotkeys(username):
     """Read user-owned shortcuts; only allow fixed actions / validated screen profiles.
 
     This is an input listener launched as root, so the config must NEVER be
     interpreted as a command, executable path, or shell string.
     """
-    path = Path(pwd.getpwnam(username).pw_dir) / '.config/bazzite-companion-manager/hotkeys.json'
+    user = pwd.getpwnam(username)
+    path = Path(user.pw_dir) / '.config/bazzite-companion-manager/hotkeys.json'
     try:
-        if path.is_symlink() or path.stat().st_size > 65536:
-            raise ValueError('Invalid configuration file')
-        doc = json.loads(path.read_text(encoding='utf8'))
+        doc = user_config(path, user.pw_uid, 65536)
         # Accept a concise two-binding format.
         if isinstance(doc, dict) and 'bindings' not in doc:
             doc = {'bindings': [
@@ -107,8 +118,8 @@ def read_hotkeys(username):
                         # treat an action string as an executable command.
                         if not re.fullmatch(r'user-[a-z][a-z0-9-]{1,40}',action):
                             raise ValueError('Unknown action: ' + action)
-                        registry=Path(pwd.getpwnam(username).pw_dir)/'.config/bazzite-companion-manager/custom-actions.json'
-                        script_name=json.loads(registry.read_text(encoding='utf8')).get('actions',{}).get(action)
+                        registry = path.with_name('custom-actions.json')
+                        script_name = user_config(registry, user.pw_uid, 512_000).get('actions',{}).get(action)
                         custom_registry_entry(script_name)
                 combo = (key, frozenset(mods))
                 if combo in seen: raise ValueError('Duplicate shortcut')
@@ -144,12 +155,12 @@ def run_as_user(action, username):
     elif action.startswith('user-'):
         try:
             registry=home/'.config/bazzite-companion-manager/custom-actions.json'
-            entry=json.loads(registry.read_text(encoding='utf8')).get('actions',{}).get(action)
+            entry = user_config(registry, user.pw_uid, 512_000).get('actions',{}).get(action)
             f,params=custom_registry_entry(entry)
             target=home/'.local/share/bazzite-companion-manager/actions'/f
             if target.is_symlink() or not target.is_file() or not os.access(target,os.X_OK) or target.resolve().parent!=(home/'.local/share/bazzite-companion-manager/actions').resolve():return
             argv=[str(target),*params]
-        except (ValueError,OSError,TypeError):return
+        except (ValueError,OSError,TypeError,AttributeError):return
     elif action.startswith('steam:') and action in ACTION_NAMES:
         argv = [str(bin_dir/'steam-ssh'), action.split(':',1)[1]]
     elif action.startswith('screen:') and re.fullmatch(r'screen:[A-Za-z](?:[A-Za-z0-9 _-]{0,39}[A-Za-z0-9_-])?',action):
@@ -167,13 +178,14 @@ def run_as_user(action, username):
            'HOME='+str(home), 'XDG_RUNTIME_DIR='+runtime,
            'DBUS_SESSION_BUS_ADDRESS=unix:path='+runtime+'/bus',*argv]
     print('Shortcut activated: '+action, flush=True)
-    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, start_new_session=True)
+    return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, start_new_session=True)
 
 
 def monitor(username):
     poll=select.poll()
     devs={}; by_fd={}
     last_trigger={}
+    children = set()
     next_scan=0.0
     config_path=Path(pwd.getpwnam(username).pw_dir)/'.config/bazzite-companion-manager/hotkeys.json'
     def config_stamp():
@@ -188,6 +200,7 @@ def monitor(username):
     while True:
         now=time.monotonic()
         if now>=next_scan:
+            children = {child for child in children if child.poll() is None}
             current=config_stamp()
             if current!=stamp:
                 bindings=read_hotkeys(username)
@@ -245,7 +258,13 @@ def monitor(username):
                         now=time.monotonic()
                         if now-last_trigger.get(sig,0)>=1.2:
                             last_trigger[sig]=now
-                            run_as_user(b['action'],username)
+                            try:
+                                child = run_as_user(b['action'],username)
+                            except OSError:
+                                print('Could not launch the keyboard shortcut.',flush=True)
+                            else:
+                                if child is not None:
+                                    children.add(child)
 
 
 def check_config(username):

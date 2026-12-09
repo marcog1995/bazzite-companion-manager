@@ -49,7 +49,7 @@ Use Bazzite Companion Manager as the official name, Bazzite Companion for short 
 
 The active units are `bcm-remote.service`, `bcm-controller-steam.service`, `bcm-controller-gamepads.service`, `bcm-keyboard-hotkeys.service` and optional `bcm-ydotoold.service`. Managed streaming uses transient `bcm-remote-desktop.service` and `bcm-remote-sunshine.service`. Keep system services and vendor identifiers under their owners. BCM has no systemd timer. Its running Remote service handles certificate checks and display recovery.
 
-Build the experimental archive before publishing `experimental`. Compare the remote branch commit with the local commit. Then synchronize and test `main` with exactly the same public tree and version. Keep experimental coordination files outside the stable tree, and avoid release tags or GitHub Releases unless separately requested.
+Build and verify the experimental archive before publishing `experimental`. Use the root versioned PYZ as the executable on that branch. When publishing the executable, stage its exact filename and the removal of its predecessor. Keep the ZIP in the parent directory or the configured external output directory. After the push, compare the remote branch commit and executable with the local ones. Synchronize and test `main` separately when authorized. Keep experimental coordination files outside the stable tree, and publish tags or GitHub Releases only on request.
 
 ## 4. Verification Checklist
 
@@ -64,9 +64,13 @@ python3 -m unittest discover -s tests -v
 python3 remote/tests/webkit_smoke.py
 python3 remote/tests/webkit_update_smoke.py
 python3 tests/webkit_manager_smoke.py
-python3 build_release.py
+python3 build_release.py --experimental
 ```
 
 With a headless graphical environment, run each WebKitGTK suite using `env -u WAYLAND_DISPLAY GDK_BACKEND=x11 xvfb-run -a`. Rebuild the PWA after changes to its sources or bundled guide. Bump Manager, Decky and PWA together using `python3 build_release.py --version X.Y.Z`. Use `--experimental` for the experimental ZIP filename. Both branches use the same release metadata and payload. Validate the ZIP and PYZ, exclude collaboration files, and compare the public trees before publishing main. Check that the Decky package and linked installer version exactly match the Manager. Update the linked Game Mode, controller wake and Remote guides whenever their behavior or acceptance changes.
 
 Use isolated accounts or test systems for service installation, display changes, external DNS and certificates. A fixture verifies only the behavior it exercises. Record physical devices, browser versions, graphical sessions and network modes tested in `PLAN.md`. Describe omissions and open work in both the plan and the relevant product guide.
+
+The ZIP uses explicit documentation and profile lists. Keep the sources and the static BCM Remote allowlist in sync. The experimental build verifies both archives and the installed PWA identity before removing verified older BCM file outputs. Leave other releases, third-party packages and historical attribution under their respective owners.
+
+Use the Linux route event socket for Local HTTP refresh and retain the bounded discovery fallback. Release the socket when Local HTTP is disabled. Revalidate authorization when a long poll returns and when a stream enters its lease lock. Wait for in-flight stream replacements before sending Stop or applying a PWA update. The keyboard service reads bounded regular configuration files owned by its desktop user and reaps completed shortcut processes in its existing loop.

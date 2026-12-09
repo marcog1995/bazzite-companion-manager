@@ -19,7 +19,7 @@ Review installation, removal and reset results under **Operation log** in **Inst
 | A remote shell cannot find an alias | Copy the full executable path from **SSH Commands**. Connect as the account that owns the mappings. |
 | BCM Remote cannot be reached | Check the active mode and its address in the Manager. For Local HTTP, make sure the device is on the same local network. |
 | A display profile restores the wrong output | Inspect `display-profiles audio-list`, preview the profile and capture its audio again with the desired device active. |
-| An update stops in Konsole | Read the failing step and any rollback message. If a backup was retained, keep the reported directory until the installation is recovered. Reopen the incoming stable package to retry. |
+| An update stops in Konsole | Read the failing step and any rollback message. If a backup was retained, keep the reported directory until the installation is recovered. Reopen the incoming BCM package to retry. |
 
 ## Installed resources
 
@@ -50,6 +50,7 @@ With the JavaScriptCore 6.0 bindings installed, `python3 remote/tests/jsc_model.
 ```sh
 python3 remote/build.py
 python3 remote/tests/webkit_smoke.py
+python3 remote/tests/webkit_update_smoke.py
 python3 tests/webkit_manager_smoke.py
 ```
 

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import ssl
 import subprocess
 import threading
@@ -488,7 +489,10 @@ class RemoteHandler(BaseHTTPRequestHandler):
             cursor = changes.wait(since)
             if cursor is None:
                 raise ValueError('Change notifications are busy.')
-            access.authorize(self.headers['Authorization'],mode=access.mode(self.server.config))
+            config = self.server.config
+            _, current_scopes = access.authorize(self.headers['Authorization'],mode=access.mode(config))
+            if not access.active_config(config) or 'configuration' not in current_scopes:
+                raise PermissionError
             return {'protocol':1, 'cursor':cursor}
         if route == 'status':
             return {'protocol': 1, 'manager': bcm.APP_VERSION, 'scopes': scopes,
@@ -668,6 +672,36 @@ class Listeners:
         self.listeners = {}
         self.errors = {}
         self.dns_refresh_due = 0
+        self.http_refresh_due = 0
+        self.http_config = None
+        self.route_events = None
+
+    def network_changed(self):
+        if self.route_events is None:
+            try:
+                # RTMGRP_LINK, RTMGRP_IPV4_IFADDR and RTMGRP_IPV4_ROUTE.
+                self.route_events = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW | socket.SOCK_NONBLOCK,
+                                                  socket.NETLINK_ROUTE)
+                self.route_events.bind((0, 0x1 | 0x10 | 0x40))
+            except OSError:
+                self.close_route_events()
+                return True
+        changed = False
+        for _ in range(32):
+            try:
+                self.route_events.recv(4096)
+            except BlockingIOError:
+                break
+            except OSError:
+                self.close_route_events()
+                return True
+            changed = True
+        return changed
+
+    def close_route_events(self):
+        if self.route_events is not None:
+            self.route_events.close()
+            self.route_events = None
 
     def close_listener(self, kind):
         listener = self.listeners.pop(kind)
@@ -705,13 +739,23 @@ class Listeners:
             threading.Thread(target=refresh_https,args=(https,),daemon=True).start()
         http = entries.get('http',{})
         if http.get('enabled'):
-            try:
-                refresh_address(http)
-            except (OSError,ValueError):
-                pass
-        return access.connections()
+            changed = self.network_changed()
+            now = time.monotonic()
+            if changed or http != self.http_config or now >= self.http_refresh_due:
+                self.http_config = http
+                self.http_refresh_due = now + 30
+                try:
+                    if refresh_address(http) != http:
+                        return access.connections()
+                except (OSError,ValueError):
+                    self.http_refresh_due = now
+        else:
+            self.close_route_events()
+            self.http_config = None
+        return entries
 
     def close(self):
+        self.close_route_events()
         try:
             for kind in tuple(self.listeners):
                 self.close_listener(kind)

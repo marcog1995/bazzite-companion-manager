@@ -11,7 +11,7 @@ Bazzite Companion Manager (BCM) is an independent community tool for managing, a
 
 ## Start in Desktop Mode
 
-1. Use the standalone `.pyz` or extract it from the supplied release ZIP. This checkout builds **BCM 1.0**. Open it as your desktop user, or run it with `python3` in Konsole. [Project on GitHub](https://github.com/marcog1995/bazzite-companion-manager)
+1. Use the standalone `.pyz` or extract it from the supplied release ZIP. This checkout builds **BCM 1.0.3**. Open it as your desktop user, or run it with `python3` in Konsole. [Project on GitHub](https://github.com/marcog1995/bazzite-companion-manager)
 2. Open **Install & updates**, select your components and use **Preview selected components** to check dependencies. Choose **Install selected components** and follow the prompts in Konsole.
 3. Choose **Install KDE Application** to add the permanent menu entry. Open **Action aliases** to name an action, then assign it in the keyboard or controller editor.
 
@@ -21,7 +21,7 @@ For an existing BCM installation, open the new PYZ and choose **Update Installed
 
 ## Build from source
 
-With Python 3 and ImageMagick installed, run `python3 build_release.py` from the repository root. The build writes the executable to the checkout and the release ZIP to its parent directory, then validates both. Use `--experimental` to label an experimental archive while keeping the same version and contents. Use `python3 sources/__main__.py` to launch the current sources. [Development checks](documentation/maintenance.md#development-checks)
+With Python 3 and ImageMagick installed, run `python3 build_release.py --experimental` from the experimental checkout. The build verifies both files, publishes the executable in the checkout and writes the ZIP to the parent directory. After success it removes superseded verified BCM experimental packages from those output directories. Use `--zip-dir` to select an existing output directory outside the checkout. Use `python3 sources/__main__.py` to launch the current sources. [Development checks](documentation/maintenance.md#development-checks)
 
 ## Credits
 

@@ -427,6 +427,19 @@ class RemoteTests(unittest.TestCase):
         finally:
             runtime.close()
 
+    def test_local_http_rechecks_network_on_events_with_a_bounded_fallback(self):
+        runtime = self.backend.Listeners()
+        self.addCleanup(runtime.close)
+        entries = {'http':{'mode':'http','enabled':True}}
+        with (patch.object(runtime,'network_changed',side_effect=[False,False,True,False,False]),
+              patch.object(self.backend.time,'monotonic',side_effect=[0,2,4,32,34]),
+              patch.object(self.backend,'refresh_address',side_effect=lambda config: config) as probe):
+            for _ in range(5):
+                self.assertEqual(runtime.refresh_network(entries),entries)
+            self.assertEqual(probe.call_count,3)
+            runtime.refresh_network({'http':{'enabled':False}})
+            self.assertIsNone(runtime.http_config)
+
     def test_tailnet_proxy_still_requires_bcm_authorization(self):
         access = self.access
         url = 'https://pc.fixture.ts.net:8443'

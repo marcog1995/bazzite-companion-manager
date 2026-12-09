@@ -411,7 +411,8 @@ def main():
             waiters.clear();
           };
           window.publishRemoteChange = () => {
-            cfg = {...cfg, preferred:cfg.preferred === 'xbox' ? 'steam' : 'xbox'};
+            cfg = {...cfg, preferred:cfg.preferred === 'xbox' ? 'steam' : 'xbox',
+              favorites:{...cfg.favorites,'power-0123456789ab':'Fixture power action'}};
             rev = 'manager-' + cursor;
             publish();
           };
@@ -600,10 +601,7 @@ def main():
         run("document.querySelector('dialog [data-favorite]').click();return true;")
         wait_for(lambda: run("return window.savedFavorite === false") == 'true')
         run("window.publishRemoteChange();return true;")
-        wait_for(lambda: run("""
-          const [pc] = await (await import('./storage.js?b=' + document.querySelector('meta[name="bcm-remote-build"]').content)).pcs();
-          return pc.snapshot.revision.startsWith('manager-');
-        """) == 'true')
+        wait_for(lambda: run("return document.querySelector('dialog [data-favorite]')?.getAttribute('aria-pressed')") == 'true')
         assert run("return document.querySelector('dialog input').value") == 'fixture power'
         page.set_default_size(760,390)
         wait_for(lambda: run("return innerWidth > innerHeight") == 'true')

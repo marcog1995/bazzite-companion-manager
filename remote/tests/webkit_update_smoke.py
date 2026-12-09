@@ -18,19 +18,24 @@ from webkit_smoke import Gio, GLib, Gtk, WebKit, wait_for
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT/'sources')]
-from remote.build import site_files
+from remote.build import VERSION, site_files
 from release_manager import REMOTE_ASSETS
 from remote_access import authorize, digest
 import remote_access
+
+MAJOR, MINOR, PATCH = map(int, VERSION.split('.'))
+PREVIOUS = f'{MAJOR}.{MINOR}.{max(0,PATCH-1)}'
 
 
 class Fixture:
     def __init__(self, bundle):
         self.bundle = bundle
-        self.manager = '1.0.1'
+        self.manager = PREVIOUS
         self.counts = Counter()
         self.stopping = threading.Event()
         self.stopped = threading.Event()
+        self.replacing = threading.Event()
+        self.replaced = threading.Event()
         self.device = '1'*32
         self.token = 'a'*43
         self.scopes = ['control','streaming','clipboard']
@@ -39,7 +44,7 @@ class Fixture:
 
     def publish(self, bundle):
         self.bundle = bundle
-        self.manager = '1.0.2'
+        self.manager = VERSION
 
     def handler(self):
         fixture = self
@@ -70,10 +75,9 @@ class Fixture:
             def do_POST(self):
                 path = self.path.removeprefix('/')
                 fixture.counts[path] += 1
-                self.rfile.read(int(self.headers['Content-Length']))
-                self.api(path)
+                self.api(path, json.loads(self.rfile.read(int(self.headers['Content-Length']))))
 
-            def api(self, path):
+            def api(self, path, body=None):
                 try:
                     authorize(self.headers.get('Authorization',''))
                 except PermissionError:
@@ -84,6 +88,10 @@ class Fixture:
                 if path == 'bcm/v1/desktop-displays':
                     return self.reply({'displays':[],'layouts':[]})
                 if path == 'bcm/v1/desktop-start':
+                    if body.get('replaceLease'):
+                        fixture.replacing.set()
+                        if not fixture.replaced.wait(8):
+                            return self.reply({'error':'Replacement timed out'},code=503)
                     return self.reply({'path':'/bcm-desktop/stream.html?fixture=1','lease':'fixture'})
                 if path == 'bcm/v1/desktop-refresh':
                     return self.reply({'active':True})
@@ -115,6 +123,7 @@ class Fixture:
                 yield f'https://localhost.localdomain:{server.server_port}/', session
             finally:
                 self.stopped.set()
+                self.replaced.set()
                 server.shutdown()
 
 
@@ -151,7 +160,7 @@ class Browser:
 
 
 def run(legacy=None):
-    first, second = site_files('1.0.1'), site_files('1.0.2')
+    first, second = site_files(PREVIOUS), site_files(VERSION)
     if legacy:
         with ZipFile(legacy) as package:
             pyz = next(name for name in package.namelist() if name.endswith('.pyz'))
@@ -189,9 +198,9 @@ def run(legacy=None):
             if legacy:
                 fixture.publish(second)
                 web.view.reload()
-                wait_for(lambda: web.version() == '1.0.2' or web.js(
+                wait_for(lambda: web.version() == VERSION or web.js(
                     'return !!(await navigator.serviceWorker?.getRegistration())?.waiting') == 'true')
-                if web.version() != '1.0.2':
+                if web.version() != VERSION:
                     web.view.load_uri('about:blank')
                     wait_for(lambda: not web.view.is_loading() and web.view.get_uri() == 'about:blank')
                     web.window.close()
@@ -208,7 +217,13 @@ def run(legacy=None):
                 web.page('#desktop','Remote Desktop')
                 wait_for(lambda: web.js('return document.getElementById("desktop-start").disabled') == 'false')
                 web.js('document.getElementById("desktop-start").click(); return true')
-                wait_for(lambda: web.js('return !!document.querySelector("iframe.desktop-stream")') == 'true')
+                video = 'document.querySelector("iframe.desktop-stream")?.contentDocument?.querySelector("video")'
+                wait_for(lambda: web.js(f'return !!({video})') == 'true')
+                web.js(f'Object.defineProperty({video},"readyState",{{value:2}}); return true')
+                wait_for(lambda: web.js('return !document.getElementById("desktop-apply-quality").disabled') == 'true')
+                web.js('document.getElementById("desktop-fps").value = "60";'
+                       'document.getElementById("desktop-apply-quality").click(); return true')
+                wait_for(fixture.replacing.is_set)
                 fixture.publish(second)
                 web.js("""Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
                     document.dispatchEvent(new Event('visibilitychange'));
@@ -216,20 +231,24 @@ def run(legacy=None):
                     document.dispatchEvent(new Event('visibilitychange'));
                     return true;""")
                 wait_for(lambda: web.js('return !!(await navigator.serviceWorker.getRegistration()).waiting') == 'true')
-                assert web.version() == editor.version() == '1.0.1'
+                assert web.version() == editor.version() == PREVIOUS
                 assert editor.js('return document.getElementById("clipboard-text").value') == 'draft survives the update'
                 assert fixture.counts['bcm/v1/desktop-stop'] == 0
                 web.js('document.getElementById("desktop-stop").click(); return true')
+                assert not fixture.stopping.is_set()
+                assert web.js('return document.getElementById("desktop-start").disabled') == 'true'
+                fixture.replaced.set()
                 wait_for(fixture.stopping.is_set)
-                assert web.version() == '1.0.1'
+                assert web.version() == PREVIOUS
                 fixture.stopped.set()
                 wait_for(lambda: web.js('return document.getElementById("desktop-start").disabled') == 'false')
-                assert web.version() == editor.version() == '1.0.1'
+                assert web.version() == editor.version() == PREVIOUS
+                assert fixture.counts['bcm/v1/desktop-stop'] == 1
                 # Clear is a programmatic edit, so the app must reevaluate when it completes.
                 editor.js('document.querySelector(\'[aria-label="Clear text"]\').click(); return true')
-                wait_for(lambda: editor.version() == '1.0.2')
+                wait_for(lambda: editor.version() == VERSION)
                 editor.window.close()
-            wait_for(lambda: web.version() == '1.0.2')
+            wait_for(lambda: web.version() == VERSION)
             wait_for(lambda: web.js('return !!document.querySelector("#view h1")') == 'true')
             state = json.loads(web.js("""const build = document.querySelector('meta[name="bcm-remote-build"]').content;
                 const storage = await import('./storage.js?b=' + build);
@@ -242,7 +261,7 @@ def run(legacy=None):
             assert {key:state['pc'][key] for key in settings} == settings
             assert (state['selected'],state['theme'],state['dock']) == ('fixture','dark','fixture')
             assert len(state['caches']) == 2 and 'another-application' in state['caches'], state['caches']
-            assert any(cache.startswith('bcm-remote:/:1.0.2-') for cache in state['caches'])
+            assert any(cache.startswith(f'bcm-remote:/:{VERSION}-') for cache in state['caches'])
             assert fixture.counts['bcm/v1/pair'] == 0
             assert fixture.counts['sw.js'] < 14, fixture.counts
             web.window.close()
@@ -251,4 +270,4 @@ def run(legacy=None):
 if __name__ == '__main__':
     Gtk.init()
     run(Path(sys.argv[1]) if len(sys.argv) > 1 else None)
-    print('BCM Remote 1.0.1 → 1.0.2 preserved pairing, configuration and the browser profile.')
+    print(f'BCM Remote → {VERSION} preserved pairing, configuration and the browser profile.')
