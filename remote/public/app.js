@@ -2,7 +2,8 @@ import {KINDS, equal, merge, request, connectionAddress, localId, validateConfig
   importBackup, favoriteEntries, favoriteMap} from './model.js';
 import {pcs, putPC, removePC, getSetting, putSetting} from './storage.js';
 import {node, SECTIONS, chrome, dashboard, mappings, actionPage, clipboardPage, displaysPage, connectedDisplays, canApplyDisplay,
-  settingsPage, actionSearch, conflictPage, desktopPage, toolsPage, wakeInfo} from './ui.js';
+  settingsPage, settingsHaveDrafts, refreshSettingsHost, actionSearch, conflictPage, desktopPage, wakeInfo, permittedSection,
+  exchangeLabel} from './ui.js';
 import {referencePDF} from './pdf.js';
 import {attachDesktopViewer, desktopPan, exitDesktopFullscreen, toggleDesktopFullscreen,
   trackDesktopControls, trackDesktopViewport} from './desktop-viewer.js';
@@ -16,7 +17,7 @@ const menu = document.getElementById('mobile-menu');
 const wideNavigation = matchMedia('(min-width: 1000px)');
 const states = new Map();
 const inFlight = new Set();
-const formRoutes = new Set(['clipboard','controllers','keyboard','displays','settings','tools','conflict']);
+const formRoutes = new Set(['clipboard','controllers','keyboard','displays','settings','conflict']);
 let paired = [];
 let selected = '';
 let route = 'dashboard';
@@ -42,13 +43,14 @@ let pageRevision = 0;
 let changeMonitor;
 const followupSync = new Set();
 const current = () => paired.find(pc => pc.id === selected);
+const hasEditorChanges = () => route === 'settings' ? settingsHaveDrafts(view) : editingForm;
 let desktopStream;
 let desktopClosing;
 let desktopStatus = '';
 const updates = appUpdates(() => !desktopStream && !desktopClosing && !updateHolds && !inFlight.size &&
   !pairing && !scanner && !invitation && !newMapping && !newDisplay && !document.querySelector('dialog[open]') &&
-  (route === 'clipboard' ? !document.getElementById('clipboard-text')?.value :
-    !editingForm && !(formRoutes.has(route) && view.querySelector('details[open]'))),
+  (route === 'clipboard' ? !document.getElementById('clipboard-text')?.value && !document.getElementById('file-transfer-panel')?.hasSelectedFiles :
+    !hasEditorChanges() && !(formRoutes.has(route) && view.querySelector('details[open]'))),
   () => { offlineReady = true; draw(); });
 
 function holdUpdate() {
@@ -74,6 +76,16 @@ function learnHost(pc, data) {
     runtime.mode = data.mode;
     void putSetting('connection-mode:' + pc.id,data.mode).catch(() => {});
   }
+  if (Array.isArray(data.scopes)) pc.scopes = data.scopes;
+  if (data.components && typeof data.components === 'object') runtime.components = data.components;
+  if (typeof data.clipboard === 'boolean') runtime.clipboard = data.clipboard;
+  if (Array.isArray(data.catalog?.groups)) {
+    runtime.actionGroups = data.catalog.groups;
+    runtime.actionCatalog = data.catalog;
+    runtime.actionCatalogKey = catalogKey(pc,data);
+  }
+  if (typeof data.fileTransfer === 'boolean') runtime.fileTransfer = data.fileTransfer;
+  if (typeof data.incomingCount === 'number') runtime.incomingCount = data.incomingCount;
   if (data.session !== undefined) runtime.session = data.session;
   if (data.cursor !== undefined) runtime.cursor = data.cursor;
   if (typeof data.desktop !== 'boolean') return;
@@ -478,9 +490,11 @@ function readRoute() {
   if (hash !== 'desktop') stopDesktop();
   viewChanged = true;
   editingForm = false;
-  if (hash.startsWith('pair=')) {
-    try { invitation = decodeInvite(location.href); }
-    catch (error) { show(error.message, true); }
+  if (hash === 'tools' || hash.startsWith('pair=')) {
+    if (hash.startsWith('pair=')) {
+      try { invitation = decodeInvite(location.href); }
+      catch (error) { show(error.message, true); }
+    }
     history.replaceState(null, '', '#settings');
     route = 'settings';
   } else route = Object.hasOwn(SECTIONS, hash) || hash === 'conflict' ? hash : 'dashboard';
@@ -488,6 +502,23 @@ function readRoute() {
     scanner?.abort();
     invitation = null;
   }
+}
+
+function catalogKey(pc,status) {
+  return JSON.stringify([status.catalogStamp,pc.scopes]);
+}
+
+async function refreshActionCatalog(pc,status) {
+  if (typeof status.clipboard !== 'boolean' ||
+      !pc.scopes.some(scope => ['clipboard','control','configuration'].includes(scope))) return;
+  const runtime = state(pc.id);
+  const key = catalogKey(pc,status);
+  if (runtime.actionCatalogKey === key) return;
+  const result = await request(pc,'catalog');
+  if (paired.find(item => item.id === pc.id)?.device !== pc.device) return;
+  runtime.actionGroups = result.groups;
+  runtime.actionCatalog = result;
+  runtime.actionCatalogKey = key;
 }
 
 async function refreshWakeInfo(pc) {
@@ -528,7 +559,23 @@ function draw(force = false) {
   if (route === 'settings') void refreshWakeInfo(pc);
   const local = {...status, invitation, pairing, theme, newMapping, newDisplay, offlineReady,
     install:!!installPrompt};
-  chrome(route, hasDesktop(pc));
+  if (route !== 'conflict' && !permittedSection(route,pc,status,hasDesktop(pc))) {
+    // Defer deep-link decisions until the paired PC's first status is known.
+    if (!pc || status.connection === 'Online') {
+      if (hasEditorChanges() || view.querySelector('#clipboard-text')?.value ||
+          view.querySelector('#file-transfer-panel')?.hasSelectedFiles)
+        show('The selected feature is unavailable on the PC. Unsaved changes in this view were closed.',true);
+      if (route === 'clipboard' && pc) {
+        status.clipboardDraft = view.querySelector('#clipboard-text')?.value || status.clipboardDraft;
+        void refreshFiles(pc);
+      }
+      route = 'dashboard';
+      history.replaceState(null,'','#dashboard');
+      viewChanged = true;
+    }
+  }
+  chrome(route, hasDesktop(pc),pc,status);
+  document.getElementById('search-actions').hidden = !permittedSection('actions',pc,status,false);
   if (route === 'desktop') {
     if (viewChanged || !document.getElementById('desktop-screen')) {
       view.replaceChildren(desktopPage({start:startDesktop,stop:() => stopDesktop(),audio:updateDesktopAudio,
@@ -550,8 +597,31 @@ function draw(force = false) {
     return;
   }
   if (!force && !viewChanged && ((route === 'clipboard' && renderedClipboardPC === selected) ||
-      (formRoutes.has(route) && (editingForm || view.contains(document.activeElement) ||
+      (formRoutes.has(route) && (hasEditorChanges() || view.contains(document.activeElement) ||
         view.querySelector('details[open]') || (route === 'settings' && invitation))))) {
+    if (route === 'clipboard') {
+      const label = exchangeLabel(pc,local);
+      if (view.querySelector('h1')?.textContent !== label) {
+        const page = clipboardPage(pc,local,handlers);
+        const previous = view.querySelector('#clipboard-panel');
+        const next = page.querySelector('#clipboard-panel');
+        if (previous && next) {
+          previous.querySelector('h2')?.remove();
+          const heading = next.querySelector('h2');
+          if (heading) previous.prepend(heading);
+          next.replaceWith(previous);
+        } else if (previous) {
+          status.clipboardDraft = previous.querySelector('textarea').value;
+        }
+        if (next) delete status.clipboardDraft;
+        const files = view.querySelector('#file-transfer-panel');
+        if (status.fileTransfer && files) page.querySelector('#file-transfer-panel').replaceWith(files);
+        else if (!status.fileTransfer) void refreshFiles(pc);
+        view.replaceChildren(page);
+      }
+      void refreshFiles(pc);
+    }
+    if (route === 'settings') refreshSettingsHost(pc,local,handlers);
     if (route === 'displays') {
       updateConnectedPanel();
       updateDisplayControls();
@@ -567,12 +637,50 @@ function draw(force = false) {
     clipboard: () => clipboardPage(pc, local, handlers),
     displays: () => displaysPage(pc, local, handlers),
     settings: () => settingsPage(pc, local, handlers, paired),
-    tools: () => toolsPage(pc, local, handlers),
     conflict: () => status.conflict ? conflictPage(status.conflict.items, handlers) :
       dashboard(pc,local,{...handlers,desktop:hasDesktop(pc)}),
   };
   view.replaceChildren((screens[route] || (() => actionPage(pc,local,handlers,route)))());
   renderedClipboardPC = route === 'clipboard' ? selected : undefined;
+  if (route === 'clipboard') {
+    if (view.querySelector('#clipboard-text')) delete status.clipboardDraft;
+    void refreshFiles(pc);
+  }
+  if (route === 'settings') refreshSettingsHost(pc,local,handlers);
+}
+
+async function refreshFiles(pc, force = false) {
+  if (!pc) return;
+  const runtime = state(pc.id);
+  if (!runtime.fileTransfer) {
+    runtime.incomingFiles = [];
+    document.getElementById('file-transfer-panel')?.dispatchEvent(new CustomEvent('filechange',{detail:runtime}));
+    return;
+  }
+  if (runtime.connection !== 'Online' || runtime.fileRequest) return;
+  const cursor = runtime.cursor;
+  if (!force && runtime.filesCursor === cursor && runtime.incomingFiles?.filter(file => !file.delivered).length === runtime.incomingCount) return;
+  runtime.fileRequest = true;
+  try {
+    const result = await request(pc,'files');
+    if (paired.find(item => item.id === pc.id)?.device !== pc.device) return;
+    runtime.incomingFiles = result.files;
+    runtime.incomingCount = result.files.filter(file => !file.delivered).length;
+    runtime.filesCursor = cursor;
+    if (selected === pc.id) document.getElementById('file-transfer-panel')?.dispatchEvent(
+      new CustomEvent('filechange',{detail:runtime}));
+  } catch (error) {
+    if (error.status === 403) scheduleRefresh(pc.id);
+  } finally { runtime.fileRequest = false; }
+}
+
+function openFiles() {
+  if (route !== 'clipboard') {
+    history.pushState(null,'','#clipboard');
+    readRoute();
+    draw();
+  }
+  document.getElementById('incoming-files')?.focus();
 }
 
 function updateDisplayControls() {
@@ -697,7 +805,8 @@ async function pair(fields) {
     await putSetting('selected', saved.id);
     go('dashboard');
     draw(true);
-    await synchronize(saved.id);
+    if (saved.scopes.includes('configuration')) await synchronize(saved.id);
+    else await foreground();
     scheduleRefresh(saved.id,45_000);
   } finally { pairing = false; }
 }
@@ -714,6 +823,7 @@ async function synchronize(id, choices, expectedRevision, automatic = false) {
   const done = completionNotice({returnToTop:true});
   let pc = paired.find(item => item.id === id);
   if (!pc) return;
+  if (!pc.scopes.includes('configuration')) return;
   if (inFlight.has(id)) {
     if (automatic) followupSync.add(id);
     return;
@@ -730,9 +840,11 @@ async function synchronize(id, choices, expectedRevision, automatic = false) {
       if (paired.find(item => item.id === id)?.device !== device) return;
       learnHost(pc, latest);
       connected = true;
+      if (!pc.scopes.includes('configuration')) return;
       if (runtime.conflict && latest.revision === runtime.conflict.revision) return;
       if (!runtime.conflict && latest.revision && latest.revision === pc.snapshot.revision &&
           latest.catalogStamp === pc.snapshot.catalogStamp) {
+        await refreshActionCatalog(pc,latest);
         runtime.conflict = null;
         return;
       }
@@ -812,8 +924,8 @@ function stopChangeMonitor() {
 
 function watchChanges(id, cursor) {
   const pc = current();
-  if (id !== selected || !pc?.scopes.includes('configuration') || !cursor || !navigator.onLine ||
-      (!pc.autoSync && !['displays','settings'].includes(route)) || document.visibilityState === 'hidden') return false;
+  const canWatch = pc?.scopes.some(scope => ['configuration','clipboard','control'].includes(scope)) || state(id).fileTransfer;
+  if (id !== selected || !canWatch || !cursor || !navigator.onLine || document.visibilityState === 'hidden') return false;
   if (changeMonitor) return true;
   const controller = new AbortController();
   changeMonitor = controller;
@@ -869,6 +981,7 @@ async function foreground() {
         const status = await request(pc,'status');
         if (paired.find(item => item.id === pc.id)?.device !== pc.device) return;
         learnHost(pc,status);
+        await refreshActionCatalog(pc,status);
         runtime.connection = navigator.onLine ? 'Online' : 'Unreachable';
       } catch (error) {
         runtime.connection = 'Unreachable';
@@ -901,7 +1014,9 @@ async function edit(mutator, close = false) {
   const pc = current();
   const config = structuredClone(pc.draft);
   mutator(config);
-  validateConfig(config, pc.snapshot, pc.draft);
+  const liveCatalog = state(pc.id).actionCatalog;
+  const snapshot = liveCatalog?.selectable ? {...pc.snapshot,catalog:liveCatalog} : pc.snapshot;
+  validateConfig(config, snapshot, pc.draft);
   for (let tries = 0; ; tries++) {
     const latest = current();
     if (latest?.id !== pc.id) return;
@@ -972,12 +1087,15 @@ const handlers = {
   diagnostics: safe(async () => showResult('Host diagnostics',(await online('diagnostics',{})).output)),
   aliases: safe(() => online('aliases')),
   saveAliases: safe(async (revision,changes) => {
+    const done = completionNotice();
+    const id = selected;
     const result = await online('aliases-update',{revision,changes});
-    queueAutoSync(selected,0);
-    completionNotice({returnToTop:true})('Aliases saved on the PC.');
+    queueAutoSync(id,0);
+    done('Aliases saved on the PC.');
     return result;
   }),
   profile: safe(async (section,file) => {
+    const done = completionNotice();
     if (!file) {
       const profile = await online('profile-exchange',{section});
       download('bcm-'+section+'.json',JSON.stringify(profile,null,2),'application/json');
@@ -987,7 +1105,8 @@ const handlers = {
     const id = selected;
     const result = await online('profile-exchange',{section,document:JSON.parse(await file.text())});
     await synchronize(id);
-    if (selected === id) completionNotice({returnToTop:true})(result.message);
+    done(result.message);
+    return true;
   }),
   previewAction: safe(async action => {
     const result = await online('action-preview',{action:action.id});
@@ -1083,7 +1202,8 @@ const handlers = {
   }),
   holdUpdate,
   editorChanged,
-  editorSaved: () => { editingForm = false; updates.changed(); },
+  openFiles,
+  filesChanged: async () => { await refreshFiles(current(),true); scheduleRefresh(); },
   clipboard: (pc, operation, text) => request(pc, 'clipboard', {
     operation, ...(text === undefined ? {} : {text})
   }),
@@ -1158,16 +1278,13 @@ const handlers = {
     } finally { scanner = null; }
   }),
   preferences: safe(async prefs => {
-    const done = completionNotice({returnToTop:true});
-    const page = pageRevision;
+    const done = completionNotice();
     const pc = current();
     if (!prefs.name) throw Error('Enter a PC name.');
     await save({...pc,...prefs});
     queueAutoSync(pc.id);
-    if (page === pageRevision) {
-      draw(true);
-      done('PC settings saved.');
-    }
+    done('PC settings saved.');
+    return true;
   }),
   remove: safe(async () => {
     const done = completionNotice({returnToTop:true});
@@ -1263,8 +1380,6 @@ async function load() {
     else if (route === 'settings') {
       if (state().cursor) watchChanges(selected,state().cursor);
       else if (current() && !current().autoSync && !state().wakeChecked) void refreshWakeInfo(current());
-    } else if (!current()?.autoSync && changeMonitor) {
-      stopChangeMonitor();
     }
     window.scrollTo(0,0);
   });

@@ -304,7 +304,7 @@ export async function request(pc, route, body, fetcher = fetch, signal) {
     const response = await fetcher(connectionAddress(pc.endpoint) + '/bcm/v1/' + route, {
       method: body === undefined ? 'GET' : 'POST',
       headers, body: body === undefined ? undefined : JSON.stringify(body),
-      credentials:route === 'desktop-start' ? 'same-origin' : 'omit', keepalive:route === 'desktop-stop',
+      credentials:['desktop-start','file-ticket'].includes(route) ? 'same-origin' : 'omit', keepalive:route === 'desktop-stop',
       cache:'no-store', redirect:'error', referrerPolicy:'no-referrer', signal:controller.signal,
     });
     let payload;

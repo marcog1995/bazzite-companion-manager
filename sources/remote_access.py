@@ -523,12 +523,14 @@ def configure(data):
     return config
 
 
+def public_devices():
+    return [{'id':key,'name':entry['name'],'scopes':entry['scopes'],'realm':entry.get('realm','https')}
+            for key,entry in devices().items()]
+
+
 def public_settings(*, lan_ip=None):
     entries = connections()
-    result = {'connections': entries, 'installed': addon_installed(), 'devices': [
-        {'id': key, 'name': entry['name'], 'scopes': entry['scopes'], 'realm':entry.get('realm','https')}
-        for key, entry in devices().items()
-    ], 'qrAvailable': qr_library() is not None, 'networks':networks()}
+    result = {'connections': entries, 'installed': addon_installed(), 'devices':public_devices(), 'qrAvailable': qr_library() is not None, 'networks':networks()}
     result['httpsConfig'] = entries.get('https',{})
     if lan_ip is not None and not result['httpsConfig']:
         result['defaults'], result['setupHints'] = setup_defaults(lan_ip)
@@ -564,7 +566,7 @@ def qr_matrix(value):
 
 def invite(request, *, owner=None, config=None):
     code = secrets.token_urlsafe(32)
-    scopes = ['configuration'] + [name for name in ('control', 'clipboard', 'custom', 'streaming') if request.get(name) is True]
+    scopes = (['configuration'] if request.get('configuration') is not False else []) + [name for name in ('control', 'clipboard', 'custom', 'streaming', 'file-transfer') if request.get(name) is True]
     with pairing_lock():
         if config is None:
             selected = request.get('connection')
@@ -655,14 +657,20 @@ def revoke(key):
 
 
 def streaming_permission(key, enabled):
+    set_device_permission(key, enabled, 'streaming')
+
+
+def set_device_permission(key, enabled, permission):
+    if permission not in ('streaming', 'file-transfer'):
+        raise ValueError('Choose an available device permission.')
     with pairing_lock():
         registered = devices()
         if not isinstance(key, str) or key not in registered or type(enabled) is not bool:
-            raise ValueError('Choose a paired device and its streaming permission.')
+            raise ValueError('Choose a paired device and its permission.')
         entry = registered[key]
-        scopes = [scope for scope in entry['scopes'] if scope != 'streaming']
+        scopes = [scope for scope in entry['scopes'] if scope != permission]
         if enabled:
-            scopes.append('streaming')
+            scopes.append(permission)
         entry['scopes'] = scopes
         write(DEVICES, registered)
 

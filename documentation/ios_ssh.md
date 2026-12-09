@@ -5,7 +5,7 @@ Install the **SSH** input method in Bazzite Companion Manager, then set up the P
 ## Run a Manager command
 
 1. Add **Run Script over SSH** in Apple Shortcuts.
-2. Set **Script** to the action alias shown in **SSH Commands** (for example `AudioCycle`).
+2. Set **Script** to the action alias shown in **Action Aliases & SSH** (for example `AudioCycle`).
 
 ## Send the clipboard
 

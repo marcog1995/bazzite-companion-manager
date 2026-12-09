@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 
 import bcm_paths
+from components import COMPONENTS, CONTROLLER_RUNTIME, SCRIPTS
 import subprocess
 import sys
 import tempfile
@@ -21,7 +22,7 @@ from install_selected import component_transaction
 HOME=Path.home()
 CONF=bcm_paths.config_dir(HOME)
 APP=bcm_paths.data_dir(HOME)
-ALLOWED={'ssh','clipboard','audio','displays','session','steam','power','system','bcm-remote','remote-desktop','keyboard','display-manager','decky','controller-runtime'}
+ALLOWED={*COMPONENTS, CONTROLLER_RUNTIME}
 
 
 def installed_components():
@@ -45,13 +46,14 @@ def installed_components():
         'display-manager': (CONF/'display-manager-installed.json').is_file(),
     }
     selection={c for c in selection if c not in observed_optional or observed_optional[c]}
-    scripts={
-        'clipboard':'clipboard-ssh','audio':'audio-control','displays':'display-profiles',
-        'session':'session-switch','steam':'steam-ssh','power':'power-ssh',
-        'system':'system-control',
-    }
-    for c,name in scripts.items():
-        if (APP/'bin'/name).is_file():selection.add(c)
+    for component, names in SCRIPTS.items():
+        if component == CONTROLLER_RUNTIME:
+            continue
+        command = APP/'bin'/names[0]
+        if command.is_file() and not command.is_symlink():
+            selection.add(component)
+        else:
+            selection.discard(component)
     if observed_optional['bcm-remote'] or release.lan_web_installed(HOME):selection.add('bcm-remote')
     if observed_optional['remote-desktop']:selection.add('remote-desktop')
     if observed_optional['keyboard']:selection.add('keyboard')

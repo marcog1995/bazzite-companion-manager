@@ -406,7 +406,7 @@ def main():
     if argv and argv[0]=='--':
         insert_text(phone_text_from_argv(argv[1:]))
         return
-    if argv and argv[0] not in ('--paste','--copy','--probe','--read','--plain','--live-edits','--text','--help','-h'):
+    if argv and argv[0] not in ('--paste','--copy','--probe','--read','--write','--plain','--live-edits','--text','--help','-h'):
         insert_text(phone_text_from_argv(argv))
         return
     ap=argparse.ArgumentParser(description='Clipboard bridge: phone text as arguments or stdin; local copy/paste')
@@ -415,6 +415,7 @@ def main():
     group.add_argument('--copy',action='store_true',help='send Ctrl+C to the PC focus')
     group.add_argument('--probe',action='store_true',help='check prerequisites without showing text or typing')
     group.add_argument('--read',action='store_true',help='print PC clipboard text to SSH stdout')
+    group.add_argument('--write',action='store_true',help='write plain UTF-8 stdin to the Plasma clipboard')
     group.add_argument('--plain',action='store_true',help='use plain UTF-8 stdin as entered')
     group.add_argument('--live-edits',action='store_true',help='apply an ordered batch of UTF-8 keyboard edits from stdin')
     group.add_argument('--text',metavar='TEXT',help='one explicitly passed text argument (do not interpolate untrusted shell input)')
@@ -440,13 +441,20 @@ def main():
         insert_text(normalize_received_text(data))
     elif args.text is not None:
         insert_text(phone_text_from_argv([args.text]))
-    elif args.plain:
+    elif args.plain or args.write:
         data=sys.stdin.buffer.read(MAX_BYTES+1)
         try:
             data.decode('utf-8')
         except UnicodeDecodeError as exc:
             raise RuntimeError('Input is not valid UTF-8') from exc
-        insert_text(data)
+        if args.write:
+            if b'\0' in data or len(data)>MAX_BYTES:
+                raise RuntimeError('Only plain text up to 128 KiB without NUL bytes is supported')
+            if mode() != 'plasma':
+                raise RuntimeError('Writing the PC clipboard is available in Plasma.')
+            write_plasma_clipboard(data)
+        else:
+            insert_text(data)
     elif args.live_edits:
         try:
             edits = live_edits(sys.stdin.buffer.read(MAX_RAW_BYTES+1))

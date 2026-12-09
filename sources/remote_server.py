@@ -4,10 +4,13 @@ from __future__ import annotations
 from collections import deque
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.cookies import CookieError, SimpleCookie
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import signal
 import socket
 import ssl
@@ -15,9 +18,11 @@ import subprocess
 import threading
 import time
 import release_manager
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, parse_qs, quote
 
+import file_transfer as transfers
 import manager as bcm
+from components import has_scripts
 import remote_access as access
 import remote_acme
 import remote_tailscale
@@ -26,14 +31,22 @@ import remote_layout
 import remote_sync as sync
 
 PREFIX = '/bcm/v1/'
+DOWNLOAD = PREFIX + 'file-download/'
 FAVORITES_ACCEPT = 'application/json; bcm-favorites=1'
 STATIC = access.STATIC
 ROUTES = {
     'GET': {'status', 'snapshot', 'audio', 'audio-outputs', 'displays', 'connected-displays', 'changes',
-            'desktop-displays', 'aliases', 'host-info', 'wake-on-lan'},
+            'desktop-displays', 'aliases', 'host-info', 'wake-on-lan', 'files', 'catalog'},
     'POST': {'pair', 'sync', 'action', 'clipboard', 'apply-display', 'custom-details', 'select-audio-output', 'select-display',
              'desktop-start', 'desktop-refresh', 'desktop-stop', 'desktop-text', 'aliases-update', 'profile-exchange',
-             'diagnostics', 'action-preview', 'display-preview', 'display-audio-test','keyboard-defaults'},
+             'file-upload', 'file-ticket', 'file-decline', 'diagnostics', 'action-preview', 'display-preview', 'display-audio-test','keyboard-defaults'},
+}
+ROUTE_PROVIDERS = {
+    'audio': ('audio',), 'audio-outputs': ('audio','displays'),
+    'select-audio-output': ('audio','displays'),
+    'displays': ('displays',), 'connected-displays': ('displays',),
+    'select-display': ('displays',), 'apply-display': ('displays',),
+    'display-preview': ('displays',), 'display-audio-test': ('displays',),
 }
 
 
@@ -45,6 +58,16 @@ def action_entry(action, scopes):
     return entry
 
 
+def scoped_groups(scopes, groups):
+    """Expose commands only to devices authorized to use their kind of action."""
+    for group in groups:
+        entries = [action for action in group['entries']
+                   if (not action['custom'] or 'custom' in scopes)
+                   and ('clipboard' if action['component'] == 'clipboard' else 'control') in scopes]
+        if entries:
+            yield {**group, 'entries': entries}
+
+
 class RemoteApplication:
     def __init__(self):
         self.desktop = desktop.Sessions({},bcm.connected_displays,remote_layout.Layout(bcm.SCREENS,desktop.session_kind))
@@ -52,6 +75,9 @@ class RemoteApplication:
         self.slots = threading.BoundedSemaphore(12)
         self.action_gate = threading.BoundedSemaphore(1)
         self.session_lock = threading.Lock()
+        self.transfers = transfers.Transfers()
+        self.transfer_slots = threading.BoundedSemaphore(3)
+        self.download_tickets = {}
         try:
             self.changes = sync.ConfigurationChanges()
         except OSError:
@@ -163,7 +189,7 @@ class ClipboardError(ValueError):
 
 def clipboard(data, *, plain=False):
     command = bcm.BIN / 'clipboard-ssh'
-    if not command.is_file():
+    if not has_scripts(bcm.BIN,'clipboard'):
         raise ClipboardError('Install the Clipboard component in the Manager.')
     operation = data.get('operation')
     read = operation == 'read'
@@ -317,6 +343,8 @@ class RemoteHandler(BaseHTTPRequestHandler):
         return data
 
     def do_GET(self):
+        if self.path.startswith(DOWNLOAD):
+            return self.file_download()
         if self.path.startswith(desktop.PREFIX):
             return self.desktop_proxy()
         if self.path.startswith(PREFIX):
@@ -401,8 +429,17 @@ class RemoteHandler(BaseHTTPRequestHandler):
                 if not self.server.rate('auth', 40, 60):
                     return self.send(429, {'error': 'Wait before retrying authentication'})
                 return self.send(401, {'error': 'Pair this device again in the Manager'})
-            if route in {'snapshot','sync','displays','changes','audio-outputs','connected-displays'} and 'configuration' not in scopes:
+            if route in {'snapshot','sync','displays','audio-outputs','connected-displays'} and 'configuration' not in scopes:
                 raise PermissionError
+            if route in {'audio','select-audio-output','select-display','apply-display','display-preview',
+                         'display-audio-test'} and 'control' not in scopes:
+                raise PermissionError
+            if route in ROUTE_PROVIDERS and not any(has_scripts(bcm.BIN,name) for name in ROUTE_PROVIDERS[route]):
+                return self.send(409, {'error':'Install the required component in the Manager.'})
+            if route in {'files', 'file-upload', 'file-ticket', 'file-decline'}:
+                if transfers.SCOPE not in scopes:
+                    raise PermissionError
+                return self.file_request(route, device)
             if route == 'desktop-displays':
                 streaming = desktop.status(self.server.config,diagnostics=False)
                 if 'streaming' not in scopes or not streaming['available']:
@@ -430,7 +467,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
                         self.server.action_gate.release()
                     kind = access.mode(config)
                     flags = '; Secure' if kind != 'http' else ''
-                    result['textAvailable'] = (bcm.BIN/'clipboard-ssh').is_file() and result.get('textMode') in ('wayland','game')
+                    result['textAvailable'] = has_scripts(bcm.BIN,'clipboard') and result.get('textMode') in ('wayland','game')
                     return self.send(200,result,extra={'Set-Cookie':
                         f'{desktop.cookie_name(kind)}={cookie}; Path=/bcm-desktop/; HttpOnly; SameSite=Strict{flags}'})
                 if route == 'desktop-text':
@@ -455,11 +492,14 @@ class RemoteHandler(BaseHTTPRequestHandler):
                 changes = getattr(self.server, 'changes', None)
                 cursor = changes.cursor if changes else None
                 result = sync.apply(self.content(), device)
-                result.update(self.host_state(scopes), cursor=cursor)
+                result['catalog']['groups'] = list(scoped_groups(scopes,result['catalog']['groups']))
+                result.update(self.host_state(scopes, device, result['components']), cursor=cursor)
             else:
                 result = self.run_route(route, scopes, self.content())
         except PermissionError:
             return self.send(403, {'error': 'Action or pairing request denied'})
+        except transfers.TransferError as error:
+            return self.send(422, {'error': str(error)})
         except ClipboardError as error:
             return self.send(422, {'error': str(error), 'feature': 'clipboard'})
         except sync.RevisionConflict:
@@ -475,14 +515,138 @@ class RemoteHandler(BaseHTTPRequestHandler):
             result['configuration'] = {key:value for key,value in result['configuration'].items() if key != 'favorites'}
         return self.send(200, result)
 
-    def host_state(self, scopes):
-        return {'mode':access.mode(self.server.config),'session':desktop.session_kind(),
+    def verify_transfer(self, device):
+        if (self.server.finished.is_set() or not access.active_config(self.server.config)
+                or not transfers.authorized(device)):
+            raise PermissionError
+
+    def file_request(self, route, device):
+        app = self.server.application
+        queue = app.transfers
+        if route == 'files':
+            return self.send(200, {'files': queue.rows(device)})
+        if route == 'file-upload':
+            query = parse_qs(urlsplit(self.path).query, max_num_fields=2, errors='strict')
+            lengths = self.headers.get_all('Content-Length') or []
+            if (self.headers.get('Transfer-Encoding') or len(lengths) != 1
+                    or not re.fullmatch(r'[0-9]{1,11}', lengths[0])
+                    or self.headers.get('Content-Type') != 'application/octet-stream'
+                    or set(query) != {'id','name'} or any(len(values) != 1 for values in query.values())):
+                raise transfers.TransferError('Send a single file with its name and size.')
+            if not app.transfer_slots.acquire(blocking=False):
+                return self.send(429, {'error':'Other files are being transferred. Try again shortly.'})
+            try:
+                with transfers.maintenance_gate():
+                    result = queue.receive(query['id'][0], device, query['name'][0], int(lengths[0]),
+                                           self.rfile, lambda: self.verify_transfer(device))
+            finally:
+                app.transfer_slots.release()
+            return self.send(200, result)
+        payload = self.content()
+        key = transfers.identifier(payload.get('id'))
+        if route == 'file-decline':
+            queue.remove(key, device=device)
+            return self.send(200, {'state':'declined'})
+        if self.headers.get('Origin') != self.request_origin() or not self.media_peer():
+            raise transfers.TransferError('Open BCM Remote directly from the paired PC to download files.')
+        with queue.download(key, device):
+            pass
+        preview = payload.get('purpose') == 'preview'
+        now = time.monotonic()
+        ticket = secrets.token_urlsafe(32)
+        with app.session_lock:
+            app.download_tickets = {value: entry for value, entry in app.download_tickets.items()
+                                    if entry[0] > now}
+            if len(app.download_tickets) >= 96:
+                return self.send(429, {'error':'Too many pending downloads. Try again shortly.'})
+            app.download_tickets[ticket] = (now + 90, device, key, self.request_origin(), self.media_peer(), preview)
+        flags = '; Secure' if access.mode(self.server.config) != 'http' else ''
+        cookie = f'bcm_file={ticket}; Path={DOWNLOAD}{key}; Max-Age=90; HttpOnly; SameSite=Strict{flags}'
+        return self.send(200, {'path':DOWNLOAD + key}, extra={'Set-Cookie':cookie})
+
+    def file_download(self):
+        started = False
+        reporting = False
+        app = self.server.application
+        try:
+            if not self.host_allowed() or self.headers.get('Sec-Fetch-Site') not in (None, 'same-origin', 'none'):
+                raise PermissionError
+            key = transfers.identifier(self.path.removeprefix(DOWNLOAD))
+            cookies = SimpleCookie(self.headers.get('Cookie', ''))
+            ticket = cookies.get('bcm_file')
+            with app.session_lock:
+                entry = app.download_tickets.get(ticket.value) if ticket else None
+                if not entry or entry[0] <= time.monotonic() or entry[2:5] != (
+                        key, self.request_origin(), self.media_peer()):
+                    raise PermissionError
+            device = entry[1]
+            preview = entry[5]
+            self.verify_transfer(device)
+            if not app.transfer_slots.acquire(blocking=False):
+                return self.send(429, {'error':'Other files are being transferred. Try again shortly.'})
+            try:
+                with transfers.maintenance_gate(), app.transfers.download(key, device,exclusive=True) as (source, row):
+                    try:
+                        if not preview:
+                            app.transfers.download_progress(key,device,0)
+                            reporting = True
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'application/octet-stream')
+                        self.send_header('Content-Length', str(row['size']))
+                        encoded = quote(row['name'], safe='')
+                        fallback = re.sub(r'[^A-Za-z0-9._ -]','_',row['name']).strip('.') or 'download'
+                        self.send_header('Content-Disposition', f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+                        self.send_header('Cache-Control', 'private, no-store')
+                        self.send_header('X-Content-Type-Options', 'nosniff')
+                        self.send_header('Referrer-Policy', 'no-referrer')
+                        self.end_headers()
+                        started = True
+                        last = time.monotonic()
+                        digest = hashlib.sha256()
+                        remaining = row['size']
+                        while content := source.read(transfers.CHUNK):
+                            digest.update(content)
+                            remaining -= len(content)
+                            if remaining == 0 and digest.hexdigest() != row['digest']:
+                                raise transfers.TransferError('The download failed its integrity check.')
+                            now = time.monotonic()
+                            if now - last >= 1:
+                                self.verify_transfer(device)
+                                app.transfers.check_download(key, device)
+                                if not preview:
+                                    app.transfers.download_progress(key,device,row['size']-remaining)
+                                last = now
+                            self.wfile.write(content)
+                        if remaining or digest.hexdigest() != row['digest']:
+                            raise transfers.TransferError('The download failed its integrity check.')
+                        if not preview:
+                            app.transfers.delivered(key, device)
+                            reporting = False
+                    finally:
+                        if reporting:
+                            app.transfers.download_progress(key,device,None)
+            finally:
+                app.transfer_slots.release()
+        except (CookieError, OSError, ValueError):
+            if not started:
+                self.send(403, {'error':'This download is unavailable. Open Incoming Files again.'})
+
+    def host_state(self, scopes, device=None, components=None):
+        files = transfers.SCOPE in scopes
+        if components is None:
+            components = {**bcm.installed_components(),'controllers':bcm.installed_universal()}
+        return {'scopes':scopes, 'fileTransfer':files, 'components':components,
+                'clipboard':'clipboard' in scopes and components['clipboard'],
+                'incomingCount':self.server.application.transfers.count(device) if files else 0, 'mode':access.mode(self.server.config),'session':desktop.session_kind(),
                 'desktop':'streaming' in scopes and desktop.status(self.server.config)['available']}
 
     def read_route(self, route, scopes, device):
         changes = getattr(self.server, 'changes', None)
         cursor = changes.cursor if changes else None
         if route == 'changes':
+            change_scopes = {'configuration', 'control', 'clipboard', transfers.SCOPE}
+            if not change_scopes.intersection(scopes):
+                raise PermissionError
             since = parse_qs(urlsplit(self.path).query, max_num_fields=1).get('since', [''])[0]
             if not changes or not re.fullmatch(r'[0-9]{1,24}', since):
                 raise ValueError('Change notifications are unavailable.')
@@ -491,15 +655,26 @@ class RemoteHandler(BaseHTTPRequestHandler):
                 raise ValueError('Change notifications are busy.')
             config = self.server.config
             _, current_scopes = access.authorize(self.headers['Authorization'],mode=access.mode(config))
-            if not access.active_config(config) or 'configuration' not in current_scopes:
+            if not access.active_config(config) or not change_scopes.intersection(current_scopes):
                 raise PermissionError
             return {'protocol':1, 'cursor':cursor}
         if route == 'status':
             return {'protocol': 1, 'manager': bcm.APP_VERSION, 'scopes': scopes,
-                    **self.host_state(scopes),
-                    'features': ['clipboard-send','clipboard-paste','clipboard-insert','display-audio'], 'cursor':cursor, **sync.version_info(device)}
+                    **self.host_state(scopes, device),
+                    'features': ['clipboard-send','clipboard-paste','clipboard-insert','display-audio'],
+                    'cursor':cursor, **sync.version_info(device)}
         if route == 'snapshot':
-            return {**sync.snapshot(device), **self.host_state(scopes), 'cursor':cursor}
+            result = sync.snapshot(device)
+            result['catalog']['groups'] = list(scoped_groups(scopes,result['catalog']['groups']))
+            return {**result, **self.host_state(scopes, device, result['components']), 'cursor':cursor}
+        if route == 'catalog':
+            if not {'control', 'clipboard', 'configuration'}.intersection(scopes):
+                raise PermissionError
+            catalog = sync.catalog()
+            result = {'groups':list(scoped_groups(scopes,catalog['groups']))}
+            if 'configuration' in scopes:
+                result.update({key:catalog[key] for key in ('selectable','targets','supported','minHoldMs')})
+            return result
         if route == 'displays':
             return bcm.detect_displays()
         if route == 'connected-displays':
@@ -773,6 +948,7 @@ def main():
     runtime = Listeners()
     session = runtime.application.desktop
     events = runtime.application.changes
+    next_cleanup = 0
     try:
         while not stopping.is_set():
             try:
@@ -782,6 +958,9 @@ def main():
                     if session.current is None and desktop.audio_recovery_path().exists():
                         desktop.restore_audio_output()
                     session.recover_layout(event=events.hotplug_cursor if events else None)
+                if time.monotonic() >= next_cleanup:
+                    next_cleanup = time.monotonic() + 60
+                    runtime.application.transfers.cleanup()
             except (OSError,ValueError,TypeError,KeyError):
                 # A pending configuration write or network change can recover.
                 pass

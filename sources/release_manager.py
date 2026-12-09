@@ -26,7 +26,7 @@ def _xdg_root(variable, default, home):
     return path if path.is_absolute() and path.is_relative_to(home) else default
 
 
-VERSION = '1.0.3'
+VERSION = '1.0.6'
 CHANNEL = 'stable'
 VERSION_LABEL = VERSION.removesuffix('.0') if VERSION.count('.') == 2 else VERSION
 APP_ID = bcm_paths.APP_ID
@@ -84,6 +84,7 @@ REMOTE_ASSETS.update({
     'vendor/jsQR-LICENSE.txt':'text/plain; charset=utf-8', 'icons/favicon.png':'image/png',
 })
 REMOTE_ASSETS['display-layout.js'] = 'text/javascript'
+REMOTE_ASSETS['file-transfer.js'] = 'text/javascript'
 REMOTE_ASSETS['guide.txt'] = 'text/plain; charset=utf-8'
 REMOTE_ASSETS['desktop-viewer.js'] = 'text/javascript'
 REMOTE_ASSETS['desktop-keyboard.js'] = 'text/javascript'
@@ -183,6 +184,18 @@ def inspect_pyz(pyz):
             assets = REMOTE_ASSETS.keys()
             if version_tuple(version) < (1,0,2):
                 assets = assets - {'app-update.js'}
+            if version_tuple(version) < (1,0,4):
+                assets = assets - {'file-transfer.js'}
+            elif 'file_transfer.py' not in names:
+                raise ValueError('Missing BCM File Transfer backend')
+            if version_tuple(version) >= (1,0,5):
+                if not {'guides.json','manager_preferences.py'}.issubset(names):
+                    raise ValueError('Missing Manager preferences or integrated guides')
+                manual = json.loads(z.read('guides.json'))
+                if manual.get('version') != version or not manual.get('guides'):
+                    raise ValueError('The integrated guides do not match the Manager release')
+            if version_tuple(version) >= (1,0,6) and 'components.py' not in names:
+                raise ValueError('Missing BCM component registry')
             remote = {'BCM-Remote/'+name for name in (*assets,'LICENSE')}
             if not remote.issubset(names):
                 raise ValueError('Missing BCM Remote component files')

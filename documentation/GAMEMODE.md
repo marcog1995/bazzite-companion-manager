@@ -6,7 +6,7 @@ Steam Game Mode on Bazzite runs Steam inside Gamescope. The desktop Manager and 
 
 | Feature | Game Mode | Requirements and differences from Desktop Mode |
 | --- | --- | --- |
-| KDE Manager and installation | Not Supported | Open **Install & updates**, **Diagnostics & docs** and the native editors in KDE. |
+| KDE Manager and installation | Not Supported | Open **Install & updates**, **Diagnostics** and the native editors in KDE. |
 | Volume, mute and audio output | Supported | Install Audio. The same PipeWire/WirePlumber session is controlled through `pactl`. A live Game Mode test exercised **Cycle audio output**. Steam's volume indicator can lag behind the selected device. |
 | Microphone, source and media actions | Not Yet Verified | The audio backend controls available sources through `pactl`. Media actions require a visible MPRIS player and `playerctl`. Desktop Mode supports the same controls. |
 | Clipboard and text entry | Partially Supported | Install Clipboard and its input backend. Gamescope uses direct `ydotool` typing into the focused field. KDE Wayland uses `wl-copy` plus paste. Keyboard layout, focus and characters accepted by the target app can limit direct typing. Browser clipboard permission is a separate HTTPS feature. |

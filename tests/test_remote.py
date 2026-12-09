@@ -91,9 +91,12 @@ class RemoteTests(unittest.TestCase):
         self.server = SimpleNamespace(config=self.config, attempts={'pair':deque(),'auth':deque()},
                                       session_lock=threading.RLock(), action_gate=threading.BoundedSemaphore(1))
         self.server.rate = lambda *args: self.backend.RemoteServer.rate(self.server, *args)
+        self.server.application = SimpleNamespace(transfers=self.backend.transfers.Transfers(),
+            transfer_slots=threading.BoundedSemaphore(3), download_tickets={}, session_lock=self.server.session_lock)
+        self.server.finished = threading.Event()
         return 8766
 
-    def send(self, port, route, body=None, *, auth='', origin='https://app.example.test', **headers):
+    def send(self, port, route, body=None, *, auth='', origin='https://app.example.test', raw_body=None, raw_response=False, **headers):
         values = {'Host': f'pc.example.test:{port}', 'X-BCM-Remote':'1'}
         if origin is not None:
             values['Origin'] = origin
@@ -102,49 +105,180 @@ class RemoteTests(unittest.TestCase):
         payload = json.dumps(body).encode() if body is not None else b''
         if payload:
             values.update({'Content-Type':'application/json','Content-Length':len(payload)})
+        if raw_body is not None:
+            payload = raw_body
+            values['Content-Length'] = len(payload)
         values.update(headers)
         method = values.pop('method', 'GET' if body is None else 'POST')
         raw = f'{method} /bcm/v1/{route} HTTP/1.1\r\n'
         raw += ''.join(f'{key}: {value}\r\n' for key, value in values.items()) + '\r\n'
-        client_in, client_out, server_in, server_out = (ssl.MemoryBIO() for _ in range(4))
-        client = ssl.create_default_context(cafile=str(self.certificate)).wrap_bio(
-            client_in, client_out, server_hostname='pc.example.test')
-        server = self.access.tls_context(self.config).wrap_bio(server_in, server_out, server_side=True)
-        for side, outgoing, incoming in ((client,client_out,server_in),(server,server_out,client_in)) * 3:
-            try:
-                side.do_handshake()
-            except ssl.SSLWantReadError:
-                pass
-            incoming.write(outgoing.read())
-        client.write(raw.encode() + payload)
-        server_in.write(client_out.read())
-
-        def received(peer):
-            response = bytearray()
-            while True:
+        if self.access.mode(self.config) == 'https':
+            client_in, client_out, server_in, server_out = (ssl.MemoryBIO() for _ in range(4))
+            client = ssl.create_default_context(cafile=str(self.certificate)).wrap_bio(
+                client_in, client_out, server_hostname='pc.example.test')
+            server = self.access.tls_context(self.config).wrap_bio(server_in, server_out, server_side=True)
+            for side, outgoing, incoming in ((client,client_out,server_in),(server,server_out,client_in)) * 3:
                 try:
-                    response.extend(peer.read())
+                    side.do_handshake()
                 except ssl.SSLWantReadError:
-                    return bytes(response)
+                    pass
+                incoming.write(outgoing.read())
+
+            def received(peer):
+                response = bytearray()
+                while True:
+                    try:
+                        response.extend(peer.read())
+                    except ssl.SSLWantReadError:
+                        return bytes(response)
+
+            client.write(raw.encode() + payload)
+            server_in.write(client_out.read())
+            request = received(server)
+        else:
+            request = raw.encode() + payload
+        reply = BytesIO()
 
         class Streams(self.backend.RemoteHandler):
             def setup(handler):
-                handler.rfile = BytesIO(received(server))
-                handler.wfile = BytesIO()
+                handler.rfile = BytesIO(request)
+                handler.wfile = reply
+
             def finish(handler):
-                server.write(handler.wfile.getvalue())
+                pass
+
         Streams(None, ('127.0.0.1',12345), self.server)
-        client_in.write(server_out.read())
-        response = HTTPResponse(SimpleNamespace(makefile=lambda *_: BytesIO(received(client))))
+        result = reply.getvalue()
+        if self.access.mode(self.config) == 'https':
+            server.write(result)
+            client_in.write(server_out.read())
+            result = received(client)
+        response = HTTPResponse(SimpleNamespace(makefile=lambda *_: BytesIO(result)))
         response.begin()
         raw = response.read()
-        return response.status, json.loads(raw) if raw else {}, dict(response.getheaders())
+        return response.status, raw if raw_response else json.loads(raw) if raw else {}, dict(response.getheaders())
 
     def pair(self, port, **scopes):
         code = self.access.invite(scopes)
         response, device, _ = self.send(port,'pair',{'code':code['code'],'deviceName':'Test Phone'})
         self.assertEqual(response, 200, device)
         return 'Bearer ' + device['device'] + '.' + device['token'], code
+
+    def test_file_upload_download_and_scope_are_enforced_on_same_origin_https(self):
+        port = self.start_https()
+        origin = f'https://pc.example.test:{port}'
+        self.config.update(origin=origin,app=origin+'/')
+        self.access.save_connections({'https':self.config})
+        fixture_root = self.access.ROOT.parent
+        self.server.application.transfers.set_folder(fixture_root)
+        self.assertFalse((self.manager.BIN/'clipboard-ssh').exists())
+
+        def linked(scopes):
+            invite = self.access.invite(scopes,config=self.config)
+            reply, result, _ = self.send(port,'pair',{'code':invite['code'],'deviceName':'Test device'},origin=origin)
+            self.assertEqual(reply,200)
+            return 'Bearer '+result['device']+'.'+result['token'],result['device']
+
+        allowed, device = linked({'file-transfer':True,'configuration':False})
+        other, _ = linked({'file-transfer':True})
+        prior, prior_id = linked({'clipboard':True})
+        self.assertEqual(self.send(port,'files',auth=prior,origin=origin)[0],403)
+        self.assertEqual(self.send(port,'snapshot',auth=allowed,origin=origin)[0],403)
+        _, state, _ = self.send(port,'status',auth=allowed,origin=origin)
+        self.assertTrue(state['fileTransfer'])
+        self.assertFalse(state['clipboard'])
+        self.assertFalse(state['components']['clipboard'])
+        self.access.set_device_permission(prior_id,True,'file-transfer')
+        self.assertEqual(self.send(port,'files',auth=prior,origin=origin)[0],200)
+
+        updates = self.sync.ConfigurationChanges(local=True)
+        self.addCleanup(updates.close)
+        cursor = updates.cursor
+        with patch.object(self.backend.transfers.bcm_paths,'runtime_dir',return_value=fixture_root):
+            route = 'file-upload?id='+'9'*32+'&name=Example.txt'
+            response, result, _ = self.send(port,route,auth=allowed,origin=origin,method='POST',raw_body=b'sample',
+                                            **{'Content-Type':'application/octet-stream'})
+            self.assertEqual((response,result['name']),(200,'Example.txt'))
+            self.assertEqual((fixture_root/'Example.txt').read_bytes(),b'sample')
+            deadline = time.monotonic() + 2
+            while 'file-transfer-changes.json' not in updates.recent and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertIn('file-transfer-changes.json', updates.recent)
+            self.assertIn('file-transfer-progress.json', updates.local_changes(cursor)['keys'])
+            self.assertEqual(self.server.application.transfers.activity()['recent'][0]['state'],'completed')
+            source = fixture_root/'staged.txt'
+            source.write_bytes(b'only this device')
+            key = self.server.application.transfers.enqueue('7'*32,device,source)
+            self.assertEqual(self.send(port,'files',auth=other,origin=origin)[1],{'files':[]})
+            self.assertEqual(self.send(port,'file-ticket',{'id':key},auth=other,origin=origin)[0],403)
+            status, _, preview = self.send(port,'file-ticket',{'id':key,'purpose':'preview'},auth=allowed,origin=origin)
+            self.assertEqual(status,200)
+            preview_cookie = preview['Set-Cookie'].split(';')[0]
+            self.assertEqual(self.send(port,'file-download/'+key,origin=None,raw_response=True,Cookie=preview_cookie)[0],200)
+            self.assertEqual(self.server.application.transfers.count(device),1)
+            status, _, headers = self.send(port,'file-ticket',{'id':key},auth=allowed,origin=origin)
+            self.assertEqual(status,200)
+            self.assertIn('HttpOnly',headers['Set-Cookie'])
+            self.assertIn('Secure',headers['Set-Cookie'])
+            cookie = headers['Set-Cookie'].split(';')[0]
+            status, body, headers = self.send(port,'file-download/'+key,origin=None,raw_response=True,Cookie=cookie)
+            self.assertEqual((status,body),(200,b'only this device'))
+            self.assertIn('attachment',headers['Content-Disposition'])
+            self.assertIn('no-store',headers['Cache-Control'])
+            self.access.revoke(device)
+            self.assertEqual(self.send(port,'file-download/'+key,origin=None,Cookie=cookie)[0],403)
+
+    def test_file_flow_on_local_http_and_tailscale_proxy(self):
+        port = self.start_https()
+        fixture_root = self.access.ROOT.parent
+        self.server.application.transfers.set_folder(fixture_root)
+        self.assertFalse((self.manager.BIN/'clipboard-ssh').exists())
+        with patch.object(self.backend.transfers.bcm_paths,'runtime_dir',return_value=fixture_root):
+            for mode,key in (('http','1'),('tailscale','2')):
+                with self.subTest(mode=mode):
+                    origin = f'{"http" if mode == "http" else "https"}://pc.example.test:{port}'
+                    self.config.update(mode=mode,endpoint=origin,origin=origin,app=origin+'/')
+                    self.access.save_connections({mode:self.config})
+                    invitation = self.access.invite({'file-transfer':True},config=self.config)
+                    headers = ({'X-Forwarded-Proto':'https','X-Forwarded-For':'100.100.4.2'} if mode == 'tailscale' else {})
+                    code, device, _ = self.send(port,'pair',{'code':invitation['code'],'deviceName':'Test device'},
+                                                origin=origin,**headers)
+                    self.assertEqual(code,200)
+                    auth = 'Bearer '+device['device']+'.'+device['token']
+                    route = f'file-upload?id={key*32}&name={mode}.txt'
+                    code, _, _ = self.send(port,route,auth=auth,origin=origin,method='POST',raw_body=b'sample',
+                                           **headers,**{'Content-Type':'application/octet-stream'})
+                    self.assertEqual(code,200)
+                    source = fixture_root/(mode+'.txt')
+                    self.assertEqual(source.read_bytes(),b'sample')
+                    file = self.server.application.transfers.enqueue(key*31+'3',device['device'],source)
+                    code, _, reply = self.send(port,'file-ticket',{'id':file},auth=auth,origin=origin,**headers)
+                    self.assertEqual(code,200)
+                    self.assertEqual('Secure' in reply['Set-Cookie'],mode != 'http')
+                    cookie = reply['Set-Cookie'].split(';')[0]
+                    code, data, _ = self.send(port,'file-download/'+file,origin=None,raw_response=True,
+                                              Cookie=cookie,**headers)
+                    self.assertEqual((code,data),(200,b'sample'))
+
+    def test_scoped_live_catalog_and_safe_full_commands_on_partial_install(self):
+        import shlex
+        port = self.start_https()
+        phone, _ = self.pair(port, control=True, configuration=False)
+        clipboard, _ = self.pair(port, clipboard=True, configuration=False)
+        denied, _ = self.pair(port, configuration=False)
+        self.assertEqual(self.send(port,'catalog',auth=denied)[0],403)
+        self.assertEqual(self.send(port,'catalog',auth=phone)[1],{'groups':[]})
+        (self.manager.BIN/'audio-control').touch()
+        self.assertEqual(self.send(port,'catalog',auth=clipboard)[1],{'groups':[]})
+        groups = self.send(port,'catalog',auth=phone)[1]['groups']
+        self.assertTrue(groups)
+        self.assertTrue(all(entry['component']=='audio' for group in groups for entry in group['entries']))
+        args = ('semi; colon','name with "quotes"','price $5','È già pronto')
+        command = self.manager.ssh_target_command(('custom','example.sh',*args))
+        self.assertEqual(shlex.split(command),[str(self.manager.CUSTOM_BIN/'example.sh'),*args])
+        target = self.manager.ssh_target_command(('profile','Living Room'))
+        self.assertTrue(target.startswith('~/.local/'))
+        self.assertEqual(shlex.split(target)[1:],['apply','Living Room'])
 
     def test_https_origin_auth_replay_revocation_and_cache_headers(self):
         port = self.start_https()
@@ -851,12 +985,15 @@ class RemoteTests(unittest.TestCase):
             self.assertFalse(injected.exists())
 
     def test_live_and_saved_audio_output_selection(self):
+        from components import SCRIPTS
         bcm = self.manager
         target = {'sink_name':'fixture_sink','label':'Fixture output'}
         item = {'id':'fixture_sink','label':'Fixture output','available':True,'target':target}
         port = self.start_https()
         auth, _ = self.pair(port, control=True)
         edit_only, _ = self.pair(port)
+        self.assertEqual(self.send(port,'audio-outputs',auth=edit_only)[0],409)
+        (bcm.BIN/'audio-control').touch()
         with patch.object(bcm.DISPLAY_AUDIO,'inventory',return_value={'outputs':[item]}), \
              patch.object(bcm.DISPLAY_AUDIO,'_activate_candidate',return_value={'message':'Switched'}) as activate:
             self.assertEqual(self.send(port,'audio-outputs',auth=edit_only)[:2],(200,{'outputs':[item]}))
@@ -881,14 +1018,16 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(code,200,reply)
         self.assertEqual(self.send(port,'snapshot',auth=auth)[1]['configuration']['displays'][label],profile)
         with patch.object(bcm,'script_check',return_value={'code':0,'output':'fixture'}) as run:
-            self.assertEqual(self.send(port,'apply-display',{'name':label,'confirmed':True,'profile':profile},auth=auth)[0],422)
-            (bcm.BIN/'display-profiles').touch()
+            self.assertEqual(self.send(port,'apply-display',{'name':label,'confirmed':True,'profile':profile},auth=auth)[0],409)
+            for name in SCRIPTS['displays']:
+                (bcm.BIN/name).touch()
             self.assertEqual(self.send(port,'apply-display',{'name':label,'confirmed':True,'profile':{}},auth=auth)[0],422)
             run.assert_not_called()
             self.assertEqual(self.send(port,'apply-display',{'name':label,'confirmed':True,'profile':profile},auth=auth)[0],200)
             run.assert_called_once_with([str(bcm.BIN/'display-profiles'),'apply',label],20)
 
     def test_direct_display_switch_is_scoped_verified_and_restores_on_error(self):
+        from components import SCRIPTS
         backend = self.manager.display_backend()
         target, original = 'card0-DP-2','card0-HDMI-A-1'
         old = {'id':original,'output':'HDMI-A-1','enabled':True,'primary':True,'position':'0,0'}
@@ -899,7 +1038,8 @@ class RemoteTests(unittest.TestCase):
         final = {'canSelect':True,'message':'','connected':[{**old,'enabled':False,'primary':False},selected]}
         with patch.object(self.manager,'connected_displays',side_effect=[original_layout,enabled_layout,
                    enabled_layout,final]), patch.object(self.manager,'script_check',return_value={'code':0}) as shell:
-            (self.manager.BIN/'display-ssh').touch()
+            for name in SCRIPTS['displays']:
+                (self.manager.BIN/name).touch()
             port = self.start_https()
             limited, _ = self.pair(port)
             authorized, _ = self.pair(port,control=True)

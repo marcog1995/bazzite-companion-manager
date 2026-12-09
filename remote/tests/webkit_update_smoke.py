@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 from pathlib import Path
+import re
 import socket
 import ssl
 import subprocess
@@ -172,6 +173,10 @@ def run(legacy=None):
         manifest = json.loads(bundle['manifest.webmanifest'])
         assert {key:manifest[key] for key in identity} == identity
     fixture = Fixture(first)
+    if legacy:
+        fixture.manager = re.search(rb'name="bcm-remote-version" content="([^"]+)"',first['index.html'])[1].decode()
+    expected_build = re.search(rb'name="bcm-remote-build" content="([^"]+)"',second['index.html'])[1].decode()
+    read_build = 'return document.querySelector(\'meta[name="bcm-remote-build"]\')?.content'
     # WebKit's network process can still close cache files as the views exit.
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         remote_access.DEVICES = Path(work)/'remote-devices.json'
@@ -198,9 +203,9 @@ def run(legacy=None):
             if legacy:
                 fixture.publish(second)
                 web.view.reload()
-                wait_for(lambda: web.version() == VERSION or web.js(
+                wait_for(lambda: web.js(read_build) == expected_build or web.js(
                     'return !!(await navigator.serviceWorker?.getRegistration())?.waiting') == 'true')
-                if web.version() != VERSION:
+                if web.js(read_build) != expected_build:
                     web.view.load_uri('about:blank')
                     wait_for(lambda: not web.view.is_loading() and web.view.get_uri() == 'about:blank')
                     web.window.close()
@@ -249,6 +254,7 @@ def run(legacy=None):
                 wait_for(lambda: editor.version() == VERSION)
                 editor.window.close()
             wait_for(lambda: web.version() == VERSION)
+            wait_for(lambda: web.js(read_build) == expected_build)
             wait_for(lambda: web.js('return !!document.querySelector("#view h1")') == 'true')
             state = json.loads(web.js("""const build = document.querySelector('meta[name="bcm-remote-build"]').content;
                 const storage = await import('./storage.js?b=' + build);

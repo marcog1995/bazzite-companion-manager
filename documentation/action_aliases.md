@@ -1,10 +1,10 @@
-# Action aliases
+# Action Aliases & SSH
 
-Open **Action aliases** to set short command names for available actions. Names must start with a letter, contain only letters and numbers, and be unique regardless of capitalization. Select **Save**.
+Open **Action Aliases & SSH** to set short command names for installed actions. Names must start with a letter, contain only letters and numbers, and be unique regardless of capitalization. Select **Save aliases** to apply your changes.
 
-Use these names in controller and keyboard mappings or run them from SSH. For example, enter `AudioCycle` in an SSH client's command field. Available aliases appear under **SSH Commands**; copy the exact command if your SSH app cannot find the short name.
+Use these names in controller and keyboard mappings or run them from SSH. Select **Copy command** to copy the saved alias path or the complete command if the action has no alias. Paste it into the remote command field in your SSH app. You can also enter a bare alias such as `AudioCycle` if BCM's bin directory is on the remote shell's PATH.
 
-**Restore Default Aliases** restores the included names after confirmation. Custom actions and saved controller mappings remain separate.
+**Restore default aliases** restores the included names after confirmation. **Additional commands** lists other supported invocations and explains any inputs. **Download SSH PDF** exports the saved commands. [iPhone and iPad SSH](ios_ssh.md) · [Android SSH](android_ssh.md)
 
 ## SSH from a terminal
 

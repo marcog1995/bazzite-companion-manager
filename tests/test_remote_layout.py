@@ -156,3 +156,76 @@ class LayoutTests(unittest.TestCase):
                 controller.apply('profile',{})
             self.assertEqual(controller.options(),{'adaptive':False,'profiles':[]})
             snapshot.assert_not_called()
+
+    def test_snapshot_preserves_exact_refresh_scale_and_advertised_mode_id(self):
+        row = {'connected':True,'id':1,'name':'DP-1','currentModeId':'8',
+               'modes':[{'id':str(index),'size':{'width':1920,'height':1080},'refreshRate':59.940761}
+                        for index in (7,8)],
+               'enabled':True,'pos':{'x':-1200,'y':0},'scale':1.234567,'rotation':2,
+               'priority':3,'hdr':True,'vrrPolicy':1,'edidHash':'fixture'}
+        state,modes = layout.screen_state({'outputs':[row]})
+        expected = state['DP-1']
+        self.assertTrue(layout.valid_snapshot(state))
+        self.assertEqual((expected['mode'][2],expected['modeId'],expected['scale'],expected['priority']),
+                         (59.940761,'8',1.234567,3))
+        changed = deepcopy(state)
+        changed['DP-1']['modeId'] = '7'
+        self.assertEqual(layout.changes(changed,state,modes),['output.DP-1.mode.8'])
+        self.assertFalse(layout.verified_layout(changed,state,restoring=True))
+
+    def test_current_configuration_never_creates_a_display_transaction(self):
+        controller = layout.Layout(None,lambda: 'wayland')
+        with (patch.object(controller,'snapshot') as snapshot, patch.object(controller,'invoke') as invoke,
+              patch.object(layout,'write_journal') as journal):
+            self.assertEqual(controller.apply('current',{}),'')
+            snapshot.assert_not_called()
+            invoke.assert_not_called()
+            journal.assert_not_called()
+
+    def test_persistent_recovery_budget_blocks_duplicate_modesets_across_instances(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/'config/journal.json'
+            temporary = layout.adaptive_plan(self.current,self.modes,(390,844,3,True,True))
+            with (patch.object(Path,'home',return_value=Path(work)),
+                  patch.object(layout.access,'ROOT',path.parent)):
+                layout.write_journal(path,{'version':3,'session':'fixture','original':self.current,'applied':temporary})
+            with (patch.object(layout,'journal_path',return_value=path),
+                  patch.object(Path,'home',return_value=Path(work)),
+                  patch.object(layout.access,'ROOT',path.parent)):
+                for attempt in range(2):
+                    controller = layout.Layout(None,lambda: 'wayland')
+                    with (patch.object(controller,'snapshot',return_value=({},temporary,self.modes)),
+                          patch.object(controller,'settled',return_value=({},temporary,self.modes)),
+                          patch.object(controller,'invoke') as invoke):
+                        with self.assertRaises(ValueError):
+                            controller.restore()
+                        self.assertEqual(invoke.call_count,1 if attempt == 0 else 0)
+                self.assertTrue(path.exists())
+
+    def test_restoration_requires_later_observations_and_rejects_oscillation(self):
+        controller = layout.Layout(None,lambda: 'wayland')
+        wrong = deepcopy(self.current)
+        wrong['DP-1']['scale'] = 1.5
+        with (patch.object(layout.time,'sleep'),
+              patch.object(controller,'snapshot',side_effect=[({},row,self.modes) for row in
+                  (self.current,self.current,wrong,self.current,wrong,self.current,wrong)])):
+            with self.assertRaisesRegex(ValueError,'stable'):
+                controller.settled({},self.current,restoring=True)
+
+
+    def test_exact_restore_delta_preserves_hdr_vrr_rotation_priorities_and_disabled_state(self):
+        original = deepcopy(self.current)
+        original['DP-1'].update(hdr=True,wcg=True,vrr=1,scale=1.375,rotation='left',position=[-810,0])
+        original['HDMI-A-1'].update(enabled=False,priority=0,mirror='')
+        temporary = deepcopy(original)
+        temporary['DP-1'].update(hdr=False,wcg=False,vrr=0,scale=1,rotation='none',position=[0,0],priority=2)
+        temporary['DP-2'].update(priority=1)
+        temporary['HDMI-A-1'].update(enabled=True,priority=3)
+        delta = layout.restore_fields(temporary,original,temporary)
+        recovered,pending = layout.recovery_target(temporary,self.modes,original,delta)
+        self.assertEqual(recovered,original)
+        self.assertFalse(pending)
+        commands = layout.changes(temporary,recovered,self.modes)
+        for option in ('DP-1.hdr.enable','DP-1.wcg.enable','DP-1.vrrpolicy.always','DP-1.scale.1.375',
+                       'DP-1.position.-810,0','DP-1.rotation.left','DP-1.priority.1','HDMI-A-1.disable'):
+            self.assertIn('output.'+option,commands)

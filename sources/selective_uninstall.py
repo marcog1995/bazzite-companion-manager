@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 
 import bcm_paths
+from components import COMPONENTS, CONTROLLER_RUNTIME, REQUIRES, SCRIPTS as SHARED_SCRIPTS
 import release_manager
 import pwd
 import shutil
@@ -30,18 +31,10 @@ CONF=bcm_paths.config_dir(HOME)
 USER_UNITS=HOME/'.config/systemd/user'
 SYS_UNITS=Path('/etc/systemd/system')
 APP_PLUGIN=HOME/'homebrew/plugins/BazziteCompanionManager'
-FEATURES=('ssh','clipboard','audio','displays','session','steam','power','system',
-          'bcm-remote','remote-desktop','keyboard','display-manager','decky','controllers')
+FEATURES=(*COMPONENTS,'controllers')
 SCRIPTS={
-  'clipboard':('clipboard-ssh','clipboard_bridge.py'),
-  'audio':('audio-control',),
-  'displays':('display-ssh','display-profiles','display_profiles.py','display_audio.py'),
-  'session':('session-switch',),
-  'steam':('steam-ssh','steam-actions.py'),
-  'power':('power-ssh',),
-  'system':('system-control',),
-  'controllers':('steam_hid.py','bcm-controller-gamepads.py',
-                 'controller-shortcuts-config','controller_configurator.py'),
+  **{component:names for component,names in SHARED_SCRIPTS.items() if component != CONTROLLER_RUNTIME},
+  'controllers':('steam_hid.py','bcm-controller-gamepads.py',*SHARED_SCRIPTS[CONTROLLER_RUNTIME]),
 }
 USER_SERVICES={
   'controllers':(bcm_paths.STEAM_UNIT,bcm_paths.GAMEPAD_UNIT),
@@ -54,7 +47,8 @@ SYSTEM_SERVICES={
 # Decky needs a controller reader to edit the mappings. Other features are
 # deliberately independent: removing Audio must not uninstall a controller or
 # delete the shortcut that used Audio. That shortcut becomes dormant instead.
-REQUIRES={'decky': {'controllers'}, 'remote-desktop': {'bcm-remote'}}
+REMOVAL_REQUIRES={component:{'controllers' if name == CONTROLLER_RUNTIME else name for name in dependencies}
+                  for component,dependencies in REQUIRES.items()}
 
 
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -133,7 +127,7 @@ def removal_plan(selection):
         raise ValueError('Components not installed: '+', '.join(sorted(absent)))
     remains=current-selection
     blocked=[(dep,required) for dep in sorted(remains)
-             for required in sorted(REQUIRES.get(dep,set()) & selection)]
+             for required in sorted(REMOVAL_REQUIRES.get(dep,set()) & selection)]
     if blocked:
         raise ValueError('Cannot remove '+', '.join(f'{needed} (required by {dependent})' for dependent,needed in blocked)+
                          '. Select the dependent components for removal too.')

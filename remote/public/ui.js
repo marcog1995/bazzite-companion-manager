@@ -1,10 +1,11 @@
 import {KINDS, LABELS, KEYS, MODIFIERS, equal, mergeDisplayEdit, localId, QUICK_ROUTES, quickAccess, searchActions, favoriteEntries} from './model.js';
 import './display-layout.js';
+import {filePanels} from './file-transfer.js';
 
 export const SECTIONS = {
-  dashboard:'Dashboard', controllers:'Controllers', keyboard:'Keyboard', clipboard:'Clipboard', audio:'Audio',
-  displays:'Displays', desktop:'Remote Desktop', system:'System & Steam', actions:'Actions', tools:'Manager tools',
-  settings:'Settings',
+  dashboard:'Dashboard', displays:'Displays', controllers:'Controllers', keyboard:'Keyboard shortcuts',
+  clipboard:'Clipboard & File Transfer', audio:'Audio', desktop:'Remote Desktop', system:'System & Steam',
+  actions:'Actions', settings:'Settings',
 };
 const paths = {
   dashboard:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -15,7 +16,6 @@ const paths = {
   displays:'M4 4h16a1 1 0 0 1 1 1v11H3V5a1 1 0 0 1 1-1Z M8 20h8m-4-4v4 M7 12h.01',
   desktop:'M4 4h16a1 1 0 0 1 1 1v11H3V5a1 1 0 0 1 1-1Z M8 20h8m-4-4v4 M8 9l2 2-2 2m4 0h4',
   fullscreen:'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6',
-  tools:'M4 5h16v14H4z M8 9h8 M8 13h8',
   system:'M12 2v9m-5.3-6a8 8 0 1 0 10.6 0',
   actions:'m13 2-9 12h7l-1 8 10-12h-7z',
   settings:'M4 5h16M4 12h16M4 19h16 M8 3v4m8 3v4m-6 3v4',
@@ -98,9 +98,49 @@ function notice(text) { return node('p', {class:'small muted'}, text); }
 function stamp(value) { return value ? new Date(value).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'}) : 'Never'; }
 function status(text, appearance = '') { return node('span', {class:'pill ' + appearance}, text); }
 
-export function chrome(route, desktop = false) {
-  document.getElementById('navigation').replaceChildren(...Object.entries(SECTIONS)
-    .filter(([id]) => id !== 'desktop' || desktop).map(([id, name]) =>
+export function permittedSection(id,pc,state,desktop) {
+  if (['dashboard','settings'].includes(id)) return true;
+  if (!pc) return false;
+  const scopes = pc.scopes;
+  const components = state.components || pc.snapshot?.components;
+  if (id === 'desktop') return desktop;
+  if (id === 'clipboard') return clipboardAvailable(pc,state) || state.fileTransfer;
+  if (id === 'actions') return actionGroups(pc,state).length > 0;
+  if (id === 'system') return scopes.includes('control') && (!components ||
+    ['system','session','power','steam'].some(key=>components[key]));
+  if (id === 'audio') return scopes.includes('control') && (!components || components.audio);
+  return scopes.includes('configuration') && (!components||components[id]||id==='controllers');
+}
+
+function clipboardAvailable(pc,state) {
+  return Boolean(pc?.scopes.includes('clipboard') &&
+    (state.clipboard ?? (state.components || pc.snapshot?.components)?.clipboard ?? true));
+}
+
+export function exchangeLabel(pc,state) {
+  return clipboardAvailable(pc,state) ?
+    (state.fileTransfer ? 'Clipboard & File Transfer' : 'Clipboard') : 'File Transfer';
+}
+
+function actionGroups(pc,state) {
+  if (!pc) return [];
+  const components = state.components || pc.snapshot?.components;
+  return (state.actionGroups || pc.snapshot?.catalog?.groups || []).map(group => ({...group,
+    entries:group.entries.filter(action => action.installed !== false &&
+      (!action.custom || pc.scopes.includes('custom')) &&
+      (action.clipboard || action.component === 'clipboard' ? clipboardAvailable(pc,state) :
+        pc.scopes.includes('control') && components?.[action.component] !== false)),
+  })).filter(group => group.entries.length);
+}
+
+export function chrome(route, desktop, pc, state) {
+  const navigation=document.getElementById('navigation');
+  const sections=Object.entries(SECTIONS).filter(([id])=>permittedSection(id,pc,state,desktop))
+    .map(([id,label])=>[id,id === 'clipboard' ? exchangeLabel(pc,state) : label]);
+  const key=JSON.stringify([route,sections]);
+  if(navigation.dataset.key===key)return;
+  navigation.dataset.key=key;
+  navigation.replaceChildren(...sections.map(([id, name]) =>
     node('a', {href:'#' + id, 'aria-current':route === id ? 'page' : null,
       onclick:() => { if (!matchMedia('(min-width: 1000px)').matches) document.getElementById('mobile-menu').open = false; }}, icon(id), name)));
 
@@ -179,33 +219,33 @@ export function dashboard(pc, state, h) {
       meta('Last sync',stamp(pc.lastSync)),
       meta('Configuration',state.conflict ? 'Sync conflict' : pending ? 'Pending changes' :
         pc.lastSync ? 'Up to date locally' : 'Awaiting first sync')),
-    pc && row(state.conflict && button('Review sync conflict',h.review,{kind:'primary'}),
+    pc && row(state.incomingCount > 0 && button(state.incomingCount === 1 ? '1 file ready to download' :
+      state.incomingCount+' files ready to download', h.openFiles, {symbol:'clipboard'}),
+      state.conflict && button('Review sync conflict',h.review,{kind:'primary'}),
       button('Sync now',h.sync,{disabled:syncing,symbol:'sync'})));
-  const components = pc?.snapshot?.components;
   const available = QUICK_ROUTES.filter(key => {
-    if (key === 'desktop') return h.desktop;
-    if (key === 'clipboard' && pc && !pc.scopes.includes('clipboard')) return false;
-    if (!components) return !!pc?.snapshot;
-    return key === 'system' ? ['system','session','power','steam'].some(name => components[name]) : components[key];
+    return permittedSection(key,pc,state,h.desktop);
   });
+  const labels = {...SECTIONS,clipboard:exchangeLabel(pc,state)};
+  const pinned = visibleFavorites(pc,state);
   const selected = quickAccess(pc?.quickAccess);
   const quick = card(node('div',{class:'toolbar spread'},node('h2',{},'Quick Access'),
-    pc && button('Edit',() => editQuickAccess(selected,available,h),{symbol:'edit'})),
+    pc && button('Edit',() => editQuickAccess(selected,available,labels,h),{symbol:'edit'})),
     node('div',{class:'quick'},selected.filter(key => available.includes(key)).map(key =>
-      node('a',{class:'quick-link',href:'#'+key},icon(key),node('span',{},SECTIONS[key])))));
+      node('a',{class:'quick-link',href:'#'+key},icon(key),node('span',{},labels[key])))));
   return node('div', {class:'stack dashboard'}, title('Dashboard'), hero,
-    Boolean(favoriteEntries(pc).length) && card(node('h2', {}, 'Favorites'), favorites(pc, state, h)),
+    pinned.length > 0 && card(node('h2', {}, 'Favorites'), favorites(pc, state, h, pinned)),
     quick);
 }
 
-function editQuickAccess(selected, available, h) {
+function editQuickAccess(selected, available, labels, h) {
   const order = [...selected,...QUICK_ROUTES.filter(key => !selected.includes(key))];
   const visible = new Set(selected);
   const list = node('div',{class:'stack'});
   const render = focusKey => {
     const choices = order.filter(key => available.includes(key));
     list.replaceChildren(...choices.map((key,index) => {
-      const [label, toggle] = check(SECTIONS[key],visible.has(key));
+      const [label, toggle] = check(labels[key],visible.has(key));
       toggle.onchange = () => toggle.checked ? visible.add(key) : visible.delete(key);
       const move = direction => {
         const first = order.indexOf(key), second = order.indexOf(choices[index+direction]);
@@ -218,7 +258,7 @@ function editQuickAccess(selected, available, h) {
     }));
     for (const [index,key] of choices.entries()) {
       list.children[index].querySelectorAll('button').forEach((item,position) =>
-        item.setAttribute('aria-label','Move '+SECTIONS[key]+(position ? ' down' : ' up')));
+        item.setAttribute('aria-label','Move '+labels[key]+(position ? ' down' : ' up')));
     }
     if (focusKey) list.querySelector('[data-quick-choice="'+focusKey+'"] input')?.focus();
   };
@@ -251,8 +291,7 @@ export function actionSearch(current,state,h) {
     const pc = current();
     const online = state().connection === 'Online';
     const favorites = new Set(favoriteEntries(pc).map(item => item.id));
-    const matches = online && pc?.snapshot?.catalog
-      ? searchActions(pc.snapshot.catalog.groups,text.value,pc.scopes) : [];
+    const matches = online && pc ? searchActions(actionGroups(pc,state()),text.value,pc.scopes) : [];
     const next = [pc?.id,online,text.value,matches.map(({action,category}) => [action,category,favorites.has(action.id)])];
     if (equal(previous,next)) return;
     previous = next;
@@ -297,34 +336,36 @@ function favoriteButton(action,active,h,compact = false) {
     }},icon('star'),compact ? null : label);
 }
 
-function favorites(pc, state, h) {
-  const favorites = favoriteEntries(pc);
-  if (!favorites.length) return null;
-  const all = pc.snapshot?.catalog.groups.flatMap(group => group.entries) ?? [];
-  return node('div', {class:'stack'}, favorites.map(fav => {
-    const action = all.find(entry => entry.id === fav.id);
-    const name = fav.label || action?.name || 'Unavailable action';
+function visibleFavorites(pc,state) {
+  const actions = new Map(actionGroups(pc,state).flatMap(group => group.entries.map(action => [action.id,action])));
+  return favoriteEntries(pc).flatMap(fav => actions.has(fav.id) ? [{...fav,action:actions.get(fav.id)}] : []);
+}
+
+function favorites(pc, state, h, pinned) {
+  return node('div', {class:'stack'}, pinned.map(({id,label,action}) => {
+    const name = label || action.name;
     const available = action?.clipboard
       ? state.connection === 'Online' && pc.scopes.includes('clipboard') &&
         (!action.custom || pc.scopes.includes('custom'))
       : canRun(pc,state,action);
     return node('div', {class:'toolbar spread'},
       button(name, () => h.action(action), {symbol:actionIcon(action), disabled:!available}),
-      favoriteButton({id:fav.id,name},true,h,true));
+      favoriteButton({id,name},true,h,true));
   }));
 }
 
 export function mappings(pc, state, h, kind) {
   const keyboard = kind === 'keyboard';
-  const page = title(keyboard ? 'Keyboard' : 'Controllers',
+  const page = title(keyboard ? 'Keyboard shortcuts' : 'Controllers',
     'Edits are saved on this device. Sync to validate and apply them on the PC.');
   if (!pc?.draft) return node('div', {}, page, card(notice('Pair a PC and complete the first sync.')));
   const config = pc.draft;
   const makeId = () => localId().replaceAll('-', '');
   const rows = keyboard ? config.keyboard : config.controllers[kind];
   const pending = !equal(rows, keyboard ? pc.base.keyboard : pc.base.controllers[kind]);
-  const actions = pc.snapshot.catalog.selectable.map(id => {
-    const target = pc.snapshot.catalog.targets.find(t => 'target:' + t.target === id);
+  const catalog = Array.isArray(state.actionCatalog?.selectable) ? state.actionCatalog : pc.snapshot.catalog;
+  const actions = catalog.selectable.map(id => {
+    const target = catalog.targets.find(t => 'target:' + t.target === id);
     return [id, target?.label || id];
   });
   const control = keyboard ? null : card(
@@ -375,7 +416,7 @@ export function mappings(pc, state, h, kind) {
       const cooldown = input(binding.cooldown_ms ?? 1000, {type:'number', min:0, max:60000});
       timing = grid(field('Hold (ms)', hold), field('Cooldown (ms)', cooldown));
       action.addEventListener('change', () => {
-        const target = pc.snapshot.catalog.targets.find(target => 'target:' + target.target === action.value);
+        const target = catalog.targets.find(target => 'target:' + target.target === action.value);
         if (target && Number(hold.value) < target.minHoldMs) hold.value = target.minHoldMs;
       });
       getRow = () => ({...binding, buttons:inputs.map(control => control.value).filter(Boolean),
@@ -411,9 +452,9 @@ function canRun(pc, state, action) {
 export function actionPage(pc, state, h, type) {
   const titleText = {audio:'Audio', system:'System & Steam', actions:'Actions'}[type];
   const desc = type === 'actions' ? 'Browse saved commands and add favorites. Running commands requires a live connection.' : 'Controls run only while the PC is reachable.';
-  if (!pc?.snapshot) return node('div', {}, title(titleText, desc), card(notice('Pair a PC and complete the first sync.')));
+  if (!pc) return node('div', {}, title(titleText, desc), card(notice('Pair a PC first.')));
   const sections = {audio:['audio'], system:['system','steam','sessions','power']};
-  const groups = pc.snapshot.catalog.groups.filter(g => type === 'actions' || sections[type].includes(g.id));
+  const groups = actionGroups(pc,state).filter(g => type === 'actions' || sections[type].includes(g.id));
   const liveOutputs = state.audio?.inventory?.outputs?.filter(output => output.available) ?? [];
   const outputChoice = select(liveOutputs.map(output => [output.id, output.label]), state.audio?.inventory?.current?.id);
   const audioLabels = {output:'Output',volume:'Volume',mute:'Output mute',microphone:'Microphone',micMute:'Microphone mute',media:'Playback'};
@@ -443,9 +484,9 @@ export function actionPage(pc, state, h, type) {
 }
 
 export function clipboardPage(pc, state, h) {
-  const allowed = pc?.scopes.includes('clipboard');
+  const allowed = clipboardAvailable(pc,state);
   const box = node('textarea', {id:'clipboard-text', rows:6, spellcheck:'false', autocomplete:'off',
-    autocapitalize:'off', maxlength:32768, placeholder:'Type or paste text here'});
+    autocapitalize:'off', maxlength:32768, placeholder:'Type or paste text here',value:state.clipboardDraft || ''});
   const access = node('output', {'aria-live':'polite', class:'small'});
   let busy = false;
   let noticeTimer;
@@ -516,11 +557,13 @@ export function clipboardPage(pc, state, h) {
     onclick:() => { box.value = ''; update(); h.editorChanged?.(); }},icon('clear'));
   box.addEventListener('input', update);
   update();
-  return node('div', {class:'stack'}, title('Clipboard'),
-    card(!allowed && notice(pc ? 'Pair this device with clipboard permission in the Manager.' : 'Pair a PC to transfer text.'),
+  return node('div', {class:'stack'}, title(exchangeLabel(pc,state)),
+    allowed && node('section',{id:'clipboard-panel',class:'card stack'},
+      state.fileTransfer && node('h2',{},'Clipboard'),
       row(read, globalThis.isSecureContext && phone), field('Text', box), row(send, copy, clear), access,
       notice(globalThis.isSecureContext ? 'Select a text field on the PC. Send Phone Clipboard transfers the phone’s copied text directly.' :
-        'Paste or type text in the box. Direct access to this device’s clipboard requires HTTPS.')));
+        'Paste or type text in the box. Direct access to this device’s clipboard requires HTTPS.')),
+    pc && state.fileTransfer && filePanels(pc,state,h,node));
 }
 
 export function connectedDisplays(pc, state, h) {
@@ -714,15 +757,30 @@ export function displaysPage(pc, state, h) {
   }
 }
 
+function settingsDraft(control) {
+  control.dataset.settingsDraft = '';
+  if (control.type !== 'file') {
+    control.defaultValue = control.value;
+    control.defaultChecked = control.checked;
+  }
+  return control;
+}
+
+export function settingsHaveDrafts(view) {
+  return [...view.querySelectorAll('[data-settings-draft]')].some(control =>
+    control.type === 'file' ? control.files.length :
+      control.type === 'checkbox' ? control.checked !== control.defaultChecked : control.value !== control.defaultValue);
+}
+
 export function settingsPage(pc, state, h, pcs) {
   const picker = select([...(pc ? [] : [['','Select a PC']]), ...pcs.map(entry => [entry.id,entry.name]), ['add','+ Pair a PC']],
     pc?.id || '', {id:'pc-picker', 'aria-label':'Selected PC', onchange:event => h.choose(event.target.value)});
   const invitation = state.invitation;
-  const code = input(invitation?.code || '', {type:'password', maxlength:43, spellcheck:'false', autocapitalize:'off'});
-  const device = input(/iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  const code = settingsDraft(input('', {type:'password', maxlength:43, spellcheck:'false', autocapitalize:'off'}));
+  const device = settingsDraft(input(/iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
     ? 'iPad' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android device' : 'This device',
-    {maxlength:64});
-  const invite = input('', {type:'url', spellcheck:'false', autocapitalize:'off'});
+    {maxlength:64}));
+  const invite = settingsDraft(input('', {type:'url', spellcheck:'false', autocapitalize:'off'}));
   const theme = select([['auto','System'],['light','Light'],['dark','Dark']], state.theme, {onchange:e => h.theme(e.target.value)});
   const secure = globalThis.isSecureContext === true && location.protocol === 'https:';
   const scanner = secure && typeof globalThis.CanvasRenderingContext2D === 'function';
@@ -736,7 +794,7 @@ export function settingsPage(pc, state, h, pcs) {
       row(button('Pair and synchronize', async event => {
         event.currentTarget.disabled = true;
         const submit = event.currentTarget;
-        await h.pair({...invitation, code:code.value.trim(), deviceName:device.value.trim()});
+        await h.pair({...invitation, code:invitation.code || code.value.trim(), deviceName:device.value.trim()});
         submit.disabled = false;
       }, {kind:'primary', disabled:state.pairing}), button('Use another invitation', () => h.invitation(null))))
       : node('div', {class:'stack'},
@@ -749,20 +807,32 @@ export function settingsPage(pc, state, h, pcs) {
   return node('div', {class:'stack'}, title('Settings'),
     card(node('h2',{},'Paired PCs'),field('Selected PC',picker)), httpStatus, pair,
     pc && pcSettings(pc),
-    pc && wakeInfo(pc,state,h),
     card(node('h2', {}, 'Appearance'), field('Theme',theme),
       notice('BCM Remote __REMOTE_VERSION__'), state.offlineReady && notice('Offline interface ready on this device.'),
-      state.install && button('Install BCM Remote',h.install)));
+      state.install && button('Install BCM Remote',h.install)),
+    node('div',{id:'settings-host',class:'stack'}));
 
   function pcSettings(pc) {
-    const name = input(pc.name, {maxlength:64});
+    const name = settingsDraft(input(pc.name, {maxlength:64}));
     const [autoLabel, auto] = check('Sync automatically when the app is open', pc.autoSync);
-    const file = input('', {type:'file', accept:'application/json,.json'});
+    settingsDraft(auto);
+    const file = settingsDraft(input('', {type:'file', accept:'application/json,.json'}));
     const sections = [...KINDS,'keyboard','ssh'].map(k => check(LABELS[k], true));
+    const heading = node('h2', {}, pc.name);
     return node('div', {class:'stack'},
-      card(node('h2', {}, pc.name), notice(pc.endpoint + ' · ' + (pc.snapshot?.manager ? 'Manager ' + pc.snapshot.manager : 'Awaiting first sync')),
+      card(heading, notice(pc.endpoint + ' · ' + (pc.snapshot?.manager ? 'Manager ' + pc.snapshot.manager : 'Awaiting first sync')),
         field('Name', name), autoLabel,
-        row(button('Save PC settings', () => h.preferences({name:name.value.trim(), autoSync:auto.checked}),
+        row(button('Save PC settings', async () => {
+          const submittedName = name.value;
+          const prefs = {name:submittedName.trim(), autoSync:auto.checked};
+          if (!await h.preferences(prefs)) return;
+          heading.textContent = prefs.name;
+          picker.selectedOptions[0].textContent = prefs.name;
+          name.defaultValue = prefs.name;
+          if (name.value === submittedName) name.value = prefs.name;
+          auto.defaultChecked = prefs.autoSync;
+          h.editorChanged();
+        },
           {kind:'primary'}), button('Remove PC from this device',h.remove,{kind:'danger'}))),
       pc.draft && card(node('h2', {}, 'Backup & reference'), row(
         button('Export configuration',h.backup), field('Restore configuration',file),
@@ -792,15 +862,39 @@ export function wakeInfo(pc,state,h) {
     notice('Away from home, use an authorized router or another online device on the local network to send the packet. Tailscale on a powered-off PC cannot receive it.'));
 }
 
-export function toolsPage(pc, state, h) {
-  const online = pc && state.connection === 'Online';
+export function refreshSettingsHost(pc,state,h) {
+  const host = document.getElementById('settings-host');
+  if (!pc?.scopes.includes('configuration')) {
+    if (host.firstChild) host.replaceChildren();
+    return;
+  }
+  if (!host.firstChild) host.append(wakeInfo(pc,state,h), ...hostSettings(h));
+  const profileSection = host.querySelector('#profile-section');
+  const components = state.components || pc.snapshot?.components;
+  for (const option of profileSection.options) option.hidden = option.disabled = components?.[option.value] === false;
+  if (profileSection.selectedOptions[0]?.disabled)
+    profileSection.value = [...profileSection.options].find(option=>!option.disabled)?.value || '';
+  profileSection.closest('.card').hidden = !profileSection.value;
+  for (const control of host.querySelectorAll('[data-host-command]')) {
+    control.disabled = state.connection !== 'Online' ||
+      (control.dataset.hostCommand === 'diagnostics' && !pc.scopes.includes('control'));
+  }
+}
+
+function hostSettings(h) {
   const aliasList = node('div',{class:'stack'});
   const hostStatus = node('pre',{hidden:''});
-  const section = select([['controllers','Controllers'],['keyboard','Keyboard'],['displays','Display profiles']],'controllers');
-  const profile = input('',{type:'file',accept:'application/json,.json'});
-  return node('div',{class:'stack'},title('Manager tools'),
+  const section = select([['controllers','Controllers'],['keyboard','Keyboard'],['displays','Display profiles']],
+    'controllers',{id:'profile-section'});
+  const profile = settingsDraft(input('',{type:'file',accept:'application/json,.json'}));
+  function hostButton(label, callback, command = '') {
+    const control = button(label,callback);
+    control.dataset.hostCommand = command;
+    return control;
+  }
+  return [
     card(node('h2',{},'Host status'),
-      row(button('Check components and services',async () => {
+      row(hostButton('Check components and services',async () => {
         const info = await h.hostInfo();
         if (!info) return;
         const services = Object.values(info.services).flat();
@@ -810,27 +904,30 @@ export function toolsPage(pc, state, h) {
           ...(info.controllerWake.devices||[]).map(item => item.name + ' · ' + item.state),
         ].join('\n');
         hostStatus.hidden = false;
-      },{disabled:!online}),
-      button('Run diagnostics', h.diagnostics,{disabled:!online || !pc.scopes.includes('control')})), hostStatus),
+      }), hostButton('Run diagnostics', h.diagnostics,'diagnostics')), hostStatus),
     card(node('h2',{},'Action aliases'),
-      row(button('Load aliases',loadAliases,{disabled:!online})), aliasList),
+      row(hostButton('Load aliases',loadAliases)), aliasList),
     card(node('h2',{},'Individual profiles'), field('Section',section),
-      row(button('Export from PC',() => h.profile(section.value),{disabled:!online}),
-        field('Profile file',profile),button('Import to PC',() => {
-          if (profile.files[0] && confirm('Replace this section on the PC with the selected profile?'))
-            h.profile(section.value,profile.files[0]);
-        },{disabled:!online}))));
+      row(hostButton('Export from PC',() => h.profile(section.value)),
+        field('Profile file',profile),hostButton('Import to PC',async () => {
+          const file = profile.files[0];
+          if (file && confirm('Replace this section on the PC with the selected profile?') &&
+              await h.profile(section.value,file) && profile.files[0] === file) {
+            profile.value = '';
+            h.editorChanged();
+          }
+        }))),
+  ];
 
   async function loadAliases() {
     let data = await h.aliases();
     if (!data) return;
-    const entries = new Map(data.targets.map(target => [target.id,input(target.aliases[0]||'',{maxlength:64})]));
-    const baseline = new Map([...entries].map(([id,field]) => [id,field.value]));
+    const entries = new Map(data.targets.map(target => [target.id,settingsDraft(input(target.aliases[0]||'',{maxlength:64}))]));
     aliasList.replaceChildren(node('div',{class:'grid alias-fields'},
       data.targets.map(target => field(target.label,entries.get(target.id)))),
       row(button('Save aliases',async () => {
         const submitted = new Map([...entries].map(([id,field]) => [id,field.value]));
-        const changes = Object.fromEntries([...submitted].filter(([id,value]) => value !== baseline.get(id))
+        const changes = Object.fromEntries([...submitted].filter(([id,value]) => value !== entries.get(id).defaultValue)
           .map(([id,value]) => [id,value.trim()]));
         if (!Object.keys(changes).length) return;
         const updated = await h.saveAliases(data.revision,changes);
@@ -840,10 +937,10 @@ export function toolsPage(pc, state, h) {
           const field = entries.get(target.id);
           if (!field) continue;
           const saved = target.aliases[0] || '';
-          baseline.set(target.id,saved);
+          field.defaultValue = saved;
           if (field.value === submitted.get(target.id)) field.value = saved;
         }
-        if (!profile.files.length && [...entries].every(([id,field]) => field.value === baseline.get(id))) h.editorSaved();
+        h.editorChanged();
       },{kind:'primary'}),button('Fill default aliases',() => {
         for (const target of data.targets) entries.get(target.id).value = target.defaultAlias || '';
         h.editorChanged();

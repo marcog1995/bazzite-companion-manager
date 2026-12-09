@@ -444,6 +444,16 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None) -> int:
         print('Removal stopped before deleting files: '+', '.join(failed),file=sys.stderr)
         return 1
 
+    if not preserve and (config/'file-transfers').is_dir():
+        import file_transfer
+
+        def discard_transfers():
+            with file_transfer.maintenance_gate(exclusive=True):
+                file_transfer.Transfers(config).cleanup(discard=True)
+
+        if not attempt('Remove BCM file transfer staging', discard_transfers):
+            retained.add(config/'file-transfers')
+
     if mode == 'complete':
         import remote_acme
         pending_dns = remote_acme.cleanup_lan_dns(config)

@@ -100,6 +100,9 @@ def main():
         assert matrix, 'libqrencode is required for the camera fixture'
         run("location.hash='#settings';return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Settings')
+        assert run("""return document.querySelectorAll('#navigation a[href="#settings"]').length === 1 &&
+          !document.querySelector('#navigation a[href="#tools"], #wake-on-lan-info') &&
+          !document.querySelector('#settings-host').children.length""") == 'true'
         run('const matrix = ' + json.dumps(matrix) + '''
           const camera = document.createElement('canvas');
           camera.style.cssText = 'position:fixed;left:0;top:0;width:8px;height:8px;pointer-events:none';
@@ -230,13 +233,13 @@ def main():
         run("""
           document.querySelector('.quick').closest('.card').querySelector('button').click();
           const quick = document.querySelector('dialog[aria-label="Edit Quick Access"]');
-          quick.querySelector('button[aria-label="Move Keyboard up"]').click();
+          quick.querySelector('button[aria-label="Move Keyboard shortcuts up"]').click();
           const clipboard = quick.querySelector('[data-quick-choice="clipboard"] input');
           clipboard?.click();
           [...quick.querySelectorAll('button')].find(button=>button.textContent==='Save').click();
           return true;
         """)
-        wait_for(lambda: run("return document.querySelector('.quick a').textContent") == 'Keyboard')
+        wait_for(lambda: run("return document.querySelector('.quick a').textContent") == 'Keyboard shortcuts')
         assert run("return !document.querySelector('.quick a[href=\"#clipboard\"]')") == 'true'
         assert run("""const store=await import('./storage.js?b=' + document.querySelector('meta[name="bcm-remote-build"]').content);
           return (await store.pcs()).find(pc=>pc.id==='alpha').quickAccess[0]""") == 'keyboard'
@@ -297,6 +300,7 @@ def main():
           return true;
         """)
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Clipboard')
+        assert run("return !document.querySelector('#file-transfer-panel')") == 'true'
         assert run("return document.querySelector('#clipboard-text').value") == ''
         assert run("return parseFloat(getComputedStyle(document.querySelector('#clipboard-text')).fontSize) >= 16") == 'true'
         assert 'maximum-scale=1' in run("return document.querySelector('meta[name=viewport]').content")
@@ -370,7 +374,7 @@ def main():
         assert run("return !document.querySelector('details[open]') && scrollY === 0") == 'true'
         assert run("return document.querySelector('#banner').textContent") == 'Changes saved on this device.'
         run("location.hash='#keyboard'; return true;")
-        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Keyboard')
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Keyboard shortcuts')
         run("""
           [...document.querySelectorAll('button')].find(b => b.textContent === 'Add shortcut').click();
           const editor = document.querySelector('main details');
@@ -416,6 +420,10 @@ def main():
             rev = 'manager-' + cursor;
             publish();
           };
+          window.publishCapabilities = capabilities => {
+            window.fixtureCapabilities = capabilities;
+            publish();
+          };
           window.restartRemoteFixture = () => {
             for (const resolve of waiters) resolve(Response.json({error:'Restarting'},{status:503}));
             publish();
@@ -445,6 +453,8 @@ def main():
             if (route === 'wake-on-lan') return Promise.resolve(Response.json({observed:true,adapters:[
               {interface:'eno1',mac:'02:00:00:00:00:07',supported:true,enabled:true}
             ]}));
+            if (route === 'aliases') return Promise.resolve(Response.json({revision:'fixture',
+              targets:[{id:'builtin:AudioCycle',label:'Fixture alias',aliases:['Cycle'],defaultAlias:'AudioCycle'}]}));
             window.syncRequests.push(route);
             if (route === 'connected-displays') return Promise.resolve(Response.json({canSelect:true,connected:outputs}));
             if (route === 'select-display') {
@@ -490,14 +500,20 @@ def main():
               }
             }
             const info = route === 'status' ? {} : {...pc.snapshot,configuration:cfg,catalog};
-            return Promise.resolve(new Response(JSON.stringify({...info,protocol:1,revision:rev,catalogStamp:'catalog',mode:'https',session:'wayland',cursor:String(cursor)})));
+            return Promise.resolve(new Response(JSON.stringify({...info,...window.fixtureCapabilities,
+              ...(route === 'catalog' ? catalog : {}),protocol:1,revision:rev,catalogStamp:'catalog',
+              mode:'https',session:'wayland',cursor:String(cursor)})));
           };
           const timer = window.setTimeout;
           window.setTimeout = (fn, delay) => timer(fn, delay === 45_000 ? 300 : delay === 4000 ? 500 : delay);
-          location.hash = '#settings';
+          location.hash = '#tools';
           return true;
         """)
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Settings')
+        assert run("return location.hash") == '#settings'
+        assert run("""const headings = [...document.querySelectorAll('main h2')].map(item => item.textContent);
+          return ['Paired PCs','Appearance','Backup & reference','Host status','Action aliases','Individual profiles']
+            .every(title => headings.includes(title));""") == 'true'
         run("""
           [...document.querySelectorAll('label')].find(label => label.textContent.includes('Sync automatically')).querySelector('input').checked = true;
           [...document.querySelectorAll('button')].find(button => button.textContent === 'Save PC settings').click();
@@ -506,6 +522,17 @@ def main():
         wait_for(lambda: run('return window.changeSubscriptions > 0') == 'true')
         assert json.loads(run('return JSON.stringify(window.syncRequests.slice(0,2))')) == ['snapshot','sync']
         wait_for(lambda: '02:00:00:00:00:07' in run('return document.querySelector("#wake-on-lan-info").textContent'))
+        run("[...document.querySelectorAll('button')].find(button => button.textContent === 'Load aliases').click();return true;")
+        wait_for(lambda: run("return document.querySelector('.alias-fields input')?.value") == 'Cycle')
+        run("""
+          const alias = document.querySelector('.alias-fields input');
+          alias.value = 'Draft alias';
+          alias.dispatchEvent(new Event('input',{bubbles:true}));
+          [...document.querySelectorAll('button')].find(button => button.textContent === 'Save PC settings').click();
+          return true;
+        """)
+        wait_for(lambda: run("return document.querySelector('#banner').textContent") == 'PC settings saved.')
+        assert run("return document.querySelector('.alias-fields input')?.value") == 'Draft alias'
         run("location.hash='#audio'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Audio')
         run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Scan audio outputs').click();return true;")
@@ -801,6 +828,123 @@ def main():
           element.remove();
           return true;
         """) == 'true'
+        assert run("""
+          const build = document.querySelector('meta[name="bcm-remote-build"]').content;
+          const {clipboardPage} = await import('./ui.js?b=' + build);
+          const endpoint = location.origin;
+          const pc = {endpoint,device:'a'.repeat(32),token:'z'.repeat(43),scopes:['clipboard','file-transfer']};
+          const file = {id:'b'.repeat(32), name:'Résumé.pdf', size:4, created:1700000000};
+          let declined = false, holds = 0, uploaded = '';
+          const originalFetch = window.fetch;
+          const originalXHR = window.XMLHttpRequest;
+          window.fetch = (url, opts) => {
+            if (url === endpoint+'/bcm/v1/file-decline') {
+              declined = JSON.parse(opts.body).id === file.id;
+              return Promise.resolve(Response.json({state:'declined'}));
+            }
+            return originalFetch(url,opts);
+          };
+          window.XMLHttpRequest = class extends EventTarget {
+            upload = new EventTarget();
+            open(method,url) { this.url = url; }
+            setRequestHeader() {}
+            async send(file) {
+              uploaded = await file.text();
+              this.response = {state:'completed',name:file.name};
+              this.status = 200;
+              this.dispatchEvent(new Event('load'));
+            }
+          };
+          const element = clipboardPage(pc,{fileTransfer:true,incomingFiles:[file]},{
+            holdUpdate:()=>{holds++; return ()=>holds--;},
+            filesChanged:()=>element.querySelector('#file-transfer-panel').dispatchEvent(
+              new CustomEvent('filechange',{detail:{fileTransfer:true,incomingFiles:[]}})),
+          });
+          document.body.append(element);
+          try {
+            const panel = element.querySelector('#file-transfer-panel');
+            if (!panel.querySelector('#incoming-files').textContent.includes('Résumé.pdf')) return false;
+            const button = name => [...panel.querySelectorAll('button')].find(item => item.textContent === name);
+            button('Decline').click();
+            await Promise.resolve();
+            await Promise.resolve();
+            const files = new DataTransfer();
+            files.items.add(new File(['sample'],'selected.txt'));
+            const chooser = panel.querySelector('#transfer-files');
+            chooser.files = files.files;
+            chooser.dispatchEvent(new Event('change'));
+            if (!panel.hasSelectedFiles || button('Send Files').disabled) return false;
+            button('Send Files').click();
+            for (let tries = 0; holds && tries < 15; tries++) await new Promise(resolve=>setTimeout(resolve,20));
+            return declined && uploaded === 'sample' && !panel.hasSelectedFiles && holds === 0;
+          } finally {
+            element.remove();
+            window.fetch = originalFetch;
+            window.XMLHttpRequest = originalXHR;
+          }
+        """) == 'true'
+        assert run("""
+          const build = document.querySelector('meta[name="bcm-remote-build"]').content;
+          const {clipboardPage,permittedSection,exchangeLabel} = await import('./ui.js?b=' + build);
+          const endpoint = location.origin;
+          const original = window.fetch;
+          const nativeClick = HTMLAnchorElement.prototype.click;
+          const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHs8AAAAASUVORK5CYII='), c=>c.charCodeAt(0));
+          const id = 'c'.repeat(32);
+          const path = '/bcm/v1/file-download/'+id;
+          const url = location.href;
+          let attachment;
+          HTMLAnchorElement.prototype.click = function() { attachment = [this.pathname,this.target,this.download]; };
+          window.fetch = async (target,options) => {
+            if (target === endpoint+'/bcm/v1/file-ticket') return Response.json({path});
+            if (target === path) return new Response(bytes);
+            return original(target,options);
+          };
+          const element = clipboardPage({endpoint,scopes:['file-transfer'],device:'a'.repeat(32),token:'z'.repeat(43)},
+            {fileTransfer:true,incomingFiles:[{id,name:'Photo.png',size:bytes.length,created:1700000000}]},{});
+          document.body.append(element);
+          try {
+            const paired = {scopes:['clipboard']};
+            if (permittedSection('clipboard',paired,{clipboard:false,fileTransfer:false},false)) return false;
+            if (exchangeLabel(paired,{clipboard:true,fileTransfer:true}) !== 'Clipboard & File Transfer') return false;
+            if (element.querySelector('h1').textContent !== 'File Transfer' || element.querySelector('#clipboard-text')) return false;
+            const download = [...element.querySelectorAll('button')].find(item=>item.textContent==='Download');
+            download.click();
+            const dialog = document.querySelector('.file-preview[open]');
+            if (!dialog || location.href!==url) return false;
+            for(let attempt=0;attempt<15&&!dialog.querySelector('img');attempt++)
+              await new Promise(resolve=>setTimeout(resolve,20));
+            if (!dialog.querySelector('img[src^="blob:"]')) return false;
+            const buttons = [...dialog.querySelectorAll('button')];
+            const save = buttons.find(item=>item.textContent==='Share or Save File');
+            if (buttons.length !== 2 || !save) return false;
+            save.click();
+            for(let attempt=0;attempt<15&&!attachment;attempt++)
+              await new Promise(resolve=>setTimeout(resolve,20));
+            if (attachment?.join('|') !== path+'|bcm-file-download-frame|Photo.png' || dialog.querySelector('a')) return false;
+            const back = [...dialog.querySelectorAll('button')].find(item=>item.textContent==='Back to BCM Remote');
+            back.click();
+            await new Promise(resolve=>setTimeout(resolve,50));
+            return location.href===url&&!document.querySelector('.file-preview')&&document.activeElement===download;
+          } finally {
+            element.remove();
+            window.fetch=original;
+            HTMLAnchorElement.prototype.click=nativeClick;
+          }
+        """) == 'true'
+        run("""
+          location.hash = '#clipboard';
+          publishCapabilities({clipboard:false,fileTransfer:true,incomingCount:0});
+          return true;
+        """)
+        wait_for(lambda: run("""return document.querySelector('#view h1')?.textContent === 'File Transfer' &&
+          !!document.querySelector('#file-transfer-panel') && !document.querySelector('#clipboard-text');""") == 'true')
+        run("publishCapabilities({clipboard:false,fileTransfer:false});return true;")
+        wait_for(lambda: run("""return document.querySelector('#view h1')?.textContent === 'Dashboard' &&
+          !document.querySelector('#navigation a[href="#clipboard"]');""") == 'true')
+        run("publishCapabilities({clipboard:true,fileTransfer:false});return true;")
+        wait_for(lambda: run("""return document.querySelector('#navigation a[href="#clipboard"]')?.textContent""") == 'Clipboard')
+        print('WebKitGTK verified live File Transfer and Clipboard availability, selection, upload state, incoming decline and the single save action.')
         print('WebKitGTK verified display profile confirmations, in-app QR scanning, clipboard controls, direct display, action and audio selection, offline launch and independent drafts.')
         print('WebKitGTK verified native keyboard editing, audio progress diagnostics, HTTPS QR photo recovery, floating streaming controls and local view panning.')
         page.destroy()

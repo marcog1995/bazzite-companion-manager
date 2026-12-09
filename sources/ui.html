@@ -5,15 +5,104 @@
 <title>Bazzite Companion Manager</title>
 <link rel="icon" type="image/png" href="/favicon.png">
 <style>
-:root{color-scheme:dark;font:87.5%/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;--bg:#10141c;--panel:#1a202b;--panel2:#222a37;--border:#333f4f;--fg:#f0f3fa;--muted:#a5afbf;--accent:#8bb8ff;--good:#72d4a4;--bad:#ffad97}
-*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--fg)}button,input,select,textarea{font:inherit}button{cursor:pointer}a{color:var(--accent)}.layout{display:grid;grid-template-columns:clamp(196px,13vw,252px) minmax(0,1fr);min-height:100vh}nav{background:#151a24;padding:18px 12px;border-right:1px solid var(--border);display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh}nav h1{font-size:1.33rem;letter-spacing:-.5px;margin:3px 8px 0}nav small{color:var(--muted);margin:0 8px 28px}nav button{background:transparent;border:0;text-align:left;padding:.55rem .65rem;border-radius:10px;color:var(--muted);font-weight:600}nav button:hover,nav button.active{background:#2a3444;color:white}nav .bottom{margin-top:auto}.content{min-width:0;padding:1.75rem clamp(16px,2vw,40px) 3rem;width:100%}h2{font-size:1.8rem;letter-spacing:-.9px;margin:0 0 4px}h3{font-size:1.2rem;margin:0 0 12px}h4{font-size:1rem;margin:0 0 12px}p{color:var(--muted);margin:0 0 18px}.lead{max-width:74ch;margin-bottom:16px}.view{display:none}.view.visible{display:block}.panel{padding:1.2rem;border:1px solid var(--border);background:var(--panel);border-radius:15px;margin:14px 0;box-shadow:0 10px 30px #0001}.controls,.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0}.btn{border:1px solid #455771;background:#2f3b50;color:white;border-radius:8px;padding:.44rem .75rem;font-weight:600;min-height:2.35rem}.btn:hover{filter:brightness(1.2)}.btn.primary{background:#4574bd;border-color:#658ed0}.btn.warning{border-color:#8d6b5d}.btn.ghost{background:transparent}.btn.tiny{padding:5px 9px;min-height:28px;font-size:0.85rem}input,select,textarea{background:#111720;border:1px solid #455166;border-radius:8px;color:white;padding:.45rem .6rem;min-width:0;max-width:100%}input:focus,select:focus,textarea:focus{outline:2px solid #638fce}input[type=checkbox],input[type=radio]{width:1.2rem;height:1.2rem;accent-color:#8ab6ff}label{display:flex;gap:7px;align-items:center;color:#d6dce7}small,.hint{color:var(--muted);font-size:0.8rem}.dim{color:var(--muted)}.chip{display:inline-flex;font-size:0.8rem;border-radius:30px;background:#334156;padding:4px 10px;color:#bcd5ff}.success{color:var(--good)}.error{color:var(--bad)}pre{font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;background:#0b1119;color:#cfdaf0;border:1px solid #26374a;border-radius:10px;padding:14px;white-space:pre-wrap;word-break:break-word;max-height:390px;overflow:auto}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}.field{display:flex;flex-direction:column;align-items:stretch;gap:6px;min-width:0}.field label{font-size:0.8rem;color:var(--muted)}.field input,.field select{width:100%}.table-wrap{width:100%;overflow-x:auto}.table{border-collapse:collapse;width:100%;font-size:0.867rem;min-width:650px}.table th{text-align:left;color:var(--muted);font-size:0.733rem;letter-spacing:.08em;text-transform:uppercase;border-bottom:1px solid var(--border);padding:10px 8px}.table td{padding:10px 8px;border-bottom:1px solid #2b3645}.table input,.table select{width:100%}.table td.actions{width:65px}.empty{padding:25px;color:var(--muted)}.notice{padding:12px 15px;background:#2a3446;border-left:3px solid var(--accent);border-radius:6px;color:#dce5f1;font-size:0.867rem;margin:14px 0}.mini-note{color:var(--muted);font-size:0.8rem}.topline{display:flex;justify-content:space-between;align-items:center;gap:14px}.rowcard{background:#222b38;border:1px solid var(--border);padding:16px;border-radius:11px;margin:9px 0}.rowcard .grid{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:10px}.displayitem{display:grid;grid-template-columns:repeat(4,minmax(95px,1fr));gap:11px}.displayitem .wide{grid-column:span 2}.displayitem .check{padding-top:18px}.tag{color:var(--accent);font-size:0.8rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase}.muted-sep{border:0;border-top:1px solid var(--border);margin:22px 0}.alertbox{padding:12px 16px;background:#4c302f;border:1px solid #734c47;border-radius:9px;margin:12px 0}.header-bar{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}.toast{position:fixed;bottom:20px;right:20px;max-width:500px;z-index:5;padding:14px 18px;border-radius:9px;background:#315443;color:#e7fff4;border:1px solid #547d67;box-shadow:0 10px 38px #0007;display:none}.toast.bad{background:#613630;border-color:#b76f68}.compact{max-width:560px}.select-inline{min-width:190px}.clip{overflow:hidden;text-overflow:ellipsis}.nav-icon{display:inline-block;width:17px;height:17px;flex:none;color:var(--accent);margin-right:9px;vertical-align:-5px}nav button[data-tab]{display:flex;align-items:center;gap:10px}nav button[data-tab] .nav-icon{margin-right:0}nav button[data-tab][hidden]{display:none!important}.filename{font-family:ui-monospace,monospace;color:#b8d3fa;font-size:0.867rem}.check-row{display:flex;gap:20px;flex-wrap:wrap;margin:10px 0}
-@media(max-width:1050px){.grid2{grid-template-columns:1fr}.displayitem{grid-template-columns:repeat(2,minmax(100px,1fr))}}@media(max-width:780px){.layout{display:block}nav{position:static;height:auto;padding:12px;display:flex;flex-direction:row;flex-wrap:wrap;border-bottom:1px solid var(--border);border-right:0}nav h1{width:100%;font-size:1.13rem;margin:3px}nav small{display:none}nav button{padding:7px 10px;font-size:0.9rem}nav .bottom{margin:0}.content{padding:24px 16px 50px}h2{font-size:1.67rem}.panel{padding:14px}.rowcard .grid{grid-template-columns:1fr}.displayitem{grid-template-columns:1fr 1fr}}
+:root {
+  color-scheme: light dark;
+  font: 15px/1.48 system-ui, -apple-system, "Segoe UI", sans-serif;
+  --bg:#edf0f5; --nav:#e0e5ee; --panel:#f9fafc; --panel2:#edf0f6; --field:#fff; --fg:#171d30; --muted:#4b546b;
+  --border:#cbd2e0; --accent:#543dbb; --accent-soft:#e7e1fb; --focus:#6b51d2;
+  --good:#096348; --good-bg:#ddf5eb; --warn:#9c4505; --warn-bg:#fff0d6; --bad:#a82642;
+  --shadow:0 14px 40px #2318570b; --radius:16px; --gap:clamp(12px,1.4vw,24px);
+}
+:root[data-theme=dark] {
+    color-scheme: dark;
+    --bg:#10121b; --panel:#191c2a; --panel2:#141723; --fg:#f2f1ff; --muted:#a9aec7;
+    --nav:var(--panel); --field:var(--panel2);
+    --border:#2e3349; --accent:#b9a7ff; --accent-soft:#2b224c; --focus:#ba9dff;
+    --good:#7de0be; --good-bg:#17352f; --warn:#ffcc87; --warn-bg:#3e2d24; --bad:#ff9daf;
+    --shadow:0 12px 36px #08080b55;
+}
+:root[data-theme=light] {color-scheme:light}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body {margin:0;background:var(--bg);color:var(--fg)}
+button,input,select,textarea {font:inherit;color:inherit}
+button,select,summary,input[type=checkbox],input[type=radio] {cursor:pointer}
+a {color:var(--accent)}
+:focus-visible {outline:3px solid var(--focus);outline-offset:3px}
+.layout {display:grid;grid-template-columns:clamp(194px,17vw,248px) minmax(0,1fr);min-height:100vh}
+nav {background:var(--nav);padding:16px 10px;border-right:1px solid var(--border);display:flex;flex-direction:column;gap:3px;position:sticky;top:0;height:100vh;overflow:auto}
+nav button {background:transparent;border:0;text-align:left;padding:.62rem .72rem;min-height:41px;border-radius:11px;color:var(--muted);font-weight:640}
+nav button:hover,nav button[aria-current=page] {background:var(--accent-soft);color:var(--accent)}
+nav .bottom {margin-top:auto}
+.nav-icon {width:20px;height:20px;flex:none;color:var(--accent)}
+nav button[data-tab] {display:flex;align-items:center;gap:9px}
+.content {container-type:inline-size;min-width:0;padding:clamp(15px,2.4vw,44px);width:100%;max-width:1800px;margin-inline:auto}
+h2,h3,h4 {line-height:1.26;overflow-wrap:anywhere}
+h2 {font-size:clamp(1.7rem,2.8vw,2.5rem);letter-spacing:-.05em;margin:0}
+h3 {font-size:1.18rem;letter-spacing:-.023em;margin:0 0 .6rem}
+h4 {font-size:1rem;margin:0 0 .55rem}
+p {color:var(--muted);margin:0 0 .75rem;overflow-wrap:anywhere}
+.lead {max-width:78ch;margin:0}
+.view {display:none}
+.view.visible {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap);align-items:start}
+.view > :is(h2,.lead) {grid-column:1/-1}
+.page-heading {grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.45rem 1rem}
+.page-heading + .lead {margin-top:calc(var(--gap) * -.5)}
+.view > h2 + .lead {margin-top:calc(var(--gap) * -.5)}
+.panel {min-width:0;padding:clamp(.85rem,1.5vw,1.35rem);border:1px solid var(--border);background:var(--panel);border-radius:var(--radius);box-shadow:var(--shadow)}
+.panel > :last-child {margin-bottom:0}
+.controls,.toolbar {display:flex;gap:.55rem .65rem;flex-wrap:wrap;align-items:center;margin:.75rem 0}
+.btn {min-height:2.55rem;max-width:100%;overflow-wrap:anywhere;border:1px solid var(--border);background:var(--panel2);color:var(--fg);border-radius:11px;padding:.44rem .75rem;font-weight:650}
+.btn:hover,.btn.ghost:hover {border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.btn.primary {background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.btn.primary:hover {filter:brightness(.94)}
+.btn.warning {color:var(--bad);border-color:var(--bad);background:var(--panel)}
+.btn.ghost {background:transparent}
+.btn.tiny {padding:.25rem .55rem;min-height:2.05rem;font-size:.86rem}
+input,select,textarea {background:var(--field);border:1px solid var(--border);border-radius:10px;padding:.52rem .64rem;min-width:0;max-width:100%;min-height:2.5rem}
+input[type=checkbox],input[type=radio] {width:1.18rem;height:1.18rem;min-height:0;accent-color:var(--accent);flex:none;margin:.1rem}
+label {display:flex;gap:.5rem;align-items:center;min-width:0}
+small,.hint,.mini-note,.dim {color:var(--muted);font-size:.87rem}
+.chip {display:inline-flex;font-size:.83rem;border-radius:30px;background:var(--accent-soft);padding:.25rem .6rem;color:var(--accent);overflow-wrap:anywhere}
+.success {color:var(--good)}
+.error {color:var(--bad)}
+pre {font:.8rem/1.55 ui-monospace,monospace;background:var(--panel2);border:1px solid var(--border);border-radius:11px;padding:.8rem;white-space:pre-wrap;overflow-wrap:anywhere;max-height:34vh;overflow:auto}
+.grid2 {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:.8rem}
+.field {display:flex;flex-direction:column;align-items:stretch;gap:.4rem;min-width:0}
+.field label {font-size:.86rem;color:var(--muted)}
+.field :is(input, select, textarea) {width:100%;min-width:0}
+.table-wrap {min-width:0;overflow:auto}
+.table {border-collapse:collapse;width:100%;font-size:.9rem;min-width:36rem}
+.table :is(th,td) {padding:.6rem .45rem;border-bottom:1px solid var(--border)}
+.table th {text-align:left;color:var(--muted);font-size:.8rem}
+.table input,.table select {width:100%}
+.table td.actions {width:65px}
+.empty {padding:1rem;color:var(--muted)}
+.notice,.alertbox {padding:.72rem .85rem;background:var(--accent-soft);border-radius:11px;color:var(--fg);font-size:.9rem;margin:.75rem 0}
+.alertbox {background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn)}
+.topline,.header-bar {display:flex;justify-content:space-between;align-items:center;gap:.65rem;flex-wrap:wrap}
+.rowcard {min-width:0;background:var(--panel2);border:1px solid var(--border);padding:.9rem;border-radius:12px;margin:.45rem 0}
+.rowcard .grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.65rem}
+.displayitem {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.8rem),1fr));gap:.65rem}
+.displayitem .wide {grid-column:1/-1}
+.tag,.filename {color:var(--accent);font-size:.88rem;overflow-wrap:anywhere}
+.tag {font-weight:700}
+.filename {font-family:ui-monospace,monospace}
+.muted-sep {border:0;border-top:1px solid var(--border);margin:1rem 0}
+.toast {position:fixed;bottom:1rem;right:1rem;max-width:min(32rem,calc(100vw - 2rem));z-index:5;padding:.8rem 1rem;border-radius:12px;background:var(--good-bg);color:var(--good);border:1px solid var(--border);box-shadow:var(--shadow);display:none}
+.toast.bad {background:var(--warn-bg);color:var(--bad)}
+.compact {max-width:35rem}
+.select-inline {min-width:min(100%,11rem)}
+.clip {overflow:hidden;text-overflow:ellipsis}
+.check-row {display:flex;gap:.65rem;flex-wrap:wrap;margin:.6rem 0}
+@media (max-width:760px) {
+  .layout {display:block}
+  nav {position:static;height:auto;display:flex;flex-direction:row;flex-wrap:wrap;border:0;border-bottom:1px solid var(--border)}
+  nav .bottom {margin:0}
+}
 
-
-@media(min-width:781px){nav{overflow-y:auto}}
 .service-heading h3{margin:0}
-.service-panels{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:12px;margin:8px 0 16px}
-@media(max-width:900px){.service-panels{grid-template-columns:minmax(0,1fr)}}
+.service-panels{align-items:start}
 .service-panels .panel{margin:0}
 .service-panels h4{margin-bottom:6px}
 .service-list{list-style:none;padding:0;margin:0}
@@ -36,7 +125,7 @@
 .controller-summary{min-width:0;display:grid;gap:4px}
 .controller-summary small{overflow-wrap:anywhere;font-size:0.8rem}
 .controller-card-body{padding:16px;border-top:1px solid var(--border);display:grid;gap:14px}
-.wake-panel{margin:14px 0;background:var(--panel)}
+.wake-panel{background:var(--panel)}
 .wake-panel>summary{padding:9px 14px;font-weight:650}
 .wake-panel>summary:hover{background:var(--panel2)}
 .wake-panel>summary:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
@@ -62,97 +151,237 @@
 .controller-button-slots label{display:flex;align-items:stretch;flex-direction:column;gap:5px;min-width:0}
 .controller-button-slots label select{width:100%}
 @media(max-width:720px){.controller-edit-grid,.controller-button-slots{grid-template-columns:1fr}}
-.display-detail{background:#172536;border:1px solid #36485e;border-radius:8px;padding:12px;margin-bottom:12px}
+.display-detail{background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:12px}
 .display-detail summary{cursor:pointer}
 .display-detected{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
-.display-token{background:#25364c;border:1px solid #455d76;border-radius:8px;padding:10px 12px;font-size:0.867rem}
+.display-token{background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:0.867rem}
 @media(max-width:900px){.display-detail .displayitem{grid-template-columns:1fr 1fr}}
 .component-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:10px}
-.component-choice{display:flex;align-items:flex-start;gap:9px;border:1px solid #354759;border-radius:11px;padding:10px;background:#202b3a;cursor:pointer}
-.component-choice:hover{border-color:#6b91c7}
+.component-choice{display:flex;align-items:flex-start;gap:9px;border:1px solid var(--border);border-radius:11px;padding:10px;background:var(--panel2);cursor:pointer}
+.component-choice:hover{border-color:var(--accent)}
 .component-choice input{flex-shrink:0;margin-top:3px}
 .component-choice span{display:flex;flex:1;flex-direction:column;gap:6px}
 .component-choice span strong{font-size:0.933rem}.component-choice small{font-size:0.8rem;line-height:1.4}
-.component-choice em{align-self:start;color:#9cb0c8;font-style:normal;font-size:0.667rem;white-space:nowrap}
-.component-choice em.installed{color:#81d39b}
+.component-choice em{align-self:start;color:var(--muted);font-style:normal;font-size:0.667rem;white-space:nowrap}
+.component-choice em.installed{color:var(--good)}
 .panel[data-install-group]>.topline{flex-wrap:wrap}.panel[data-install-group]>.topline h3{margin:0}.optional-interface-list{display:grid;grid-template-columns:minmax(0,1fr)}.optional-interface-row{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}.optional-interface-row .btn{justify-self:start}.optional-interface-row .component-choice{width:100%}
 
-.layout-preview{margin:15px 0;padding:14px;border:1px solid var(--border);background:#131d2a;border-radius:11px}
-.layout-output{touch-action:none;cursor:grab}.layout-output:focus rect{stroke:#fff;stroke-width:5}
-#displayLayoutSvg{width:100%;height:auto;min-height:170px;max-height:min(42vh,520px);display:block;background:#0f1723;border-radius:8px}
-.reference-view{display:grid;gap:12px;margin-top:14px}.ref-group{padding:14px;border:1px solid var(--border);border-radius:10px;background:var(--panel2)}.ref-group h4{margin:0 0 12px;font-size:1.07rem;color:#b7d4ff}.ref-row{display:grid;grid-template-columns:minmax(160px,1fr) minmax(150px,1.3fr) 65px;gap:12px;padding:8px 0;border-bottom:1px solid #334153;font-size:0.867rem}.ref-row:last-child{border-bottom:0}.ref-key{font-weight:700;color:#e5f6ff;overflow-wrap:anywhere}.reference-button{display:inline-flex;align-items:center;justify-content:center;width:30px;height:29px;border:1px solid #607d9f;background:#263b55;border-radius:6px;color:#fff;vertical-align:middle}.reference-button .key-symbol{display:inline-flex;align-items:center}.reference-plus{margin:0 5px;color:#99aecd}.ssh-entry{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border)}.ssh-entry:last-child{border-bottom:0}.ssh-entry p{margin:5px 0}.ssh-command,.ref-ssh-row code{display:block;padding:8px;background:#101d2a;border:1px solid #36485e;border-radius:6px;overflow-wrap:anywhere;color:#e5f1ff}.ref-ssh-row{padding:8px 0;border-bottom:1px solid #334153}.ref-ssh-row strong{font-size:0.867rem;display:block;margin-bottom:6px}.ref-ssh-row small{display:block;color:#b5c8dc;font-size:0.733rem;padding-top:6px}.ref-choice{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--border);border-radius:7px;padding:8px 11px;background:var(--panel2);cursor:pointer}
-@media(max-width:750px){.ref-row{grid-template-columns:1fr 1fr}.ref-row span:last-child{display:none}}
+.layout-preview{margin:15px 0;padding:14px;border:1px solid var(--border);background:var(--panel2);border-radius:11px}
+.layout-output{touch-action:none;cursor:grab}.layout-output:focus rect{stroke:var(--accent);stroke-width:5}
+#displayLayoutSvg{width:100%;height:auto;min-height:170px;max-height:min(42vh,520px);display:block;background:var(--panel2);border-radius:8px}
+.reference-view{display:grid;gap:12px;margin-top:14px}.ref-group{padding:14px;border:1px solid var(--border);border-radius:10px;background:var(--panel2)}.ref-group h4{margin:0 0 12px;font-size:1.07rem;color:var(--accent)}.ref-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) auto;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);font-size:0.867rem}.ref-row:last-child{border-bottom:0}.ref-key{font-weight:700;color:var(--fg);overflow-wrap:anywhere}.reference-button{display:inline-flex;align-items:center;justify-content:center;width:30px;height:29px;border:1px solid var(--border);background:var(--accent-soft);border-radius:6px;color:var(--fg);vertical-align:middle}.reference-button .key-symbol{display:inline-flex;align-items:center}.reference-plus{margin:0 5px;color:var(--muted)}.ssh-entry{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border)}.ssh-entry:last-child{border-bottom:0}.ssh-entry p{margin:5px 0}.ssh-command,.ref-ssh-row code{display:block;padding:8px;background:var(--panel);border:1px solid var(--border);border-radius:6px;overflow-wrap:anywhere;color:var(--fg)}.ref-ssh-row{padding:8px 0;border-bottom:1px solid var(--border)}.ref-ssh-row strong{font-size:0.867rem;display:block;margin-bottom:6px}.ref-ssh-row small{display:block;color:var(--muted);font-size:0.733rem;padding-top:6px}.ref-choice{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--border);border-radius:7px;padding:8px 11px;background:var(--panel2);cursor:pointer}
+@media(max-width:750px){.ref-row{grid-template-columns:1fr 1fr}}
 
 .password-row{display:flex;gap:8px;align-items:stretch}.password-row input{flex:1;min-width:0}.password-row button{flex:none}
-.command-section{border:1px solid #3a4b60;border-radius:10px;margin:10px 0;overflow:hidden;background:#1b2939}
-.command-section summary{display:flex;gap:10px;align-items:center;list-style:none;cursor:pointer;font-weight:650;padding:14px 16px;color:#d5e7ff}
+.command-section{border:1px solid var(--border);border-radius:10px;margin:10px 0;overflow:hidden;background:var(--panel)}
+.command-section summary{display:flex;gap:10px;align-items:center;list-style:none;cursor:pointer;font-weight:650;padding:14px 16px;color:var(--fg)}
 .command-section summary::-webkit-details-marker{display:none}
-.command-section summary:before{content:'▸';display:inline-block;color:#9cc4fc;transition:transform .15s}
+.command-section summary:before{content:'▸';display:inline-block;color:var(--accent);transition:transform .15s}
 .command-section[open] summary:before{transform:rotate(90deg)}
 #operationClose{margin-inline-start:auto;line-height:1}
 .command-section .command-body{padding:4px 15px 13px}
 @media(max-width:720px){.ssh-entry{align-items:stretch;flex-direction:column}.ssh-entry>.btn{align-self:start}.password-row{flex-wrap:wrap}}
-.brand{display:flex;align-items:center;gap:7px;margin:0 4px 14px}.brand img{width:40px;height:40px;object-fit:contain;flex:none}.brand h1{font-size:1.13rem;line-height:1.15;margin:0}.brand small{display:block;margin:5px 0 0;font-size:0.733rem}.brand>div{min-width:0}@media(max-width:780px){.brand{width:100%;margin-bottom:8px}.brand img{width:38px;height:38px}}
+.brand{display:flex;align-items:center;gap:7px;margin:0 4px 14px}.brand img{width:40px;height:40px;border-radius:13px;object-fit:contain;flex:none}.brand h1{font-size:1.13rem;line-height:1.15;margin:0}.brand>div{min-width:0}@media(max-width:780px){.brand{width:100%;margin-bottom:8px}.brand img{width:38px;height:38px}}
 
 /* Accessible category choices with explicit contrast (no native popup palette dependence). */
 .category-picker{position:relative;width:100%;min-width:0}
-.category-current{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;padding:10px 12px;min-height:41px;border:1px solid #7188a7;border-radius:8px;background:#182539;color:#fff;text-align:left;font-weight:600}
-.category-current:focus-visible,.category-options button:focus-visible{outline:2px solid #9bc6ff;outline-offset:2px}
-.category-options{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:120;max-height:275px;overflow:auto;padding:4px;background:#182536;border:1px solid #8195b5;border-radius:9px;box-shadow:0 12px 25px #000b}
-.category-options button{display:block;width:100%;border:0;border-radius:5px;background:transparent;color:#f9fbff;text-align:left;padding:10px 12px;min-height:39px;cursor:pointer}
-.category-options button:hover,.category-options button[aria-selected="true"]{background:#365275;color:#fff}
+.category-current{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;padding:10px 12px;min-height:41px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);color:var(--fg);text-align:left;font-weight:600}
+.category-current:focus-visible,.category-options button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.category-options{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:120;max-height:275px;overflow:auto;padding:4px;background:var(--panel);border:1px solid var(--border);border-radius:9px;box-shadow:0 12px 25px #000b}
+.category-options button{display:block;width:100%;border:0;border-radius:5px;background:transparent;color:var(--fg);text-align:left;padding:10px 12px;min-height:39px;cursor:pointer}
+.category-options button:hover,.category-options button[aria-selected="true"]{background:var(--accent-soft);color:var(--fg)}
 /* Controller preview uses the same vector symbols as Shortcut Reference/PDF. */
-.controller-reference-panel .ref-row{grid-template-columns:minmax(200px,1.1fr) minmax(160px,1.4fr) 72px;align-items:center}
+.controller-reference-panel .ref-row{grid-template-columns:minmax(0,1.1fr) minmax(0,1.4fr) auto;align-items:center}
 .controller-reference-panel .ref-key{display:flex;align-items:center;flex-wrap:wrap;gap:3px}
 .controller-reference-panel .reference-button{width:42px;height:40px;border-radius:9px}
 .controller-reference-panel .key-symbol svg{width:32px;height:32px}
 .controller-reference-panel .reference-plus{margin:0 4px}
 @media(max-width:800px){.controller-reference-panel .ref-row{grid-template-columns:minmax(0,1fr)}.controller-reference-panel .ref-row span:last-child{display:inline}}
-.chord-warning{background:#46391f;border:1px solid #a98b38;color:#ffe4a1;padding:11px 13px;border-radius:9px;margin:12px 0;font-size:0.867rem}
+.chord-warning{background:var(--warn-bg);border:1px solid var(--warn);color:var(--warn);padding:11px 13px;border-radius:9px;margin:12px 0;font-size:0.867rem}
 
-.remote-section{width:100%;margin:12px 0;border:1px solid var(--border,#34445e);border-radius:11px;background:#141e2e}
+.remote-section{width:100%;min-width:0;border:1px solid var(--border);border-radius:11px;background:var(--panel2)}
 .remote-section>summary{cursor:pointer;padding:12px 15px;font-weight:650}
 .remote-section-content{padding:0 15px 15px;display:grid;gap:12px;min-width:0}
 .remote-section-content .controls,.remote-section-content .field,.remote-section-content p{margin:0}
 .remote-section-content .grid2{align-items:start}
 .remote-section-content code{overflow-wrap:anywhere}
 .remote-connections{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
-.remote-connection{min-width:0;padding:13px;border:1px solid var(--border);border-radius:11px;background:#141e2e}
+.remote-connection{min-width:0;padding:13px;border:1px solid var(--border);border-radius:11px;background:var(--panel2)}
 .remote-connection h4,.remote-connection p{margin:0}
 .remote-connection p,.remote-connection .field{margin-top:8px}
 .remote-connection .controls{margin:10px 0 0}
 .remote-connection .filename{display:block;overflow-wrap:anywhere;margin-top:8px}
-.remote-connection .chip.success{background:#234c42}
+.remote-connection .chip.success{background:var(--good-bg)}
 
 .remote-consent{display:flex;align-items:center;gap:8px}
 #remoteQr{max-width:100%;height:auto;image-rendering:pixelated;background:#fff}
-</style></head>
+/* Each page keeps its own reading order. Editors and wide logs span the grid. */
+#overview,.transfer-module {grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))}
+#overview > :is(.topline,#selfUpdateBanner,.service-panels),
+#lanWakePanel,.transfer-module,.transfer-module > :is(.topline,p,.transfer-activity) {grid-column:1/-1}
+#overview > .topline:first-child {align-items:end}
+#overview .lead {margin-top:.45rem}
+#overview .service-heading {margin-bottom:calc(var(--gap) * -.55)}
+#install,.transfer-module {align-items:start}
+#install [data-install-group=features], #resetPanel {grid-column:1/-1}
+#resetPanel {border-color:var(--bad)}
+#install [data-install-group]:not([data-install-group=features]) .component-grid {grid-template-columns:1fr}
+#install .component-choice {flex-wrap:wrap}
+#install .component-choice span {min-width:8rem}
+#install .component-choice em {margin-left:auto}
+#remotePanel,.display-editor,#controllerMappings,.permission-grid,#remoteDevices,.reference-grid,.shortcut-grid,.transfer-module {
+  display:grid;gap:var(--gap);min-width:0;align-items:start;
+}
+#remotePanel {grid-template-columns:1fr;gap:12px}
+#remotePanel > :not(.remote-section) {grid-column:1/-1}
+#remotePanel > :is(#remotePairDevice[open],#remoteAdvanced[open],.remote-device-panel) {grid-column:1/-1}
+.remote-section > summary {display:flex;align-items:center;gap:.6rem;list-style:none}
+.remote-section > summary::-webkit-details-marker {display:none}
+.remote-section > summary::before {content:'›';color:var(--accent);font-size:1.35rem;line-height:1}
+.remote-section[open] > summary::before {transform:rotate(90deg)}
+.remote-section > summary:hover {color:var(--accent)}
+.permission-grid,#remoteDevices,.reference-grid,.shortcut-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))}
+.permission-grid {gap:8px}
+.permission-grid label,.device-card {border:1px solid var(--border);border-radius:11px;padding:.7rem;background:var(--panel)}
+.permission-grid label {align-items:start;cursor:pointer}
+.permission-grid small {display:block;margin-top:.17rem}
+.remote-device-panel {padding:.8rem}
+#remoteDevices:empty::after {content:'No paired devices.';color:var(--muted)}
+.device-card {min-width:0;display:grid;gap:.55rem;justify-items:start;overflow-wrap:anywhere}
+.display-editor {grid-template-areas:'tools' 'description' 'audio' 'preview' 'outputs' 'actions' 'log'}
+.display-editor > .toolbar {grid-area:tools;margin:0}
+.display-editor > .field {grid-area:description}
+.display-editor > #screenAudioPanel {grid-area:audio;margin:0!important}
+.display-editor > .layout-preview {grid-area:preview;margin:0;min-width:0}
+.display-editor > #screenOutputs {grid-area:outputs;min-width:0}
+.display-editor > .controls {grid-area:actions;margin:0}
+.display-editor > pre {grid-area:log;margin:0}
+#controllerMappings > .panel:first-child,.remote-section {min-width:0}
+#customActionsList,.ref-row,.ssh-entry {overflow-wrap:anywhere}
+.reference-grid,.shortcut-grid {gap:.75rem}
+.transfer-module > .topline {margin-bottom:calc(var(--gap) * -.6)}
+.transfer-list {max-height:23rem;overflow:auto}
+.transfer-row {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.45rem .8rem;padding:.58rem 0;border-bottom:1px solid var(--border)}
+.transfer-row > span {min-width:0;overflow-wrap:anywhere}
+.transfer-row small {display:block}
+@container (min-width:720px) {
+  #install,#custom,#steam,#diagnostics {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #install > .lead + .panel,#install > .lead + .panel + .panel {height:100%}
+  #custom > .panel:last-child,#diagnostics > .panel:last-child {grid-column:1/-1}
+  #remotePanel {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .display-editor {
+    grid-template-columns:minmax(0, 1fr) minmax(0, 1.15fr);
+    grid-template-areas:'tools tools' 'description preview' 'audio preview' 'outputs outputs' 'actions actions' 'log log';
+  }
+  .display-editor > .layout-preview {align-self:stretch}
+}
+@container (min-width:1050px) {
+  #install [data-install-group=features] .component-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+  #controllerMappings {grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+  #custom {grid-template-columns:repeat(3,minmax(0,1fr))}
+  #custom > .panel:nth-last-child(2) {grid-column:span 2}
+  #custom > .panel:last-child {grid-column:auto}
+  #diagnostics {grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,.8fr)}
+  #diagnostics > .panel:last-child {grid-column:auto}
+  .display-editor {
+    grid-template-areas:'tools tools' 'description preview' 'audio preview' 'outputs preview' 'actions actions' 'log log';
+  }
+}
+@container (max-width:520px) {
+  .wake-device,.wake-toolbar,.controller-edit-grid,.controller-button-slots,.ref-row {grid-template-columns:minmax(0,1fr)}
+  .wake-device .controls {justify-content:start}
+  .ssh-entry {align-items:start;flex-direction:column}
+  .topline {align-items:start}
+}
+/* Form controls share the available column; long option text stays inside it. */
+nav {min-width:0}
+select, textarea, .field, .toolbar > label, .controls > label {min-width:0;max-width:100%}
+.toolbar label > select, .controls label > select {min-width:0}
+/* WebKit can count a native option's full text as ancestor overflow. */
+:is(.field,.toolbar label,.controls label):has(> select) {overflow:clip;overflow-clip-margin:4px}
+.toolbar label > select {flex:1}
+.topline > :is(div,h3,h4), .header-bar > h3 {min-width:0}
+.profile-toolbar {display:grid;grid-template-columns:minmax(0,1fr);gap:.65rem;align-items:end}
+.profile-toolbar label {display:grid;grid-template-columns:minmax(0,1fr);gap:.3rem}
+.profile-toolbar select {width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}
+.profile-toolbar .controls {margin:0}
+.display-editor > .profile-toolbar {grid-area:tools}
+@container (min-width:740px) {
+  .profile-toolbar {grid-template-columns:minmax(13rem,1fr) minmax(0,1.35fr)}
+}
+#manager-settings {grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))}
+#manager-settings > .service-settings {grid-column:1/-1}
+#overview .compact-list {display:grid;gap:.25rem}
+#overview .compact-list > p {margin:0}
+.service-settings-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:.75rem}
+.service-setting {border:1px solid var(--border);border-radius:11px;padding:.7rem;min-width:0}
+.service-setting p {margin:.3rem 0}
+#transferPending:empty::after {content:'No active or pending files.';color:var(--muted)}
+.guide-layout {display:grid;gap:var(--gap);grid-template-columns:minmax(0,1fr)}
+.guide-index {min-width:0}
+.guide-index ul {list-style:none;padding:0;margin:.8rem 0;max-height:22rem;overflow:auto}
+.guide-index button {min-width:0;width:100%;margin:.12rem 0;text-align:left}
+.guide-index button[aria-current=page] {background:var(--accent-soft);color:var(--accent)}
+.guide-index small {display:block}
+.guide-index .guide-heading {padding-inline-start:1.4rem;font-size:.88rem;color:var(--muted)}
+.guide-body {min-width:0;overflow-wrap:break-word}
+.guide-body h2 {margin-bottom:1rem}
+.guide-body :is(h3,h4,h5,h6) {margin:1.35rem 0 .55rem}
+.guide-body a {text-underline-offset:.18em}
+.guide-body ul,.guide-body ol {padding-inline-start:1.6rem}
+.guide-body li + li {margin-top:.3rem}
+.guide-body code {background:var(--panel2);padding:.12rem .25rem;border-radius:.25rem;overflow-wrap:normal}
+.guide-body :not(pre) > code {display:inline-block;max-width:100%;overflow-x:auto;vertical-align:bottom;white-space:nowrap}
+.guide-body pre {max-height:26rem;user-select:text;white-space:pre;overflow-wrap:normal;tab-size:4}
+.guide-body pre code {padding:0}
+.guide-body img {max-width:100%;height:auto}
+.alias-row {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.6rem;padding:.65rem 0;border-bottom:1px solid var(--border)}
+.alias-command {grid-column:1/-1;min-width:0}
+.guide-table {overflow-x:auto;max-width:100%;margin-block:1rem}
+.guide-table table {width:100%;table-layout:auto;border-collapse:collapse;font-size:.94rem}
+.guide-table :is(td,th) {border:1px solid var(--border);text-align:left;padding:.55rem .65rem;vertical-align:top;overflow-wrap:normal}
+.guide-table th {background:var(--panel2)}
+.guide-table tr:nth-child(even) {background:var(--panel2)}
+.guide-table code {max-width:none}
+@container (min-width:700px) {
+  .guide-layout {grid-template-columns:clamp(10rem,21cqw,14rem) minmax(0,1fr)}
+  .guide-index {position:sticky;top:.75rem}
+  .guide-index ul {max-height:48vh}
+}
+</style>
+<script>
+document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+</script></head>
 <body><div class="layout">
-<nav><div class="brand"><img src="/icon.png" alt="" width="48" height="48"><div><h1>Bazzite Companion</h1><small>Your all-in-one Bazzite companion.</small></div></div>
-<button class="active" data-tab="overview"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Overview</button>
+<nav aria-label="Manager pages"><div class="brand"><img src="/icon.png" alt="" width="48" height="48"><div><h1>Bazzite Companion</h1></div></div>
+<button class="active" aria-current="page" data-tab="overview"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Dashboard</button>
 <button data-tab="install"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4"/><path d="M4 17v4h16v-4"/></svg> Install &amp; updates</button>
 <button data-tab="bcm-remote"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg> BCM Remote</button>
 <button data-tab="screens"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="19" height="14" rx="2"/><path d="M8 21h8m-4-3.5V21"/></svg> Displays</button>
 <button data-tab="controllers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8h10c2.5 0 4 2 4.5 6.5.3 2.3-1 4-3 3.5l-3.5-2H9l-3.5 2c-2 .5-3.3-1.2-3-3.5C3 10 4.5 8 7 8Z"/><path d="M7 11v5m-2.5-2.5h5m7.5-.5h.01m2 2h.01"/></svg> Controllers</button>
 <button data-tab="keyboard"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M5 8h.01M9 8h.01M13 8h.01M17 8h.01M5 11h.01M9 11h.01M13 11h.01M17 11h.01M6 15h12"/></svg> Keyboard shortcuts</button>
+<button data-tab="clipboard"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v18m-4-4 4 4 4-4M16 21V3m-4 4 4-4 4 4"/></svg> File Transfer</button>
 <button data-tab="custom"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 7a4 4 0 0 0-5 5l-6 6a2 2 0 0 0 3 3l6-6a4 4 0 0 0 5-5l-3 3-3-3Z"/></svg> Custom actions</button>
-<button data-tab="aliases"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></svg> Action aliases</button>
-<button data-tab="ssh"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="m6.5 9 4 3-4 3m6 0h5"/></svg> SSH commands</button>
+<button data-tab="aliases"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></svg> Action Aliases &amp; SSH</button>
 <button data-tab="reference"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2h10l4 4v16H5Z"/><path d="M15 2v5h4M8 11h8M8 15h8M8 19h6"/></svg> Shortcut reference</button>
 <button data-tab="steam"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/></svg> Actions Test</button>
-<button data-tab="diagnostics"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4H4v6c0 4 2 6 6 6s6-2 6-6V4h-4"/><circle cx="18" cy="17" r="3"/><path d="M10 16v2c0 2 3 3 5 1"/></svg> Diagnostics &amp; docs</button>
+<button data-tab="diagnostics"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4H4v6c0 4 2 6 6 6s6-2 6-6V4h-4"/><circle cx="18" cy="17" r="3"/><path d="M10 16v2c0 2 3 3 5 1"/></svg> Diagnostics</button>
+<button data-tab="manager-settings"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M4 12h16M4 19h16 M8 3v4m8 3v4m-6 3v4"/></svg> Manager Settings</button>
+<button data-tab="guides"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5c-2-2-5-3-9-2v16c4-1 7 0 9 2m0-16c2-2 5-3 9-2v16c-4-1-7 0-9 2m0-16v16"/></svg> Guides</button>
 <button class="bottom" id="quit">Exit manager</button></nav>
-<main class="content">
+<main class="content" id="mainContent">
 <input type="file" id="configurationFileInput" accept=".json,application/json" hidden>
 <details class="command-section" id="operationResult" hidden>
   <summary><span id="operationSummary">Operation log</span><button class="btn tiny" id="operationClose" type="button" aria-label="Close Operation Log" title="Close Operation Log">×</button></summary>
   <div class="command-body"><pre id="operationLog"></pre></div>
 </details>
-<section class="view visible" id="overview"><div class="topline"><div><h2>Bazzite Companion Manager</h2><p class="lead">Manage your Bazzite PC, automate actions and control it remotely.</p></div><span class="chip" id="overviewMode">Local only · 127.0.0.1</span></div>
-<div id="selfUpdateBanner" class="panel" style="border-color:#658ed0;background:#1e2b3e" hidden><div class="topline"><div><h3 style="margin:0 0 4px">Update available</h3><p class="mini-note" id="selfUpdateBannerText" style="margin:0">Update the permanent KDE application and all installed components to this version while keeping your settings.</p></div><button class="btn primary" id="overviewSelfUpdate" type="button">Update Installed Manager</button></div></div>
-<p role="status">KDE application · <strong id="overviewAppStatus">Checking…</strong></p>
-<div class="controls"><button class="btn primary" data-goto="install">Install components</button><button class="btn warning" id="overviewReset">Cleanup &amp; Restore</button></div>
-<div class="panel"><h3>BCM Remote</h3><span id="overviewRemoteStatus">Checking…</span><div id="overviewRemoteConnections" class="controls" role="status"></div></div>
+<section class="view visible" id="overview"><div class="topline"><div><h2>Dashboard</h2><p class="lead">Manage your Bazzite PC, automate actions and control it remotely.</p></div><span class="chip" id="overviewMode">Local only · 127.0.0.1</span></div>
+<div id="selfUpdateBanner" class="panel" hidden><div class="topline"><div><h3 style="margin:0 0 4px">Update available</h3><p class="mini-note" id="selfUpdateBannerText" style="margin:0">Update the permanent KDE application and all installed components to this version while keeping your settings.</p></div><button class="btn primary" id="overviewSelfUpdate" type="button">Update Installed Manager</button></div></div>
+<div class="panel"><h3>KDE application</h3><p role="status"><strong id="overviewAppStatus">Checking…</strong></p><p id="dashboardComponents" class="mini-note"></p>
+<div class="controls"><button class="btn primary" data-goto="install">Install components</button><button class="btn warning" id="overviewReset">Cleanup &amp; Restore</button></div></div>
+<div class="panel" data-module-panel="bcm-remote" hidden><h3>BCM Remote</h3><span id="overviewRemoteStatus">Checking…</span><div id="overviewRemoteConnections" class="controls" role="status"></div></div>
+<div class="panel" data-module-panel="bcm-remote" hidden><div class="topline"><h3>Paired devices</h3><button class="btn tiny" data-goto="bcm-remote">Manage connections</button></div><div class="compact-list" id="dashboardDevices" aria-live="polite"></div></div>
+<div class="panel" data-module-panel="fileTransfer" hidden><div class="topline"><h3>Transfer Activity</h3><button class="btn tiny" data-clear-activity>Clear Activity</button></div><div id="dashboardTransfers"></div></div>
 <div class="topline service-heading"><h3>Services</h3><button class="btn tiny" id="refreshState">Refresh status</button></div>
 <div class="grid2 service-panels">
   <section class="panel" aria-labelledby="managedServicesTitle">
@@ -165,7 +394,7 @@
     <div id="dependencyServices">Checking systemd…</div>
   </section>
 </div></section>
-<section class="view" id="install"><h2>Install &amp; updates</h2><p class="lead">Choose components to install or remove. Preview is optional.</p>
+<section class="view" id="install"><h2>Install &amp; updates</h2><p class="lead">Use Install All to set up every compatible component, or select the features you need. Preview shows any additional components required by your selection.</p>
 <div class="panel">
   <div class="topline"><div><h3>Application version</h3><p class="mini-note">Running Manager: <strong id="runningVersion">Loading…</strong> · Permanent KDE installation: <strong id="installedAppVersion">Checking…</strong></p></div></div>
   <p class="mini-note">Creates one permanent KDE application and launcher. You can delete the downloaded files afterward.</p>
@@ -181,14 +410,14 @@
 </div>
 <div class="panel" data-install-group="features"><div class="topline"><h3>Features</h3><div class="controls"><button class="btn tiny" type="button" data-select-group="features">Select All</button><button class="btn tiny ghost" type="button" data-clear-group="features">Clear Selection</button></div></div><p class="mini-note">Choose the features you need.</p><div class="component-grid">
 
-<label class="component-choice"><input type="checkbox" data-component="clipboard"><span><strong>Clipboard / Mobile Paste</strong><small>Clipboard copying, pasting and remote text input. Requires system clipboard and input tools.</small></span><em data-installed="clipboard">Not installed</em></label>
+<label class="component-choice"><input type="checkbox" data-component="clipboard"><span><strong>Clipboard</strong><small>Copy, paste or send text through your chosen controls.</small></span><em data-installed="clipboard">Not installed</em></label>
 <label class="component-choice"><input type="checkbox" data-component="audio"><span><strong>Audio Actions</strong><small>Output and microphone switching, volume and media playback controls.</small></span><em data-installed="audio">Not installed</em></label>
-<label class="component-choice"><input type="checkbox" data-component="displays"><span><strong>Display Profiles</strong><small>Detect displays, save and apply layouts, and control HDR with KDE KScreen.</small></span><em data-installed="displays">Not installed</em></label>
+<label class="component-choice"><input type="checkbox" data-component="displays"><span><strong>Display Profiles</strong><small>Save and switch between monitor layouts, including HDR where your display supports it.</small></span><em data-installed="displays">Not installed</em></label>
 <label class="component-choice"><input type="checkbox" data-component="session"><span><strong>Desktop / Game Mode Switch</strong><small>Switch between KDE Plasma and Gamescope with one command.</small></span><em data-installed="session">Not installed</em></label>
 <label class="component-choice"><input type="checkbox" data-component="steam"><span><strong>Steam Actions</strong><small>Refresh the Steam interface, restart Steam/Gamescope and close games.</small></span><em data-installed="steam">Not installed</em></label>
 <label class="component-choice"><input type="checkbox" data-component="power"><span><strong>Power Commands</strong><small>Shutdown, reboot and suspend operations.</small></span><em data-installed="power">Not installed</em></label>
 <label class="component-choice"><input type="checkbox" data-component="system"><span><strong>System Controls</strong><small>Screen Lock, Bluetooth, Wi-Fi and other system operations.</small></span><em data-installed="system">Not installed</em></label>
-<label class="component-choice"><input type="checkbox" data-component="display-manager"><span><strong>Display Manager Restart</strong><small>Advanced recovery action for the display manager. Requires administrator authorization.</small></span><em data-installed="display-manager">Not installed</em></label>
+<label class="component-choice"><input type="checkbox" data-component="display-manager"><span><strong>Display Manager Restart</strong><small>Advanced recovery action. Includes System controls and requires administrator authorization.</small></span><em data-installed="display-manager">Not installed</em></label>
 
 </div></div>
 <div class="panel" data-install-group="inputs"><div class="topline"><h3>Input methods</h3><div class="controls"><button class="btn tiny" type="button" data-select-group="inputs">Select All</button><button class="btn tiny ghost" type="button" data-clear-group="inputs">Clear Selection</button></div></div><p class="mini-note">Choose controller, keyboard or SSH control.</p>
@@ -200,13 +429,13 @@
 </div>
 <div class="panel" data-install-group="interfaces"><div class="topline"><h3>Optional interfaces</h3><div class="controls"><button class="btn tiny" type="button" data-select-group="interfaces">Select All</button><button class="btn tiny ghost" type="button" data-clear-group="interfaces">Clear Selection</button></div></div><p class="mini-note">Decky and BCM Remote share saved Manager settings and update with the Manager.</p>
 <div class="component-grid optional-interface-list">
-<label class="component-choice"><input type="checkbox" data-component="bcm-remote"><span><strong>BCM Remote</strong><small>Open the Manager through any combination of Local HTTP, Local HTTPS and Tailscale HTTPS.</small></span><em data-installed="bcm-remote">Not installed</em></label>
+<label class="component-choice"><input type="checkbox" data-component="bcm-remote"><span><strong>BCM Remote</strong><small>Control the PC and transfer files through Local HTTP, Local HTTPS or Tailscale HTTPS.</small></span><em data-installed="bcm-remote">Not installed</em></label>
 <label class="component-choice"><input type="checkbox" data-component="remote-desktop"><span><strong>Remote Desktop Streaming</strong><small>Stream and control the local desktop through BCM Remote. Includes BCM Remote if needed.</small></span><em data-installed="remote-desktop">Not installed</em></label>
 <div class="optional-interface-row"><label class="component-choice"><input type="checkbox" data-component="decky"><span><strong>Decky Loader Plugin</strong><small>View and edit controller shortcuts in Steam Game Mode. Requires Decky Loader.</small></span><em data-installed="decky">Not installed</em></label></div>
 </div></div>
 <div class="panel"><div id="componentSelectionNote" class="notice">No optional components selected.</div><div class="controls"><button class="btn" id="installPreview">Preview selected components</button><button class="btn primary" id="installNow" disabled>Install selected components</button><button class="btn" id="installAll">Install All</button></div><p class="mini-note">The installation opens in Konsole. Unselected components are unchanged.</p><pre id="installLog" hidden></pre></div>
 <div class="panel"><h3>Uninstall selected components</h3><p class="mini-note">Select components above and choose Uninstall. Other components and saved mappings remain. Mappings for removed features are inactive until reinstallation. To remove everything, use Cleanup &amp; Restore below.</p><div class="controls"><button class="btn" id="selectedUninstallPreview" disabled>Preview selected removal</button><button class="btn warning" id="selectedUninstallNow" disabled>Uninstall selected components</button></div><pre id="selectedUninstallLog" hidden></pre></div>
-<div class="panel" id="resetPanel" style="border-color:#785354"><h3>Cleanup &amp; Restore</h3>
+<div class="panel" id="resetPanel"><h3>Cleanup &amp; Restore</h3>
 <p><strong>Reset Components</strong> removes managed components and settings but keeps the KDE application.</p>
 <p><strong>Uninstall Manager</strong> removes installed components and keeps settings and certificates for reinstallation. <strong>Complete Cleanup</strong> also removes saved profiles, pairing records, certificates and copied custom actions.</p>
 <div class="controls"><button id="resetPreview" class="btn">Preview Component Reset</button><button id="uninstallPreview" class="btn">Uninstall Manager…</button><button id="completeCleanupPreview" class="btn warning">Complete Cleanup…</button><label class="check"><input id="removeDependencies" type="checkbox" checked> Remove Manager-installed dependencies with Complete Cleanup</label></div>
@@ -220,15 +449,16 @@
 </div></section>
 <section class="view" id="bcm-remote">
 <h2>BCM Remote</h2>
+<p class="lead">Pair another device to use your PC’s actions, send files or stream its desktop. You can enable multiple connection methods at once.</p>
 <div class="panel" id="remotePanel">
-<div class="header-bar"><h3>Connection Status</h3><div class="toolbar"><button class="btn tiny" type="button" data-doc="remote" data-doc-jump="diagnostics">BCM Remote guide</button></div></div>
+<div class="header-bar"><h3>Connection Status</h3></div>
 <p class="mini-note" id="remoteConnectionState" role="status"></p>
 <div class="notice" id="remoteInstallNotice" hidden>Install BCM Remote under Optional interfaces.</div>
 <div class="remote-connections" id="remoteConnections">
  <article class="remote-connection" data-remote-connection="http">
   <div class="topline"><h4>Local HTTP</h4><span class="chip" data-connection-state>Checking</span></div>
   <code class="filename" data-connection-address hidden></code><p class="mini-note" data-connection-detail hidden></p>
-  <p class="mini-note">Unencrypted. Use a trusted local network. Browser camera access and some features require HTTPS.</p>
+  <p class="mini-note">Connect over trusted Wi-Fi without certificate setup. Traffic is unencrypted and some browser features require HTTPS.</p>
   <label class="field">Local network<select id="remoteNetwork"></select></label>
   <div class="controls"><button class="btn tiny primary" data-connection-action="connection-http">Enable</button><button class="btn tiny" data-connection-action="disable-http">Disable</button></div>
  </article>
@@ -292,12 +522,17 @@
 </div>
 <div class="controls"><button class="btn primary" id="remoteDesktopSetup">Configure and pair</button><button class="btn" id="remoteDesktopRestart">Recheck services</button><button class="btn warning" id="remoteDesktopStop">Stop streaming services</button></div>
 </div></details>
-<details class="remote-section" id="remotePairDevice"><summary>Pair a device</summary><div class="remote-section-content">
+<details class="remote-section" id="remotePairDevice"><summary>Pair Device</summary><div class="remote-section-content">
 <label class="field">Connection<select id="remotePairConnection"></select></label>
-<div class="controls"><label><input id="remoteControl" type="checkbox"> Run PC actions</label>
-<label><input id="remoteClipboard" type="checkbox"> Transfer clipboard text</label>
-<label><input id="remoteCustom" type="checkbox"> Run registered custom actions</label>
-<label id="remoteStreamingScope" hidden><input id="remoteStreaming" type="checkbox"> View and control the desktop</label></div>
+<p class="mini-note">All available permissions start selected for full remote control. Uncheck any features you do not want this device to use. The device gains access after it completes pairing.</p>
+<div class="permission-grid">
+ <label><input id="remoteConfiguration" type="checkbox" checked><span><strong>Shared settings</strong><small>View and edit mappings, profiles, aliases and favorites.</small></span></label>
+ <label><input id="remoteControl" type="checkbox" checked><span><strong>PC actions</strong><small>Run actions such as changing volume or switching modes.</small></span></label>
+ <label id="remoteClipboardScope"><input id="remoteClipboard" type="checkbox" checked><span><strong>Clipboard</strong><small>Read or send text and type it on the PC.</small></span></label>
+ <label><input id="remoteCustom" type="checkbox" checked><span><strong>Custom actions</strong><small>Run registered scripts when PC actions are also allowed.</small></span></label>
+ <label id="remoteStreamingScope" hidden><input id="remoteStreaming" type="checkbox" checked><span><strong>Desktop streaming</strong><small>See, hear and control the PC’s desktop.</small></span></label>
+ <label id="remoteFileScope" hidden><input id="remoteFiles" type="checkbox" checked><span><strong>File Transfer</strong><small>Save files directly to your PC and receive files it sends to this device.</small></span></label>
+</div>
 <div class="controls"><button class="btn" id="remoteInvite">Create pairing QR and code</button></div>
 <p class="mini-note" id="remoteStatus" role="status"></p><canvas id="remoteQr" hidden aria-label="One-time pairing QR code"></canvas>
 <div id="remoteInviteField" hidden>
@@ -305,19 +540,26 @@
 <button class="btn tiny" type="button" id="remoteCopyLink" disabled>Copy link</button>
 <label class="field">Pairing code<input id="remoteCode" readonly spellcheck="false" autocomplete="off"></label>
 </div>
-<div id="remoteDevices" class="controls"></div>
 </div></details>
+<section class="remote-section remote-device-panel">
+ <div class="topline"><h3>Paired devices</h3><button class="btn tiny" id="openFileTransfer" hidden>File Transfer</button></div>
+ <div id="remoteDevices"></div>
+</section>
 </div>
+<template id="lanWakePosition"></template>
 <div class="panel" id="lanWakePanel">
  <div class="header-bar"><h3>Wake-on-LAN (Ethernet)</h3><button class="btn tiny" type="button" id="lanWakeRefresh">Refresh Adapters</button></div>
- <p class="mini-note">View your wired Ethernet MAC address and enable Magic Packet wake. Use a dedicated Wake-on-LAN app or your router to wake this PC, then control it with BCM Remote once online.</p>
+ <p class="mini-note">Let your router or a Wake-on-LAN app wake this PC over wired Ethernet. Copy the network adapter’s MAC address to identify the PC in that app.</p>
  <div id="lanWakeDiagnostics" role="status"></div>
  <div id="lanWakeAdapters" class="wake-devices" aria-live="polite"></div>
  <p class="mini-note" id="lanWakeMessage" role="status" hidden></p>
 </div>
 </section>
-<section class="view" id="screens"><h2>Display profiles</h2><p class="lead">Create up to 10 display profiles, detect outputs and preview layouts before applying them.</p>
-<div class="panel"><div class="toolbar"><label>Profile <select id="screenSelect" class="select-inline"></select></label><button class="btn" id="screenNew">New profile</button><button class="btn" id="screenCapture">Capture current layout</button><button class="btn warning" id="screenRemove">Delete profile</button></div><div class="field compact"><label>Profile description</label><input id="screenDescription" placeholder="Describe this layout"><small id="screenAlias" class="mini-note">Profile aliases can be reviewed and edited under Action aliases.</small></div><div class="display-detail" id="screenAudioPanel" style="margin-top:12px"><div class="topline"><strong>Audio output (applied with layout)</strong><span class="chip" id="screenAudioStatusChip">Automatic</span></div><div class="grid2" style="margin-top:10px"><div class="field"><label for="screenAudioMode">Audio behavior</label><select id="screenAudioMode"><option value="auto">Automatic (captured output, fallback to display HDMI/DP)</option><option value="display">Follow enabled display audio (HDMI / DisplayPort)</option><option value="device">Selected audio device only</option><option value="keep">Keep current audio (do not switch)</option></select></div><div class="field"><label for="screenAudioDevice">Target audio output</label><select id="screenAudioDevice"><option value="">Auto-detect display HDMI/DP audio</option></select></div></div><div class="controls" style="margin:10px 0 6px"><button class="btn tiny" type="button" id="screenAudioCapture">Capture current audio</button><button class="btn tiny" type="button" id="screenAudioRefresh">Refresh audio outputs</button><button class="btn tiny" type="button" id="screenAudioTest">Test audio switch</button><label class="mini-note"><input type="checkbox" id="screenAudioMoveStreams" checked> Move active audio streams</label></div><div class="mini-note" id="screenAudioSummary">Automatic mode uses resilient hardware &amp; EDID matching when Linux renumbers sinks or card profiles. Also available via SSH: <code>display-profiles capture &lt;name&gt;</code>.</div></div><div id="screenOutputs"></div><div class="layout-preview"><div class="topline"><strong>Layout preview</strong><span class="mini-note">Live preview · does not modify displays</span></div><svg id="displayLayoutSvg" viewBox="0 0 740 300" role="group" aria-label="Arrange displays"></svg><label class="check"><input id="screenSnap" type="checkbox" checked> Snap to edges</label><div id="displayLayoutDetails" class="mini-note"></div></div><div class="controls"><label class="field">Available display <select id="screenOutputChoice" class="select-inline"><option value="">Detect displays first</option></select></label><button class="btn" id="screenAddOutput">Add selected display</button><button class="btn" id="screenArrangeH">Arrange side by side</button><button class="btn" id="screenArrangeV">Stack vertically</button><button class="btn primary" id="screenSave">Save profiles</button><button class="btn" id="screenExport">Export all profiles</button><button class="btn" id="screenImport">Import profiles</button><button class="btn" id="screenPreview">Preview commands</button><button class="btn warning" id="screenApply">Apply this layout</button></div><pre id="screenLog" hidden></pre></div>
+<section class="view" id="screens"><h2>Displays</h2><p class="lead">Create up to 10 display profiles, detect outputs and preview layouts before applying them.</p>
+<div class="panel display-editor"><div class="toolbar profile-toolbar">
+ <label for="screenSelect">Display profile <select id="screenSelect"></select></label>
+ <div class="controls"><button class="btn" id="screenNew">New Profile</button><button class="btn" id="screenCapture">Capture current layout</button><button class="btn warning" id="screenRemove">Delete profile</button></div>
+</div><div class="field compact"><label>Profile description</label><input id="screenDescription" placeholder="Describe this layout"><small id="screenAlias" class="mini-note">Profile aliases can be reviewed and edited under Action aliases.</small></div><div class="display-detail" id="screenAudioPanel" style="margin-top:12px"><div class="topline"><strong>Audio output (applied with layout)</strong><span class="chip" id="screenAudioStatusChip">Automatic</span></div><div class="grid2" style="margin-top:10px"><div class="field"><label for="screenAudioMode">Audio behavior</label><select id="screenAudioMode"><option value="auto">Automatic (captured output, fallback to display HDMI/DP)</option><option value="display">Follow enabled display audio (HDMI / DisplayPort)</option><option value="device">Selected audio device only</option><option value="keep">Keep current audio (do not switch)</option></select></div><div class="field"><label for="screenAudioDevice">Target audio output</label><select id="screenAudioDevice"><option value="">Auto-detect display HDMI/DP audio</option></select></div></div><div class="controls" style="margin:10px 0 6px"><button class="btn tiny" type="button" id="screenAudioCapture">Capture current audio</button><button class="btn tiny" type="button" id="screenAudioRefresh">Refresh audio outputs</button><button class="btn tiny" type="button" id="screenAudioTest">Test audio switch</button><label class="mini-note"><input type="checkbox" id="screenAudioMoveStreams" checked> Move active audio streams</label></div><div class="mini-note" id="screenAudioSummary">Automatic mode uses resilient hardware &amp; EDID matching when Linux renumbers sinks or card profiles. Also available via SSH: <code>display-profiles capture &lt;name&gt;</code>.</div></div><div id="screenOutputs"></div><div class="layout-preview"><div class="topline"><strong>Layout preview</strong><span class="mini-note">Live preview · does not modify displays</span></div><svg id="displayLayoutSvg" viewBox="0 0 740 300" role="group" aria-label="Arrange displays"></svg><label class="check"><input id="screenSnap" type="checkbox" checked> Snap to edges</label><div id="displayLayoutDetails" class="mini-note"></div></div><div class="controls"><label class="field">Available display <select id="screenOutputChoice" class="select-inline"><option value="">Detect displays first</option></select></label><button class="btn" id="screenAddOutput">Add selected display</button><button class="btn" id="screenArrangeH">Arrange side by side</button><button class="btn" id="screenArrangeV">Stack vertically</button><button class="btn primary" id="screenSave">Save profiles</button><button class="btn" id="screenExport">Export all profiles</button><button class="btn" id="screenImport">Import profiles</button><button class="btn" id="screenPreview">Preview commands</button><button class="btn warning" id="screenApply">Apply this layout</button></div><pre id="screenLog" hidden></pre></div>
 <div class="panel"><h3>Connected displays</h3><div id="displayDiscovery" class="mini-note">Detection runs automatically in KDE Plasma.</div><div class="controls"><button class="btn" id="screenStatus">Refresh detected displays</button></div><p class="mini-note">Connected displays and supported resolution/refresh-rate options are read from KDE Plasma automatically. Start this manager from KDE Plasma to configure outputs.</p><pre id="screenStatusLog" hidden></pre></div></section>
 <section class="view" id="controllers"><h2>Controllers</h2>
 <details class="controller-card wake-panel" id="controllerWake">
@@ -326,7 +568,7 @@
  <div class="controls"><label><input id="wakeGameMode" type="checkbox" disabled> Wake on Controller</label></div>
  <p class="mini-note" id="wakeGameModeStatus">Checking prerequisites…</p>
   <div class="wake-toolbar">
-   <p class="mini-note">Wake-on-Controller availability depends on your controller, Bluetooth/USB adapter, system firmware and supported sleep states. Enabling this option does not guarantee that your PC can wake from suspend.</p>
+   <p class="mini-note">Your hardware decides whether a controller can wake the sleeping PC. On resume, an approved controller that reconnects within six seconds can switch to Game Mode even if another device woke the PC.</p>
    <button class="btn tiny" type="button" id="wakeRefresh">Refresh Devices</button>
   </div>
   <p class="mini-note" id="wakeSleep"></p>
@@ -348,13 +590,13 @@
 </details>
 <p class="lead" id="controllerMappingHelp">Install Controllers under Install &amp; updates to configure shortcut mappings.</p>
 <div id="controllerMappings" hidden>
-<div class="panel"><div class="toolbar"><label>Controller <select id="controllerSelect" class="select-inline"><option value="steam">Steam Controller</option><option value="dualsense">DualSense</option><option value="dualshock4">DualShock 4</option><option value="xbox">Xbox</option></select></label><label>Preferred Controller <select id="controllerPreferred" class="select-inline"><option value="steam">Steam Controller</option><option value="dualsense">DualSense</option><option value="dualshock4">DualShock 4</option><option value="xbox">Xbox</option></select></label><span id="controllerInstallStatus" class="chip"></span></div><p class="mini-note">Expand a mapping to edit it. Select Sync to apply equivalent mappings to other controllers.</p><div id="controllerRows" class="controller-mappings"></div><div id="controllerOverlapNote" role="status" hidden></div><div class="controls"><button class="btn" id="controllerAdd">Add mapping</button><button class="btn primary" id="controllerSave">Save controller mappings</button><button class="btn" id="controllerExport">Export all controllers</button><button class="btn" id="controllerImport">Import controllers</button><button class="btn warning" id="controllerRestoreDefaults">Restore default controller mappings</button><label class="mini-note"><input type="checkbox" id="controllerSync" checked> Synchronize mappings across controllers</label></div><p class="mini-note">Assign aliases from <strong>Action aliases</strong>. Import scripts under <strong>Custom actions</strong>.</p><hr class="muted-sep"><h4>Safe controller input test</h4><div class="controls"><label>Seconds <input id="testSeconds" type="number" min="10" max="120" value="30" style="width:80px"></label><button class="btn" id="controllerTest">Open dry-run reader</button></div><p class="mini-note">The test only reports detected combinations. It does not run restart, power or other mapped actions.</p></div>
+<div class="panel"><div class="toolbar"><label>Controller <select id="controllerSelect" class="select-inline"><option value="steam">Steam Controller</option><option value="dualsense">DualSense</option><option value="dualshock4">DualShock 4</option><option value="xbox">Xbox</option></select></label><label>Preferred Controller <select id="controllerPreferred" class="select-inline"><option value="steam">Steam Controller</option><option value="dualsense">DualSense</option><option value="dualshock4">DualShock 4</option><option value="xbox">Xbox</option></select></label><span id="controllerInstallStatus" class="chip"></span></div><p class="mini-note">Open a mapping to edit its buttons, hold time and cooldown. Use Synchronize to copy equivalent mappings to the other controller types.</p><div id="controllerRows" class="controller-mappings"></div><div id="controllerOverlapNote" role="status" hidden></div><div class="controls"><button class="btn" id="controllerAdd">Add mapping</button><button class="btn primary" id="controllerSave">Save controller mappings</button><button class="btn" id="controllerExport">Export all controllers</button><button class="btn" id="controllerImport">Import controllers</button><button class="btn warning" id="controllerRestoreDefaults">Restore default controller mappings</button><label class="mini-note"><input type="checkbox" id="controllerSync" checked> Synchronize mappings across controllers</label></div><p class="mini-note">Assign aliases from <strong>Action aliases</strong>. Import scripts under <strong>Custom actions</strong>.</p><hr class="muted-sep"><h4>Safe controller input test</h4><div class="controls"><label>Seconds <input id="testSeconds" type="number" min="10" max="120" value="30" style="width:80px"></label><button class="btn" id="controllerTest">Open dry-run reader</button></div><p class="mini-note">The test only reports detected combinations. It does not run restart, power or other mapped actions.</p></div>
 <div class="panel controller-reference-panel"><div class="topline"><h3 id="controllerPreviewTitle">Saved controller mappings</h3><button class="btn" id="controllerPdfPreview">Download PDF</button></div><p class="mini-note">Preview of saved, enabled mappings only. Save changes to update this preview and its PDF.</p><div id="controllerSinglePreview" class="reference-view" aria-live="polite"><p class="mini-note">Loading saved mappings…</p></div></div>
 </div>
 </section>
-<section class="view" id="keyboard"><h2>Keyboard shortcuts</h2><p class="lead">Assign keyboard combinations to registered action aliases.</p>
-<div class="panel"><div id="keyboardRows"></div><div class="controls"><button class="btn" id="keyboardAdd">Add shortcut</button><button class="btn primary" id="keyboardSave">Save keyboard shortcuts</button><button class="btn" id="keyboardPdf">Download keyboard PDF</button><button class="btn" id="keyboardExport">Export keyboard</button><button class="btn" id="keyboardImport">Import keyboard</button><button class="btn warning" id="keyboardRestoreDefaults">Restore default keyboard shortcuts</button></div><div class="notice">For safety, each shortcut requires at least two modifiers (Ctrl, Alt or Shift). Conflicts with your personal KDE shortcuts are checked when their configuration file is accessible.</div><div id="keyboardConflict"></div></div></section>
-<section class="view" id="custom"><h2>Custom actions</h2><p class="lead">Import a trusted script, then assign it to controller, keyboard or SSH shortcuts.</p>
+<section class="view" id="keyboard"><h2>Keyboard shortcuts</h2><p class="lead">Choose key combinations to run your registered actions from the desktop.</p>
+<div class="panel"><div id="keyboardRows" class="shortcut-grid"></div><div class="controls"><button class="btn" id="keyboardAdd">Add shortcut</button><button class="btn primary" id="keyboardSave">Save keyboard shortcuts</button><button class="btn" id="keyboardPdf">Download keyboard PDF</button><button class="btn" id="keyboardExport">Export keyboard</button><button class="btn" id="keyboardImport">Import keyboard</button><button class="btn warning" id="keyboardRestoreDefaults">Restore default keyboard shortcuts</button></div><div class="notice">For safety, each shortcut requires at least two modifiers (Ctrl, Alt or Shift). Conflicts with your personal KDE shortcuts are checked when their configuration file is accessible.</div><div id="keyboardConflict"></div></div></section>
+<section class="view" id="custom"><h2>Custom actions</h2><p class="lead">Add your own scripts and run them through shortcuts or BCM Remote. Import scripts you trust.</p>
 <div class="panel"><h3>Import a script from your computer</h3>
 <div class="controls"><button class="btn" type="button" id="browseCustomScript">Choose script file…</button><span id="customImportFileLabel" class="mini-note">No file selected</span><input type="file" id="customImportFile" hidden></div>
 <div class="grid2"><div class="field"><label for="customImportSlug">Action name</label><input id="customImportSlug" placeholder="e.g. system-task" spellcheck="false"></div><div class="field"><label for="customImportCategory">Category</label><div class="category-picker" data-category-picker><input type="hidden" id="customImportCategory" value="custom"><button class="category-current" type="button" aria-haspopup="listbox" aria-expanded="false">Custom <span aria-hidden="true">▾</span></button><div class="category-options" role="listbox" aria-label="Action category" hidden><button type="button" role="option" data-category-value="custom" aria-selected="true">Custom</button><button type="button" role="option" data-category-value="audio" aria-selected="false">Audio</button><button type="button" role="option" data-category-value="clipboard" aria-selected="false">Clipboard</button><button type="button" role="option" data-category-value="displays" aria-selected="false">Displays</button><button type="button" role="option" data-category-value="power" aria-selected="false">Power</button><button type="button" role="option" data-category-value="session" aria-selected="false">Session</button><button type="button" role="option" data-category-value="steam" aria-selected="false">Steam</button><button type="button" role="option" data-category-value="system" aria-selected="false">System</button></div></div><label for="customImportArgs">Arguments (optional)</label><input id="customImportArgs" placeholder="e.g. toggle" spellcheck="false"></div></div>
@@ -367,25 +609,78 @@
 <p class="mini-note">Aliases are checked against registered actions and installed executable names (case-insensitive). Actions appear in keyboard and controller menus only when they have an assigned alias.</p></div>
 <div class="panel"><h3>Register an imported executable</h3><div class="grid2"><div class="field"><label for="customActionSlug">Action name</label><input id="customActionSlug" placeholder="e.g. launch-browser"></div><div class="field"><label for="customActionScript">Executable filename in the actions directory</label><input id="customActionScript" placeholder="e.g. browser-toggle.sh"></div></div><div class="field"><label for="customActionCategory">Category</label><div class="category-picker" data-category-picker><input type="hidden" id="customActionCategory" value="custom"><button class="category-current" type="button" aria-haspopup="listbox" aria-expanded="false">Custom <span aria-hidden="true">▾</span></button><div class="category-options" role="listbox" aria-label="Action category" hidden><button type="button" role="option" data-category-value="custom" aria-selected="true">Custom</button><button type="button" role="option" data-category-value="audio" aria-selected="false">Audio</button><button type="button" role="option" data-category-value="clipboard" aria-selected="false">Clipboard</button><button type="button" role="option" data-category-value="displays" aria-selected="false">Displays</button><button type="button" role="option" data-category-value="power" aria-selected="false">Power</button><button type="button" role="option" data-category-value="session" aria-selected="false">Session</button><button type="button" role="option" data-category-value="steam" aria-selected="false">Steam</button><button type="button" role="option" data-category-value="system" aria-selected="false">System</button></div></div><label for="customActionArgs">Arguments (optional)</label><input id="customActionArgs" placeholder="e.g. --profile gaming"></div><div class="controls"><button class="btn" id="registerCustom">Register existing script</button></div><p class="mini-note">Existing scripts must be executable files directly inside the dedicated actions directory. Symlinks are not accepted.</p></div>
 <div class="panel"><h3>Registered actions</h3><div id="customActionsList" class="mini-note">No custom actions.</div><p class="mini-note">Removing an action also deletes its managed script when no other registered variant uses that file. Actions assigned to shortcuts must be unassigned first.</p></div>
-<div class="panel"><h3>Run a custom action remotely</h3><p>Registered action variants appear under <strong>SSH Commands</strong>, with their exact commands and arguments.</p><button class="btn" data-goto="ssh">Open SSH commands</button></div></section>
-<section class="view" id="aliases"><h2>Action aliases</h2><p class="lead">Assign short names to available actions for controllers, keyboard and SSH.</p>
+<div class="panel"><h3>Run a custom action remotely</h3><p>Registered action variants appear under <strong>Action Aliases &amp; SSH</strong>, with their exact commands and arguments.</p><button class="btn" data-goto="aliases">Open Action Aliases &amp; SSH</button></div></section>
+<section class="view" id="aliases"><h2>Action Aliases &amp; SSH</h2><p class="lead">Give an action a short name so it is easier to find and run from your shortcuts and remote devices.</p>
 <div class="panel"><div class="topline"><h3>Available actions</h3><button class="btn" id="aliasRefresh">Refresh actions</button></div>
 <p class="mini-note">Use unique names with letters and numbers. Clear a name to disable its alias.</p><div id="aliasActionRows"></div>
 <div class="controls"><button class="btn" id="aliasAddDefaults">Add suggested aliases</button><button class="btn primary" id="aliasSave">Save aliases</button><button class="btn warning" id="aliasRestoreDefaults">Restore default aliases</button></div></div>
-<div class="panel"><h3>Usage</h3><p>Run an alias such as <code>AudioCycle</code> through SSH, or copy its full command under <strong>SSH Commands</strong>. See the iPhone and Android guides for setup.</p></div></section>
-<section class="view" id="ssh"><h2>SSH commands</h2><p class="lead">Run configured action aliases over SSH. Manage alias names and conflicts in Action aliases.</p>
-<div class="panel"><div class="controls"><button class="btn primary" id="refreshSsh">Refresh commands</button><button class="btn" id="sshPdf">Download SSH PDF</button></div><div class="notice">Run a saved alias (for example <code>AudioCycle</code>) from your SSH app. Use <strong>Copy command</strong> for the full command. On iPhone/iPad, add <strong>Run Script over SSH</strong>, enter <code>ClipboardSend</code>, set <strong>Input</strong> to <strong>Clipboard</strong>, and <strong>Pass Input</strong> to <strong>stdin</strong>. See the short iPhone/Android guides under Diagnostics &amp; docs.</div><div id="sshCatalog" class="reference-view"><p class="mini-note">Loading the command catalog…</p></div></div></section>
-<section class="view" id="reference"><h2>Shortcut reference</h2><p class="lead">Choose the saved shortcut sections to include in one PDF.</p><div class="panel"><h3>Choose sections for export</h3><div id="referenceSelection" class="check-row" role="group" aria-label="Sections to export"></div><div class="controls"><button class="btn" id="selectAllReference">Select all</button><button class="btn" id="clearReference">Clear selection</button><button class="btn" id="refreshReference">Refresh current mappings</button><button class="btn primary" id="downloadReferencePdf" disabled>Download selected PDF</button></div><div id="referencePreview" class="reference-view"><p class="mini-note">Select at least one section above.</p></div><p class="mini-note">Only enabled, saved shortcuts appear. The PDF contains the saved shortcuts and their controller button symbols. Unsaved edits do not appear.</p></div></section>
-<section class="view" id="steam"><h2>Actions Test</h2><p class="lead">Select an available action to preview or run it.</p><div class="panel"><h3>Test an operation</h3>
+<div class="panel"><h3>Run actions over SSH</h3>
+<p>Connect to this PC as your desktop user from a terminal or an SSH app. Paste the copied command into the remote command field. A saved alias works by name when BCM’s bin directory is on the remote shell’s PATH. You can also copy a full command for actions without an alias.</p>
+<p id="sshStatus" class="mini-note"></p><button class="btn" id="sshPdf">Download SSH PDF</button>
+<details id="sshAdditional" class="command-section" hidden><summary>Additional commands</summary><div id="sshCatalog" class="command-body"></div></details>
+</div></section>
+<section class="view" id="reference"><h2>Shortcut reference</h2><p class="lead">Choose which saved shortcuts to preview and include in a single PDF.</p><div class="panel"><h3>Choose sections for export</h3><div id="referenceSelection" class="check-row" role="group" aria-label="Sections to export"></div><div class="controls"><button class="btn" id="selectAllReference">Select all</button><button class="btn" id="clearReference">Clear selection</button><button class="btn" id="refreshReference">Refresh current mappings</button><button class="btn primary" id="downloadReferencePdf" disabled>Download selected PDF</button></div><div id="referencePreview" class="reference-view reference-grid"><p class="mini-note">Select at least one section above.</p></div><p class="mini-note">Only enabled, saved shortcuts appear. The PDF contains the saved shortcuts and their controller button symbols. Unsaved edits do not appear.</p></div></section>
+<section class="view" id="steam"><h2>Actions Test</h2><p class="lead">Preview or run a registered PC action.</p><div class="panel"><h3>Test an operation</h3>
 <div class="grid2"><div class="field"><label for="actionTestCategory">Category</label><select id="actionTestCategory"></select></div><div class="field"><label for="actionTestOperation">Action</label><select id="actionTestOperation"></select></div></div>
 <div id="actionTestDescription" class="notice">Loading available actions…</div>
-<div class="field" id="actionTestTextArea" hidden><label for="actionTestText">Clipboard test text (not saved)</label><textarea id="actionTestText" rows="3" placeholder="Type text to send to the focused field on this PC"></textarea><small>This field is for a local test. On a phone, pass the clipboard using your SSH app as explained in SSH Commands.</small></div>
 <div class="controls"><button class="btn" id="actionTestRefresh">Refresh actions</button><button class="btn" id="actionTestFavorite" aria-pressed="false" disabled>Add favorite</button><button class="btn primary" id="actionTestPreview">Preview selected action</button><button class="btn warning" id="actionTestExecute">Execute selected action</button></div>
-<hr class="muted-sep"><h3>Test a complete command</h3><p class="mini-note">Paste an alias or registered command to preview and run it. Arbitrary shell commands are not accepted.</p>
+</div><div class="panel"><h3>Test a complete command</h3><p class="mini-note">Paste an alias or registered command to preview and run it. Arbitrary shell commands are not accepted.</p>
 <div class="field"><label for="actionTestCommand">Command</label><input id="actionTestCommand" spellcheck="false" autocomplete="off" placeholder="~/.local/share/bazzite-companion-manager/bin/audio-control volume-up"></div>
-<div class="controls"><button class="btn primary" id="actionTestCommandPreview">Preview command</button><button class="btn warning" id="actionTestCommandExecute">Execute command</button></div><p class="mini-note">Ordinary actions run immediately. Only Display Manager restart, power-off and reboot ask for confirmation in the browser. Preview never runs a command.</p><pre id="actionTestLog" hidden></pre></div></section>
-<section class="view" id="diagnostics"><h2>Diagnostics &amp; documentation</h2><p class="lead">Review the dependencies, systemd services and installed scripts. Run safe checks without changing your system.</p><div class="panel"><h3>Diagnostics</h3><div class="controls"><button class="btn primary" id="runDiagnostic">Run checks</button><button class="btn" id="refreshDiagnosticState">Refresh services</button></div><pre id="diagnosticLog" hidden></pre></div>
-<div class="panel"><h3>Guides</h3><div class="controls"><button class="btn" data-doc="start">Installation quick start</button><button class="btn" data-doc="iphone">iPhone SSH guide</button><button class="btn" data-doc="android">Android SSH guide</button><button class="btn" data-doc="controllers">Controller guide</button><button class="btn" data-doc="remote">BCM Remote guide</button></div><pre id="docLog" hidden></pre></div><div class="panel"><h3>Safety</h3><p>The KDE interface is local to this PC. Use Local HTTP on trusted networks. Install or update from trusted release ZIPs.</p></div></section>
+<div class="controls"><button class="btn primary" id="actionTestCommandPreview">Preview command</button><button class="btn warning" id="actionTestCommandExecute">Execute command</button></div><p class="mini-note">Ordinary actions run immediately. Only Display Manager restart, power-off and reboot ask for confirmation in the browser. Preview never runs a command.</p><pre id="actionTestLog" hidden></pre></div>
+</section>
+<section class="view" id="clipboard">
+ <h2>File Transfer</h2>
+ <p class="lead">Exchange files with paired devices.</p>
+ <div class="transfer-module" id="managerFiles">
+  <p class="mini-note" id="transferAvailability">Checking File Transfer…</p>
+  <div class="panel"><h4>Receive Files</h4><p>Files from authorized devices are saved here even when this window is closed.</p>
+    <p class="filename" id="transferFolder"></p><p class="error" id="transferFolderWarning" role="status" hidden></p>
+    <div class="controls"><button class="btn" id="transferDirectory">Choose Folder</button><button class="btn" id="transferOpen">Open Folder</button></div>
+  </div>
+  <div class="panel"><h4>Send Files</h4><p>Choose the files and a paired device. Your originals stay in place.</p>
+    <label class="field">Recipient<select id="transferRecipient"></select></label>
+    <div class="controls"><button class="btn" id="transferChoose">Choose Files</button><button class="btn primary" id="transferSend" disabled>Send Files</button></div>
+    <div class="transfer-list" id="transferSelection"></div><p class="mini-note" id="transferStatus" role="status"></p>
+  </div>
+  <div class="panel"><h4>Active and pending files</h4><div class="transfer-list" id="transferPending"></div></div>
+  <div class="panel"><div class="topline"><h4>Transfer Activity</h4><button class="btn tiny" data-clear-activity>Clear Activity</button></div>
+    <div class="transfer-list" id="transferActivity"></div>
+  </div>
+</div></section>
+<section class="view" id="manager-settings">
+ <h2>Manager Settings</h2><p class="lead">Set local display preferences, manage BCM services and control temporary file storage.</p>
+ <div class="panel"><h3>Appearance and window</h3>
+  <label class="field" for="managerTheme">Theme<select id="managerTheme"><option value="system">System Default</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+  <div class="controls"><label><input id="startMaximized" type="checkbox" checked> Start maximized</label></div>
+  <button class="btn" id="resetAppearance">Reset Appearance</button>
+ </div>
+ <div class="panel" data-module-panel="fileTransfer" hidden><h3>Temporary file storage</h3>
+  <label class="field" for="transferRetention">Keep new file offers<select id="transferRetention">
+   <option value="3600">1 hour</option><option value="86400">24 hours</option><option value="259200">3 days</option>
+   <option value="604800" selected>7 days</option><option value="2592000">30 days</option>
+  </select></label>
+  <p class="mini-note">Applies to temporary copies of newly sent files. Existing offers keep their expiry. Your originals and saved files stay in place.</p>
+  <p id="transferDiskUsage" class="mini-note"></p><button class="btn warning" id="clearStaged">Clear Temporary Files</button>
+ </div>
+ <div class="panel service-settings"><h3>BCM services</h3>
+  <p class="mini-note">Disable an installed service to stop it now and keep it off after reboot. BCM keeps its settings.</p>
+  <div class="service-settings-list" id="serviceSettings" aria-live="polite"></div>
+ </div>
+ <template id="lanWakeFallback"></template>
+</section>
+<section class="view" id="guides">
+ <h2>Guides</h2><div class="guide-layout">
+  <aside class="panel guide-index" aria-label="Guide index">
+   <label class="field" for="guideSearch">Search guides<input id="guideSearch" type="search" placeholder="Find a topic or command"></label>
+   <ul id="guideTopics"></ul>
+  </aside>
+  <article class="panel guide-body" id="guideContent" tabindex="-1">Loading the built-in guide…</article>
+ </div>
+</section>
+<section class="view" id="diagnostics"><h2>Diagnostics</h2><p class="lead">Review dependencies, services and installed scripts.</p>
+ <div class="panel"><h3>Diagnostics</h3><div class="controls"><button class="btn primary" id="runDiagnostic">Run checks</button><button class="btn" id="refreshDiagnosticState">Refresh services</button></div><pre id="diagnosticLog" hidden></pre></div>
+ <div class="panel"><h3>Safety</h3><p>The KDE interface is local to this PC. Use Local HTTP on trusted networks. Install or update from trusted release ZIPs.</p></div>
+</section>
 </main></div><div class="toast" id="toast"></div>
 <script>
 __DISPLAY_LAYOUT__
@@ -449,9 +744,23 @@ function updateCategoryChoices(){
   }else trigger.removeAttribute('title');
  });
 }
-const NAV_GATES={screens:'displays',keyboard:'keyboard',ssh:'ssh'};
+const NAV_GATES={screens:'displays',keyboard:'keyboard',controllers:'controllers','bcm-remote':'bcm-remote',
+ clipboard:'fileTransfer',aliases:'actions',steam:'testActions',reference:'reference'};
 function updateNavigation(state){
- installedModules={...(state.components||{}),controllers:Boolean(state.installed?.controllers)};
+ const components=state.components||{};
+ const controllers=Boolean(state.installed?.controllers);
+ const actionModules=['audio','displays','power','session','steam','system','display-manager'];
+ const testActions=actionModules.some(module=>components[module])||Boolean(state.customActions);
+ const actions=testActions||Boolean(components.clipboard);
+ installedModules={...components,controllers,actions,testActions,
+  fileTransfer:state.fileTransfer===true,reference:controllers||Boolean(components.keyboard||components.ssh&&actions)};
+ document.querySelectorAll('[data-module-panel]').forEach(panel=>{panel.hidden=!installedModules[panel.dataset.modulePanel]});
+ $('remoteClipboardScope').hidden=!installedModules.clipboard;
+ const wakeAnchor=$(installedModules['bcm-remote']?'lanWakePosition':'lanWakeFallback');
+ if(wakeAnchor.nextElementSibling!==$('lanWakePanel'))wakeAnchor.after($('lanWakePanel'));
+ $('sshStatus').textContent=installedModules.ssh?'The SSH control method is installed.':
+  'Install the SSH control method under Install & updates to connect using SSH. Aliases can still be used with other controls.';
+ $('sshPdf').hidden=!installedModules.ssh;
  updateCategoryChoices();
  const mappingsWereHidden=$('controllerMappings').hidden;
  $('controllerMappings').hidden=!installedModules.controllers;
@@ -463,7 +772,13 @@ function updateNavigation(state){
  document.querySelectorAll('[data-goto]').forEach(button=>{
    const gate=NAV_GATES[button.dataset.goto];button.hidden=Boolean(gate&&!installedModules[gate]);
  });
- if(NAV_GATES[currentTab]&&!installedModules[NAV_GATES[currentTab]])tab('overview');
+ const unavailable=Boolean(NAV_GATES[currentTab]&&!installedModules[NAV_GATES[currentTab]]);
+ if(unavailable){
+  if(!tab('overview')){
+   $(currentTab).inert=true;
+   notify('This component is unavailable. Leave this page when you are ready to discard its unsaved changes.',true);
+  }
+ }else if(currentTab)$(currentTab).inert=false;
 }
 
 let installDraftEpoch=0;
@@ -504,21 +819,20 @@ function resetSection(which){
  if(!which)return;
  if(which==='install')resetInstallDraft();
  if(which==='bcm-remote'){
-  clearTimeout(remoteStatusTimer);
   $('remoteConnectionError').hidden=true;
   clearRemoteInvite();
   remoteEdited.clear();
   $('remoteDnsToken').value='';
   $('remoteAgreement').checked=false;
   remoteDnsEdited=false;
-  for(const id of ['remoteControl','remoteClipboard','remoteCustom','remoteStreaming'])$(id).checked=false;
+  resetPairPermissions();
   $('lanWakeMessage').textContent='';
   $('lanWakeMessage').hidden=true;
  }
  if(which==='reference')refSelected.clear();
  if(which==='screens'){curScreen='';$('screenSnap').checked=true;$('displayLayoutSvg').replaceChildren();$('displayLayoutDetails').textContent='';}
  if(which==='steam'){
-  for(const id of ['actionTestCategory','actionTestOperation','actionTestText','actionTestCommand'])$(id).value='';
+  for(const id of ['actionTestCategory','actionTestOperation','actionTestCommand'])$(id).value='';
  }
  if(which==='custom'){
   $(which).querySelectorAll('input:not([type=hidden])').forEach(el=>{el.value='';});
@@ -532,31 +846,33 @@ function resetSection(which){
  $('toast').style.display='none';
  changedSections.delete(which);
 }
-function tab(which){
+function tab(which,guide,anchor){
  if(NAV_GATES[which]&&!installedModules[NAV_GATES[which]]){
   notify('Install the required component from Install & updates first.');return false;
  }
- if(currentTab===which)return true;
+ if(currentTab===which){
+  if(guide&&which==='guides')run(()=>loadGuides(guide,anchor));
+  return true;
+ }
  if(changedSections.has(currentTab)&&!confirm('Leave this section and discard unsaved changes?'))return false;
  resetSection(currentTab);
  currentTab=which;
- if(which==='controllers')watchWakeDevices();else wakeChangeWatch?.abort();
+ $(which).inert=false;
  document.querySelectorAll('.view').forEach(e=>e.classList.toggle('visible',e.id===which));
- document.querySelectorAll('nav button[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===which));
- if(which==='screens')run(loadScreens);
- if(which==='controllers'&&installedModules.controllers){$('controllerSelect').value=preferredController;run(loadController);}
- if(which==='keyboard')run(loadKeyboard);
- if(which==='overview'||which==='install')run(loadState);
- scheduleRemoteStatus();
+ document.querySelectorAll('nav button[data-tab]').forEach(button=>{
+  const active=button.dataset.tab===which;
+  button.classList.toggle('active',active);
+  if(active)button.setAttribute('aria-current','page');
+  else button.removeAttribute('aria-current');
+ });
+ if(which==='controllers'&&installedModules.controllers){$('controllerSelect').value=preferredController;}
  if(which==='bcm-remote'){
   run(async()=>{await loadState();await refreshRemote();await watchRemoteSetup();});
   run(refreshLanWake);
  }
- if(which==='custom')run(loadCustomActions);
- if(which==='reference')run(loadReference);
- if(which==='ssh')run(loadSshCatalog);
- if(which==='aliases')run(loadAliases);
- if(which==='steam')run(loadActionsTest);
+ if(which==='manager-settings'&&!installedModules['bcm-remote'])run(refreshLanWake);
+ if(which==='guides')run(()=>loadGuides(guide,anchor));
+ queueLive(['*']);
  return true;
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>tab(b.dataset.tab));document.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>tab(b.dataset.goto));
@@ -578,13 +894,19 @@ function updatePreferredControllerUI(s){
   controllerPreferenceInitialized=true;
  }
 }
+let lastManagerState;
 async function loadState(){
  const s=await api('/api/state');
+ const signature=JSON.stringify(s);
+ if(signature===lastManagerState)return s;
+ lastManagerState=signature;
  updateNavigation(s);
- updatePreferredControllerUI(s);
+ if(currentTab!=='controllers'||editorIdle('controllers'))updatePreferredControllerUI(s);
  const appInstalled=Boolean(s.application?.installed);
  $('overviewAppStatus').textContent=appInstalled?'Installed':'Not installed';
  $('overviewAppStatus').classList.toggle('success',appInstalled);
+ const componentCount=Object.values(s.components||{}).filter(Boolean).length+Number(Boolean(s.installed?.controllers));
+ $('dashboardComponents').textContent=componentCount===1?'1 component installed':componentCount+' components installed';
  if($('runningVersion'))$('runningVersion').textContent=s.versionLabel||s.version;
  if($('installedAppVersion'))$('installedAppVersion').textContent=s.application?.version||(s.installedCoreVersion?s.installedCoreVersion+' (core only)':'Not installed');
  if($('kdeLauncherState'))$('kdeLauncherState').textContent=appInstalled?'Installed (menu entry registered)':'Not installed';
@@ -597,13 +919,14 @@ async function loadState(){
   $('selfUpdateNow').textContent=s.needsSelfUpdate?`Update Installed Manager to v${s.version} (1-Click)`:`Refresh Installed Manager (v${s.version})`;
  }
  document.querySelectorAll('[data-installed]').forEach(el=>{
-  const found=el.dataset.installed==='controllers'?Boolean(s.installed?.controllers):Boolean(s.components?.[el.dataset.installed]);
-  el.textContent=found?'Installed':'Not installed';
+  const component=el.dataset.installed;
+  const found=component==='controllers'?Boolean(s.installed?.controllers):Boolean(s.components?.[component]);
+  const missing=s.missingDependencies?.[component]||[];
+  el.textContent=found?(missing.length?'Installed · Missing host tools':'Installed'):'Not installed';
+  el.title=missing.join(', ');
   el.classList.toggle('installed',found);
  });
- $('overviewRemoteStatus').textContent=s.interfaces?.['bcm-remote']||'Unknown';
  renderServices(s.services);
- if(currentTab==='overview')await refreshConnectionStatus();
  return s;
 }
 const SERVICE_LABELS={
@@ -695,7 +1018,7 @@ let remoteProvisionTimer;
 let remoteConnection;
 let remoteDesktopOperation='',remoteDesktopError='';
 let remoteConnectionBusy='';
-let remoteStatusTimer,remoteStatusGeneration=0;
+let remoteStatusGeneration=0;
 const connectionLabels={http:'Local HTTP',https:'Local HTTPS',tailscale:'Tailscale HTTPS'};
 async function refreshConnectionStatus(){
  if(remoteConnectionBusy||!['overview','bcm-remote'].includes(currentTab))return;
@@ -766,17 +1089,6 @@ function renderConnections(){
  $('remoteInvite').disabled=!picker.options.length||remoteInviteBusy;
  picker.disabled=!picker.options.length||remoteInviteBusy;
 }
-function scheduleRemoteStatus(){
- clearTimeout(remoteStatusTimer);
- if(!['overview','bcm-remote','steam'].includes(currentTab)||document.hidden)return;
- remoteStatusTimer=setTimeout(()=>run(async()=>{
-  try{
-   if(currentTab==='steam')await refreshActionFavorites();
-   else await refreshConnectionStatus();
-  }finally{scheduleRemoteStatus();}
- }),currentTab==='steam'?45000:15000);
-}
-document.addEventListener('visibilitychange',scheduleRemoteStatus);
 $('remoteNetwork').onchange=renderConnections;
 $('remotePairConnection').onchange=()=>clearRemoteInvite();
 $('remoteConfigureHttps').onclick=()=>{
@@ -944,10 +1256,10 @@ function clearRemoteInvite(){
 }
 async function refreshRemote(){
  const {connections={},status={},backend,compatible,httpsConfig={},defaults={},setupHints=[],devices,
-   qrAvailable,installed,automaticSetup,streaming={},networks=[],tailscale={}}=await api('/api/lan/remote');
+   qrAvailable,installed,automaticSetup,fileTransfer,streaming={},networks=[],tailscale={}}=await api('/api/lan/remote');
  if(currentTab!=='bcm-remote')return;
  $('remoteInstallNotice').hidden=installed;
- remoteConnection={connections,status,backend,compatible,installed,tailscale,httpsConfig,streaming,devices};
+ remoteConnection={connections,status,backend,compatible,installed,tailscale,httpsConfig,streaming,devices,fileTransfer};
  for(const [id,kind] of [['remoteNetwork','http'],['remoteHttpsNetwork','https']]){
   const select=$(id), chosen=select.value||connections[kind]?.interface;
   select.replaceChildren(...networks.map(item=>new Option(item.interface+' · '+item.address,item.interface)));
@@ -985,23 +1297,37 @@ async function refreshRemote(){
  if(!$('remoteCode').value)$('remoteStatus').textContent=remoteIdleStatus;
  renderRemoteDesktop();
  $('remoteStreamingScope').hidden=!streaming.available;
+ $('remoteFileScope').hidden=!remoteConnection.fileTransfer;
+ $('openFileTransfer').hidden=!remoteConnection.fileTransfer;
  $('remoteDesktopExisting').hidden=!!streaming.managed;
  $('remoteDesktopManaged').hidden=!streaming.managed;
  if(streaming.configured)$('remoteDesktopPort').value=streaming.sunshinePort;
+ renderPairedDevices(devices,streaming);
+}
+function renderPairedDevices(devices,streaming){
+ const target=$('remoteDevices');
+ const stamp=JSON.stringify([devices,streaming.configured,remoteConnection.fileTransfer]);
+ if(target.dataset.stamp===stamp)return;
+ const focused=target.contains(document.activeElement)?document.activeElement:null;
+ const prior=focused?.closest('article')?.dataset.id;
+ const selected=focused?.dataset.permission;
+ target.dataset.stamp=stamp;
  $('remoteDevices').replaceChildren(...devices.map(device=>{
   const button=document.createElement('button');
   button.className='btn warning';
+  button.dataset.permission='revoke';
   button.textContent='Revoke '+device.name+(device.realm==='http'?' (Local HTTP)':'');
   button.onclick=()=>run(async()=>{
    if(!confirm('Revoke access for '+device.name+'?'))return;
    await api('/api/lan/remote',{operation:'revoke',id:device.id});
    await refreshRemote();
   });
-  if(!streaming.configured)return button;
+  if(!streaming.configured)return deviceCard(device,button);
   const label=document.createElement('label');
   const check=document.createElement('input');
   check.type='checkbox';
   check.checked=device.scopes.includes('streaming');
+  check.dataset.permission='streaming';
   check.onchange=()=>run(async()=>{
    const enabled=check.checked;
    if(enabled&&!confirm('Allow '+device.name+' to view and control the desktop?')){check.checked=false;return;}
@@ -1010,8 +1336,40 @@ async function refreshRemote(){
    finally{await refreshRemote();}
   });
   label.append(check,' Desktop access for '+device.name);
-  return [button,label];
+  return deviceCard(device,button,label);
  }).flat());
+ if(prior&&selected){
+  [...target.querySelectorAll('article')].find(row=>row.dataset.id===prior)?.querySelector(
+   '[data-permission="'+selected+'"]')?.focus({preventScroll:true});
+ }
+}
+function resetPairPermissions(){
+ $('remotePairDevice').querySelectorAll('input[type=checkbox]').forEach(check=>{check.checked=true;});
+}
+function deviceCard(device,revoke,streaming){
+ const item=document.createElement('article');
+ item.className='device-card';
+ item.dataset.id=device.id;
+ const title=document.createElement('strong');
+ title.textContent=device.name+(device.realm==='http'?' · Local HTTP':'');
+ item.append(title);
+ if(remoteConnection.fileTransfer||device.scopes.includes('file-transfer')){
+  const label=document.createElement('label');
+  const check=document.createElement('input');
+  check.type='checkbox';
+  check.checked=device.scopes.includes('file-transfer');
+  check.dataset.permission='file-transfer';
+  check.onchange=()=>run(async()=>{
+   check.disabled=true;
+   try{await api('/api/lan/remote',{operation:'file-transfer-permission',id:device.id,enabled:check.checked});}
+   finally{await refreshRemote();}
+  });
+  label.append(check,' File Transfer');
+  item.append(label);
+ }
+ if(streaming)item.append(streaming);
+ item.append(revoke);
+ return item;
 }
 function remoteDesktopPermission(){
  const {status,devices}=remoteConnection;
@@ -1021,19 +1379,29 @@ function remoteDesktopPermission(){
  if(paired.some(device=>device.scopes.includes('streaming')))return 'ready';
  return paired.length?'grant':'pair';
 }
+let displayRecoveryAnnounced=false;
 function renderRemoteDesktop(){
  const {streaming}=remoteConnection;
+ if(!streaming.recoveryPending)displayRecoveryAnnounced=false;
  const busy=!!remoteDesktopOperation;
  $('remoteDesktopConfig').hidden=!streaming.installed;
  $('remoteDesktopSetup').disabled=busy||!streaming.installed;
  $('remoteDesktopRestart').disabled=busy||!streaming.configured;
- $('remoteDesktopStop').disabled=busy||!streaming.canStop;
+ $('remoteDesktopStop').disabled=busy||(!streaming.canStop&&!streaming.recoveryPending);
  $('remoteDesktopSetup').textContent=remoteDesktopOperation==='desktop-configure'?'Configuring…':'Configure and pair';
  const status=$('remoteDesktopStatus');
- status.classList.toggle('error',!!remoteDesktopError);
+ status.classList.toggle('error',!!remoteDesktopError||streaming.recoveryPending===true);
+ if(streaming.recoveryPending&&!$('operationResult').hidden&&$('operationSummary').textContent.startsWith('Display recovery')){
+   $('operationLog').textContent='The original display snapshot is saved. Reconnect the original displays and use Desktop Mode to finish recovery.';
+ }else if(streaming.recoveryPending&&$('operationResult').hidden&&!displayRecoveryAnnounced){
+   displayRecoveryAnnounced=true;
+   $('operationSummary').textContent='Display recovery pending · Operation log';
+   $('operationLog').textContent='The original display snapshot is saved. Reconnect the original displays and use Desktop Mode to finish recovery.';
+   $('operationResult').hidden=false;
+ }
  const next={
-  pair:'Pair a device and select “View and control the desktop”.',
-  grant:'Under Pair a device, enable Desktop access for your paired device.',
+  pair:'Open Pair Device and select Desktop streaming.',
+  grant:'Under Paired devices, enable Desktop access for your paired device.',
   ready:'On your approved device, open Remote Desktop and select Start Streaming.'
  };
  status.textContent=remoteDesktopError||(busy
@@ -1048,6 +1416,7 @@ function renderRemoteDesktop(){
   streaming.displays?.length?streaming.displays.length+' connected displays.':'',
   streaming.audioAvailable?streaming.audioOutputs+' audio outputs detected.':'Audio output detection is unavailable.',
   streaming.captureIssue,
+  streaming.recoveryPending?'Display recovery is pending. Reconnect any original monitors and check the Operation Log.':'',
   streaming.inputReady?'':'Host input access needs attention.',
  ].filter(Boolean).join(' ');
 }
@@ -1073,6 +1442,7 @@ for(const [id,operation] of [['remoteDesktopSetup','desktop-configure'],['remote
   notify(operation==='desktop-stop'?'Streaming services stopped.':'Sunshine pairing verified.');
   if(operation==='desktop-configure'&&remoteConnection.streaming.available&&remoteDesktopPermission()!=='ready'){
    const pairing=$('remotePairDevice');
+   if(!pairing.open)resetPairPermissions();
    clearRemoteInvite();
    pairing.open=true;
    pairing.scrollIntoView({block:'nearest'});
@@ -1211,7 +1581,9 @@ $('remoteInvite').onclick=()=>run(async()=>{
  let invite;
  try{
   invite=await api('/api/lan/remote',{operation:'invite',connection,control:$('remoteControl').checked,
-     clipboard:$('remoteClipboard').checked,custom:$('remoteCustom').checked,
+     clipboard:!$('remoteClipboardScope').hidden&&$('remoteClipboard').checked,custom:$('remoteCustom').checked,
+     configuration:$('remoteConfiguration').checked,
+     'file-transfer':!$('remoteFileScope').hidden&&$('remoteFiles').checked,
      streaming:!$('remoteStreamingScope').hidden&&$('remoteStreaming').checked});
  }finally{
   remoteInviteBusy=false;
@@ -1244,7 +1616,7 @@ $('remoteInvite').onclick=()=>run(async()=>{
  remoteInviteTimeout=setTimeout(clearRemoteInvite,300000);
 });
 $('remotePairDevice').addEventListener('toggle',event=>{
- if(!event.currentTarget.open)clearRemoteInvite();
+ if(!event.currentTarget.open){clearRemoteInvite();resetPairPermissions();}
 });
 let lanWakeBusy=false;
 async function refreshLanWake(){
@@ -1357,7 +1729,7 @@ async function watchComponentOperation(result,label,{announce=true,refresh=true}
  if(!status){
   if(log.dataset.operation===token)$('operationSummary').textContent=label+' · Status unavailable';
   await loadState();
-  if(announce)notify('Operation is still running or its status is unavailable. Check Konsole and use Overview → Refresh status.',true);
+  if(announce)notify('Operation is still running or its status is unavailable. Check Konsole and use Dashboard → Refresh status.',true);
   return;
  }
  if(log.dataset.operation!==token)return status;
@@ -1628,9 +2000,19 @@ function displayScreen(){screenChoices();const p=screens.profiles[curScreen];$('
  }
  readScreen();layoutPreview();
 }));layoutPreview();}
-async function loadDetectedAudio(){try{detectedAudio=await api('/api/screens/audio')}catch(_){detectedAudio={available:false,outputs:[],current:null}}if(screens)renderAudioControls(screens.profiles[curScreen]);return detectedAudio}
+async function loadDetectedAudio(){try{detectedAudio=await api('/api/screens/audio')}catch(_){detectedAudio={available:false,outputs:[],current:null}}if(screens&&editorIdle('screens'))renderAudioControls(screens.profiles[curScreen]);return detectedAudio}
 async function loadDetected(refreshEditor=true){let r=await api('/api/screens/detect');detectedDisplays=r.displays||[];$('displayDiscovery').innerHTML=`<p>${esc(r.message)}</p>`+(detectedDisplays.length?`<div class="display-detected">${detectedDisplays.map(d=>`<div class="display-token"><strong>${esc(d.name)}</strong><div>${esc(d.currentMode||'No mode')} · ${d.modes.length} modes · ${d.enabled?'enabled':'disabled'}</div></div>`).join('')}</div>`:'');if(screens&&refreshEditor&&currentTab==='screens'){readScreen();displayScreen()}return r}
-async function loadScreens(){const r=await api('/api/screens');if(r.recoveredModes?.length)notify('Updated outdated display modes to the active monitor settings. Review the profiles before applying.');screens=r.doc;screenBaseline=JSON.parse(JSON.stringify(r.doc));curScreen=Object.hasOwn(screens.profiles,curScreen)?curScreen:Object.keys(screens.profiles)[0]||'';await Promise.all([loadDetected(false),loadDetectedAudio()]);if(currentTab==='screens')displayScreen()}
+async function loadScreens(live=false){
+ const r=await api('/api/screens');
+ if(live&&!editorIdle('screens')){deferredEditors.add('screens');return;}
+ if(r.recoveredModes?.length)notify('Updated outdated display modes to the active monitor settings. Review the profiles before applying.');
+ await Promise.all([loadDetected(false),loadDetectedAudio()]);
+ if(live&&!editorIdle('screens')){deferredEditors.add('screens');return;}
+ screens=r.doc;
+ screenBaseline=JSON.parse(JSON.stringify(r.doc));
+ curScreen=Object.hasOwn(screens.profiles,curScreen)?curScreen:Object.keys(screens.profiles)[0]||'';
+ if(currentTab==='screens')displayScreen();
+}
 function validNewProfile(name){
  return name.trim()===name&&/^[A-Za-z](?:[A-Za-z0-9 _-]{0,39}[A-Za-z0-9_-])?$/.test(name)&&
    !Object.keys(screens.profiles).some(saved=>saved.toLowerCase()===name.toLowerCase());
@@ -1664,7 +2046,7 @@ function arrangeScreens(vertical){
 }
 $('screenArrangeH').onclick=()=>run(async()=>arrangeScreens(false));
 $('screenArrangeV').onclick=()=>run(async()=>arrangeScreens(true));
-$('screenSave').onclick=()=>run(async()=>{readScreen();let r=await api('/api/screens/save',{doc:screens,baseline:screenBaseline});changedSections.delete('screens');notify(r.message);await loadScreens();await loadSshCatalog()});
+$('screenSave').onclick=()=>run(async()=>{readScreen();let r=await api('/api/screens/save',{doc:screens,baseline:screenBaseline});changedSections.delete('screens');notify(r.message);await loadScreens()});
 $('screenPreview').onclick=()=>run(async()=>{readScreen();let r=await api('/api/screens/preview',{name:curScreen,doc:screens});output('screenLog',r.command);notify('Preview generated. No profile saved or applied.')});
 $('screenApply').onclick=()=>run(async()=>{readScreen();let preview=await api('/api/screens/preview',{name:curScreen,doc:screens});output('screenLog',preview.command);if(!confirm(`Apply display profile "${curScreen}" now? This can disable or rearrange screens.\n\n${preview.command}`))return;const saved=await api('/api/screens/save',{doc:screens,baseline:screenBaseline});screenBaseline=saved.doc;changedSections.delete('screens');let r=await api('/api/screens/apply',{name:curScreen,confirmed:true});output('screenLog',r.message||'Command executed');notify(r.exit===0?'Display profile applied.':'Display command returned an error.',r.exit!==0)});
 $('screenStatus').onclick=()=>run(async()=>{let r=await loadDetected();output('screenStatusLog',r.available?'Connected outputs and resolution lists refreshed.':r.message)});
@@ -1678,19 +2060,30 @@ function captureAliasEdits(){if(!aliasRegistry)return;for(const input of documen
  else aliasRegistry.preferences.overrides[target]=name;
 }}
 function renderAliases(){
+ const open=new Set([...document.querySelectorAll('[data-alias-group][open]')].map(group=>group.dataset.aliasGroup));
  const order=['audio','clipboard','displays','power','session','steam','system','custom'];
  const targets=[...aliasTargets()].sort((a,b)=>{const i=order.indexOf(a.category),j=order.indexOf(b.category);return (i<0?100:i)-(j<0?100:j)||a.label.localeCompare(b.label)});
  const prefs=aliasRegistry.preferences||{overrides:{},extra:{}};
  const groups=new Map();for(const t of targets){const group=t.category||'other';if(!groups.has(group))groups.set(group,[]);groups.get(group).push(t)}
- $('aliasActionRows').innerHTML=[...groups].map(([category,rows])=>`<details class="command-section" data-alias-group="${esc(category)}"><summary>${esc(category[0].toUpperCase()+category.slice(1))} <span class="mini-note">(${rows.length})</span></summary><div class="command-body">${rows.map(t=>{
+ $('aliasActionRows').innerHTML=[...groups].map(([category,rows])=>`<details class="command-section" data-alias-group="${esc(category)}" ${open.has(category)?'open':''}><summary>${esc(category[0].toUpperCase()+category.slice(1))} <span class="mini-note">(${rows.length})</span></summary><div class="command-body">${rows.map(t=>{
  const defaultName=t.defaultAlias;
  const value=t.target.startsWith('hdr:')?(Object.entries(prefs.extra).find(([n,v])=>v===t.target)?.[0]||''):(Object.prototype.hasOwnProperty.call(prefs.overrides,t.target)?prefs.overrides[t.target]:defaultName);
- return `<div class="topline" style="gap:12px;padding:10px 0;border-bottom:1px solid #354759"><div style="flex:1"><strong>${esc(t.label)}</strong><div class="mini-note">${esc(t.target)}</div></div><input data-alias-primary="${esc(t.target)}" aria-label="Alias for ${esc(t.label)}" placeholder="No alias" maxlength="71" value="${esc(value)}" style="width:190px"></div>`;
+ const saved=t.aliases?.[0];
+ const command=saved?'~/.local/share/bazzite-companion-manager/bin/'+saved:t.command;
+ return `<div class="alias-row"><strong>${esc(t.label)}</strong><input data-alias-primary="${esc(t.target)}" aria-label="Alias for ${esc(t.label)}" placeholder="No alias" maxlength="71" value="${esc(value)}">${command?`<div class="alias-command">${sshCommandHTML(command)}</div>`:''}</div>`;
  }).join('')}</div></details>`).join('');
- // All alias groups start collapsed whenever this page is rebuilt.
-
+ const covered=new Set(targets.map(target=>target.command));
+ const additional=(aliasRegistry.commands||[]).filter(group=>group.id!=='aliases')
+  .flatMap(group=>group.entries.filter(entry=>!covered.has(entry.command)||entry.input));
+ $('sshAdditional').hidden=!additional.length;
+ $('sshCatalog').innerHTML=additional.map(entry=>`<div class="ssh-entry"><div><strong>${esc(entry.name)}</strong>
+  <p class="mini-note">${esc(entry.description)}</p>${entry.input?`<p class="mini-note">${esc(entry.input)}</p>`:''}
+  ${entry.risk?`<p class="mini-note">${esc(entry.risk)}</p>`:''}${sshCommandHTML(entry.command)}</div></div>`).join('');
 }
-async function loadAliases(){aliasRegistry=await api('/api/aliases');renderAliases()}
+function sshCommandHTML(command){
+ return `<code class="ssh-command">${esc(command)}</code><button class="btn tiny" type="button" data-copy-ssh="${esc(command)}">Copy command</button>`;
+}
+async function loadAliases(live=false){const result=await api('/api/aliases?commands=1');if(live&&!editorIdle('aliases')){deferredEditors.add('aliases');return;}aliasRegistry=result;renderAliases()}
 $('aliasRefresh').onclick=()=>run(async()=>{await loadAliases();notify('Available actions refreshed')});
 $('aliasAddDefaults').onclick=()=>run(async()=>{
  captureAliasEdits();
@@ -1722,7 +2115,21 @@ $('aliasSave').onclick=()=>run(async()=>{
   if(taken.has(name.toLowerCase())||byTarget.has(target))throw Error('Each action can have only one unique alias.');
   taken.add(name.toLowerCase());byTarget.add(target);
  }
- const r=await api('/api/aliases/save',{doc:prefs});changedSections.delete('aliases');aliasRegistry=r;renderAliases();notify(r.message);
+ const fields=[...$('aliasActionRows').querySelectorAll('input')];
+ const submitted=fields.map(field=>field.value);
+ $('aliasSave').disabled=true;
+ try{
+  const r=await api('/api/aliases/save',{doc:prefs});
+  const result=await api('/api/aliases?commands=1');
+  if(currentTab==='aliases'&&fields.some((field,index)=>field.isConnected&&field.value!==submitted[index])){
+   aliasRegistry=result;
+   notify('Aliases saved. New edits are still open.');
+   return;
+  }
+  changedSections.delete('aliases');
+  if(currentTab==='aliases'){aliasRegistry=result;renderAliases();}
+  notify(r.message);
+ }finally{$('aliasSave').disabled=false;}
 });
 $('aliasRestoreDefaults').onclick=()=>run(async()=>{if(!confirm('Restore default action aliases? Customized alias names and unassigned optional aliases will be removed. If a mapping needs a custom alias, you will be asked to reassign it first. Controller and keyboard mappings will not be changed.'))return;const r=await api('/api/aliases/defaults',{confirmed:true});await loadAliases();notify(r.message)});
 const STEAM_BTNS=['QAM','L4','L5','R4','R5','LB','RB','LT','RT','L3','R3','VIEW','MENU','A','B','X','Y','DPAD_UP','DPAD_DOWN','DPAD_LEFT','DPAD_RIGHT'];
@@ -1939,37 +2346,9 @@ async function runWakeOperation(path,data){
   await loadWakeDevices();
  }
 }
-let wakeChangeWatch;
-function watchWakeDevices(){
- if(wakeChangeWatch||currentTab!=='controllers'||!$('controllerWake').open||document.hidden)return;
- const watch=new AbortController();
- wakeChangeWatch=watch;
- void (async()=>{
-  while(!watch.signal.aborted){
-   const {changed}=await api('/api/controller/wake/changes',undefined,false,watch.signal);
-   if(changed&&!watch.signal.aborted){
-    await new Promise(resolve=>setTimeout(resolve,300));
-    if(!watch.signal.aborted)await loadWakeDevices();
-   }
-  }
- })().catch(()=>{}).finally(()=>{
-  if(wakeChangeWatch===watch)wakeChangeWatch=null;
-  if(watch.signal.aborted)watchWakeDevices();
- });
-}
 $('controllerWake').ontoggle=()=>{
- if($('controllerWake').open&&currentTab==='controllers'){
-  run(loadWakeDevices);
-  watchWakeDevices();
- }else wakeChangeWatch?.abort();
+ if($('controllerWake').open&&currentTab==='controllers')run(loadWakeDevices);
 };
-document.addEventListener('visibilitychange',()=>{
- if(document.hidden)wakeChangeWatch?.abort();
- else if(currentTab==='controllers'&&$('controllerWake').open){
-  run(loadWakeDevices);
-  watchWakeDevices();
- }
-});
 $('wakeRefresh').onclick=()=>run(()=>loadWakeDevices(true));
 $('wakeInstallDependencies').onclick=()=>run(()=>runWakeOperation('/api/controller/wake/dependencies',{}));
 $('wakeDevices').onchange=event=>{
@@ -2018,7 +2397,24 @@ $('wakeAdapterRows').onclick=event=>{
   run(()=>runWakeOperation('/api/controller/wake',{id:adapterRestore,action:'restore'}));
  }
 };
-async function loadController(){await loadAliasData();const which=$('controllerSelect').value;const data=await api('/api/controllers?which='+encodeURIComponent(which));if(which!==$('controllerSelect').value)return;controllerKind=which;controller=data;$('controllerSync').checked=data.syncControllers!==false;renderController();await loadControllerReference(which)}
+async function loadController(live=false){
+ await loadAliasData();
+ const which=$('controllerSelect').value;
+ const data=await api('/api/controllers?which='+encodeURIComponent(which));
+ if(which!==$('controllerSelect').value)return;
+ if(live&&!editorIdle('controllers')){deferredEditors.add('controllers');return;}
+ const open=live&&which===controllerKind?new Set([...$('controllerRows').querySelectorAll('details[open]')]
+  .map(row=>controller.bindings[Number(row.dataset.crow)]).filter(Boolean).map(row=>row.sync_id||row.name)) : new Set();
+ controllerKind=which;
+ controller=data;
+ $('controllerSync').checked=data.syncControllers!==false;
+ renderController();
+ for(const row of $('controllerRows').querySelectorAll('details')){
+  const binding=controller.bindings[Number(row.dataset.crow)];
+  row.open=open.has(binding.sync_id||binding.name);
+ }
+ await loadControllerReference(which);
+}
 async function loadControllerReference(which){
  $('controllerPreviewTitle').textContent=controllerTitle(which)+' — saved mappings';
  $('controllerSinglePreview').innerHTML='<p class="mini-note">Loading saved mappings…</p>';
@@ -2060,7 +2456,7 @@ $('controllerTest').onclick=()=>run(async()=>{const which='universal';let r=awai
 function keyOptions(selected){let keys='ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');for(let i=1;i<=12;i++)keys.push('F'+i);return keys.map(k=>`<option ${k===selected?'selected':''}>${k}</option>`).join('')}
 function renderKeyboard(){let actionOptions=aliasOptions().map(x=>x.id);$('keyboardRows').innerHTML=keyboard.bindings.map((b,i)=>`<div class="rowcard" data-krow="${i}"><div class="topline"><input class="keyboard-name" data-f="name" aria-label="Shortcut name" maxlength="70" value="${esc(b.name??b.id??'Shortcut')}" placeholder="Shortcut name"><button class="btn tiny warning" data-kdel="${i}">Remove</button></div><div class="grid"><div class="field"><label>Key</label><select data-f="key">${keyOptions(b.key)}</select></div><div class="field"><label>Action</label><select data-f="action">${unavailableActionOption(b.action,actionOptions)}${actionOptions.map(a=>`<option value="${esc(a)}" ${a===b.action?'selected':''}>${esc(actionLabel(a))}</option>`).join('')}</select></div><label><input data-f="enabled" type="checkbox" ${b.enabled!==false?'checked':''}> Enabled</label></div><div class="check-row">${['CTRL','ALT','SHIFT'].map(m=>`<label><input data-mod="${m}" type="checkbox" ${b.modifiers.includes(m)?'checked':''}> ${m==='CTRL'?'Ctrl':m==='ALT'?'Alt':'Shift'}</label>`).join('')}</div></div>`).join('');document.querySelectorAll('[data-krow]').forEach((row,i)=>wireShortcutName(row,keyboard.bindings[i]));document.querySelectorAll('[data-kdel]').forEach(b=>b.onclick=()=>{readKeyboard();changedSections.add('keyboard');keyboard.bindings.splice(Number(b.dataset.kdel),1);renderKeyboard()})}
 function readKeyboard(){if(!keyboard)return;keyboard.bindings=[...document.querySelectorAll('[data-krow]')].map((r,i)=>Object.assign(keyboard.bindings[i],{name:r.querySelector('[data-f="name"]').value.trim(),key:r.querySelector('[data-f="key"]').value,action:r.querySelector('[data-f="action"]').value,enabled:r.querySelector('[data-f="enabled"]').checked,modifiers:[...r.querySelectorAll('[data-mod]')].filter(e=>e.checked).map(e=>e.dataset.mod)}))}
-async function loadKeyboard(){await loadAliasData();screens=(await api('/api/screens')).doc;customRegistry=await api('/api/actions');const r=await api('/api/hotkeys');keyboard=r.hotkeys;renderKeyboard();renderConflicts(r.conflicts)}
+async function loadKeyboard(live=false){await loadAliasData();screens=(await api('/api/screens')).doc;customRegistry=await api('/api/actions');const r=await api('/api/hotkeys');if(live&&!editorIdle('keyboard')){deferredEditors.add('keyboard');return;}keyboard=r.hotkeys;renderKeyboard();renderConflicts(r.conflicts)}
 function renderConflicts(xs){$('keyboardConflict').innerHTML=xs.length?`<div class="alertbox">Potential conflicts found in your KDE shortcut configuration:<ul>${xs.map(x=>`<li>${esc(x.combination)}: ${esc(x.line)}</li>`).join('')}</ul></div>`:'<p class="mini-note">No matching entries found in your local KDE shortcuts file. This does not rule out shortcuts from other software.</p>'}
 $('keyboardAdd').onclick=()=>run(async()=>{
  const defaultAction=aliasOptions()[0];
@@ -2142,12 +2538,22 @@ $('importCustom').onclick=()=>run(async()=>{
  $('customImportFile').value='';$('customImportFileLabel').textContent='No file selected';$('customImportSlug').value='';customSuggestedName='';$('customImportArgs').value='';
  await loadCustomActions();$('variantScript').value=r.script;notify(r.message);
 });
-async function loadSshCatalog(){
- const catalog=await api('/api/ssh-commands');
- $('sshCatalog').innerHTML=catalog.groups.map(group=>`<details class="command-section"><summary>${esc(group.title)} <span class="mini-note">(${group.entries.length})</span></summary><div class="command-body">${group.entries.length?group.entries.map(entry=>`<div class="ssh-entry"><div><strong>${esc(entry.name)}</strong><p class="mini-note">${esc(entry.description)}</p>${`<p class="mini-note">Required module: ${esc(entry.component)}</p>`}${entry.input?`<p class="mini-note"><strong>SSH input:</strong> ${esc(entry.input)}</p>`:''}${entry.risk?`<p class="mini-note">⚠ ${esc(entry.risk)}</p>`:''}${entry.shortCommand?`<code class="ssh-command">${esc(entry.shortCommand)}</code><p class="mini-note">Use this alias directly over SSH if the Manager's bin directory is on PATH. Full path: <code>~/.local/share/bazzite-companion-manager/bin/${esc(entry.shortCommand)}</code> · Underlying command: <code>${esc(entry.command)}</code></p>`:`<code class="ssh-command">${esc(entry.command)}</code><p class="mini-note">No alias assigned. Create one under Action aliases to use a short command.</p>`}</div><button class="btn" type="button" data-copy-ssh="${esc(entry.shortCommand||entry.command)}">Copy</button></div>`).join(''):'<p class="mini-note">No custom actions registered yet.</p>'}</div></details>`).join('');
- document.querySelectorAll('[data-copy-ssh]').forEach(b=>b.onclick=()=>run(async()=>{let value=b.dataset.copySsh;if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(value);notify('SSH command copied.');}else{const t=document.createElement('textarea');t.value=value;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();const copied=document.execCommand('copy');t.remove();if(!copied)throw Error('Clipboard is unavailable: select and copy the visible command manually.');notify('SSH command copied.')}}));
-}
-$('refreshSsh').onclick=()=>run(async()=>{await loadSshCatalog();notify('SSH catalog refreshed from the saved configuration.')});
+$('aliases').addEventListener('click',event=>{
+ const button=event.target.closest('[data-copy-ssh]');
+ if(!button)return;
+ run(async()=>{
+  const text=button.dataset.copySsh;
+  if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);
+  else{
+   const field=document.createElement('textarea');
+   field.value=text;field.style.position='fixed';field.style.opacity='0';document.body.append(field);
+   field.select();
+   const copied=document.execCommand('copy');field.remove();
+   if(!copied)throw Error('Select and copy the displayed command.');
+  }
+  notify('SSH command copied.');
+ });
+});
 function selectedReferenceSections(){return (refDoc?.sections||[]).filter(s=>refSelected.has(s.id))}
 function referenceRows(){return selectedReferenceSections().flatMap(s=>s.entries.map(e=>({section:s.title,...e}))) }
 function referenceSectionHTML(section){
@@ -2224,6 +2630,177 @@ for(const [section,exp,imp] of [
  $(exp).onclick=()=>run(async()=>exportConfiguration(section));
  $(imp).onclick=()=>run(async()=>importConfiguration(section));
 }
+let transferSelection=[];
+let transferBusy=false;
+let transferView;
+let transferRead;
+const transferEndpoint='/api/file-transfer';
+const transferBytes=bytes=>{
+ if(bytes<1024)return bytes+' B';
+ const units=['KiB','MiB','GiB','TiB'];
+ let value=bytes/1024,level=0;
+ while(value>=1024&&level<units.length-1){value/=1024;level++;}
+ return new Intl.NumberFormat(undefined,{maximumFractionDigits:1}).format(value)+' '+units[level];
+};
+const transferStates={transferring:'Transferring',ready:'Ready to Download',completed:'Saved on this PC',
+ publishing:'Finishing',downloading:'Downloading',cancelled:'Cancelled',declined:'Declined',failed:'Failed',expired:'Expired'};
+function transferRow(title,detail,action,callback){
+ const row=document.createElement('div');
+ row.className='transfer-row';
+ const label=document.createElement('span');
+ const name=document.createElement('strong');
+ const description=document.createElement('small');
+ name.textContent=title;
+ description.textContent=detail;
+ label.append(name,description);
+ row.append(label);
+ if(action){
+  const button=document.createElement('button');
+  button.className='btn tiny';
+  button.textContent=action;
+  button.onclick=callback;
+  row.append(button);
+ }
+ return row;
+}
+function renderTransferSelection(){
+ const list=$('transferSelection');
+ const key=JSON.stringify([transferSelection,transferBusy]);
+ if(list.dataset.key!==key){
+  list.dataset.key=key;
+  list.replaceChildren(...transferSelection.map(file=>transferRow(
+   file.name,transferBytes(file.size),transferBusy?'':'Remove',()=>{
+    transferSelection=transferSelection.filter(item=>item!==file);
+    renderTransferSelection();
+   })));
+ }
+ $('transferChoose').disabled=transferBusy||!transferView?.available;
+ $('transferRecipient').disabled=transferBusy||!transferView?.recipients?.length;
+ $('transferSend').disabled=transferBusy||!transferSelection.length||!$('transferRecipient').value||!transferView?.available;
+}
+function renderTransfers(id,files,names,action=false){
+ const list=$(id);
+ const previous=new Map([...list.children].filter(row=>row.dataset.id).map(row=>[row.dataset.id,row]));
+ if(!files.length){
+  if(list.children.length||!list.textContent)list.textContent=id==='transferPending'?'No active or pending files.':'No recent transfers.';
+  return;
+ }
+ if(!previous.size)list.textContent='';
+ let position=list.firstElementChild;
+ for(const file of files){
+  const title=file.published||file.name;
+  const detail=[file.direction==='sent'?'PC → device':'Device → PC',
+   file.state==='downloading'?transferBytes(file.downloadBytes)+' / '+transferBytes(file.size):
+    file.state==='transferring'?transferBytes(file.bytes)+' / '+transferBytes(file.size):transferBytes(file.size),
+   file.state==='ready'&&file.delivered?'Download sent':transferStates[file.state],
+   names[file.device],
+   new Date((file.updated||file.created)*1000).toLocaleString()].filter(Boolean).join(' · ');
+  let row=previous.get(file.id);
+  if(!row){
+   row=transferRow(title,detail,action&&file.state!=='publishing'?'Cancel':'',()=>run(async()=>{
+    await api(transferEndpoint,{operation:'cancel',id:file.id});
+    await refreshTransfers(true);
+   }));
+   row.dataset.id=file.id;
+  }else{
+   if(row.querySelector('strong').textContent!==title)row.querySelector('strong').textContent=title;
+   if(row.querySelector('small').textContent!==detail)row.querySelector('small').textContent=detail;
+   const button=row.querySelector('button');
+   if(button)button.hidden=file.state==='publishing';
+   previous.delete(file.id);
+  }
+  if(row!==position){
+   const focused=row.contains(document.activeElement)?document.activeElement:null;
+   list.insertBefore(row,position);
+   focused?.focus({preventScroll:true});
+  }
+  position=row.nextElementSibling;
+ }
+ for(const row of previous.values())row.remove();
+}
+async function refreshTransfers(force=false){
+ if(transferRead){
+  if(force)await transferRead.catch(()=>{});
+  return force?refreshTransfers():transferRead;
+ }
+ const task=(async()=>{
+  const result=await api(transferEndpoint);
+  if(!Array.isArray(result.recipients))return;
+  transferView=result;
+  const recent=result.recent||result.files||[],pending=result.pending||[];
+  renderTransfers('dashboardTransfers',recent,result.names||{});
+  renderTransfers('transferActivity',recent,result.names||{});
+  renderTransfers('transferPending',pending,result.names||{},true);
+  $('transferDiskUsage').textContent=transferBytes(result.stagedBytes||0)+' in temporary outgoing copies';
+  $('clearStaged').disabled=!pending.some(file=>file.direction==='sent'&&file.state==='ready');
+  if(document.activeElement!==$('transferRetention'))$('transferRetention').value=String(result.retention||604800);
+  $('transferAvailability').textContent=result.available?'Your paired devices can exchange files with this PC.':
+   'Install or update BCM Remote under Install & updates to exchange files.';
+  $('transferFolder').textContent=result.folder;
+  $('transferFolderWarning').hidden=!result.warning;
+  $('transferFolderWarning').textContent=result.warning||'';
+  $('transferDirectory').disabled=!result.available;
+  $('transferOpen').disabled=!result.available||!!result.warning;
+  const recipient=$('transferRecipient'),key=JSON.stringify(result.recipients);
+  if(!transferBusy&&document.activeElement!==recipient&&recipient.dataset.key!==key){
+   recipient.dataset.key=key;
+   const previous=recipient.value;
+   recipient.replaceChildren(new Option(result.recipients.length?'Choose a device':'No devices with File Transfer permission',''),
+    ...result.recipients.map(device=>new Option(device.name+(device.realm==='http'?' · Local HTTP':' · HTTPS'),device.id)));
+   if(result.recipients.some(device=>device.id===previous))recipient.value=previous;
+   else if(result.recipients.length===1)recipient.value=result.recipients[0].id;
+  }
+  renderTransferSelection();
+ })();
+ transferRead=task;
+ try{await task;}finally{if(transferRead===task)transferRead=null;}
+}
+$('openFileTransfer').onclick=()=>tab('clipboard');
+$('transferRecipient').onchange=renderTransferSelection;
+$('transferDirectory').onclick=()=>run(async()=>{
+ await api(transferEndpoint,{operation:'directory'});
+ await refreshTransfers(true);
+});
+$('transferOpen').onclick=()=>run(()=>api(transferEndpoint,{operation:'open'}));
+$('transferChoose').onclick=()=>run(async()=>{
+ const result=await api(transferEndpoint,{operation:'choose'});
+ transferSelection=result.files;
+ renderTransferSelection();
+});
+$('transferSend').onclick=()=>run(async()=>{
+ if(transferBusy)return;
+ transferBusy=true;
+ const device=$('transferRecipient').value;
+ renderTransferSelection();
+ try{
+  for(const file of [...transferSelection]){
+   $('transferStatus').textContent='Preparing '+file.name+'…';
+   await api(transferEndpoint,{operation:'send',device,id:file.id});
+   transferSelection=transferSelection.filter(item=>item!==file);
+  }
+  $('transferStatus').textContent='Files are ready for the selected device.';
+ }catch(error){
+  $('transferStatus').textContent=error.message;
+ }finally{
+  transferBusy=false;
+  renderTransferSelection();
+  await refreshTransfers(true);
+ }
+});
+document.querySelectorAll('[data-clear-activity]').forEach(button=>button.onclick=()=>run(async()=>{
+ await api(transferEndpoint,{operation:'clear-activity'});
+ await refreshTransfers(true);
+}));
+$('transferRetention').onchange=()=>run(async()=>{
+ await api(transferEndpoint,{operation:'retention',seconds:Number($('transferRetention').value)});
+ await refreshTransfers(true);
+});
+$('clearStaged').onclick=()=>run(async()=>{
+ if(!confirm('Cancel waiting file offers and remove their temporary copies? Files already saved and original files stay in place.'))return;
+ await api(transferEndpoint,{operation:'clear-staged',confirmed:true});
+ await refreshTransfers(true);
+});
+
 function saveBlob(blob,filename){let u=URL.createObjectURL(blob);let a=document.createElement('a');a.href=u;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),3000)}
 $('refreshReference').onclick=()=>run(loadReference);
 $('selectAllReference').onclick=()=>run(async()=>{if(!refDoc)await loadReference();refSelected=new Set(refDoc.sections.map(s=>s.id));await loadReference()});
@@ -2257,15 +2834,16 @@ async function refreshActionFavorites(){
  actionFavorites=r.favorites||{};
  renderActionFavorite();
 }
-window.addEventListener('focus',()=>{if(currentTab==='steam'&&!document.hidden)void refreshActionFavorites().catch(()=>{});});
 function renderTestAction(){const e=testEntry();renderActionFavorite();if(!e)return;
- $('actionTestTextArea').hidden=!e.requiresText;
  $('actionTestDescription').innerHTML=`<strong>${esc(e.name)}</strong><p class="mini-note">${esc(e.description)}</p><code class="ssh-command">${esc(e.command)}</code><p class="mini-note">Required module: ${esc(e.component)}${e.risk?' · WARNING: '+esc(e.risk):''}</p>`;
 }
 function renderTestCategory(){const group=testCategory();$('actionTestOperation').innerHTML=(group?.entries||[]).map(e=>`<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');renderTestAction()}
-async function loadActionsTest(){const previousGroup=$('actionTestCategory').value,previousAction=$('actionTestOperation').value;
+async function loadActionsTest(live=false){const previousGroup=$('actionTestCategory').value,previousAction=$('actionTestOperation').value;
  const revision=++actionFavoriteRevision;
- const r=await api('/api/actions-test');actionTestGroups=r.groups;
+ const r=await api('/api/actions-test');
+ if(live&&!editorIdle('steam')){deferredEditors.add('steam');return;}
+ actionTestGroups=(r.groups||[]).map(group=>({...group,entries:group.entries.filter(action=>action.component!=='clipboard')}))
+  .filter(group=>group.entries.length);
  if(revision===actionFavoriteRevision&&!actionFavoriteBusy)actionFavorites=r.favorites||{};
  $('actionTestCategory').innerHTML=actionTestGroups.map(g=>`<option value="${esc(g.id)}">${esc(g.title)}</option>`).join('');
  if(actionTestGroups.some(g=>g.id===previousGroup))$('actionTestCategory').value=previousGroup;
@@ -2283,15 +2861,14 @@ $('actionTestFavorite').onclick=()=>run(async()=>{
  }finally{actionFavoriteBusy=false;renderActionFavorite();}
 });
 $('actionTestRefresh').onclick=()=>run(async()=>{await loadActionsTest();notify('Current operations loaded.')});
-$('actionTestPreview').onclick=()=>run(async()=>{const r=await api('/api/actions-test/preview',{action:$('actionTestOperation').value,text:$('actionTestTextArea').hidden?'':$('actionTestText').value});output('actionTestLog',r.output)});
+$('actionTestPreview').onclick=()=>run(async()=>{const r=await api('/api/actions-test/preview',{action:$('actionTestOperation').value});output('actionTestLog',r.output)});
 $('actionTestExecute').onclick=()=>run(async()=>{const e=testEntry();if(!e)throw Error('Choose an action first.');
- const text=$('actionTestTextArea').hidden?'':$('actionTestText').value;
- const preview=await api('/api/actions-test/preview',{action:e.id,text});output('actionTestLog',preview.output);
+ const preview=await api('/api/actions-test/preview',{action:e.id});output('actionTestLog',preview.output);
  if(!preview.installed)throw Error('Required module is not installed. Use Install first.');
  if(preview.highRisk && !confirm('Execute '+e.name+'?\n\n'+
      (preview.risk||'This operation can end the current session.')))return;
- const r=await api('/api/actions-test/run',{action:e.id,text});
- $('actionTestText').value='';if(r.output)output('actionTestLog',r.output);notify(r.message);
+ const r=await api('/api/actions-test/run',{action:e.id});
+ if(r.output)output('actionTestLog',r.output);notify(r.message);
 });
 // The typed-command endpoint resolves an exact catalog action. It never invokes a shell.
 $('actionTestCommandPreview').onclick=()=>run(async()=>{
@@ -2363,16 +2940,323 @@ $('resetNow').onclick=()=>run(async()=>{
 });
 $('runDiagnostic').onclick=()=>run(async()=>{const r=await api('/api/diagnose',{});output('diagnosticLog',r.output)});
 $('refreshDiagnosticState').onclick=()=>run(async()=>{await loadState();notify('Service status refreshed.');});
-document.querySelectorAll('[data-doc]').forEach(button=>button.onclick=()=>run(async()=>{
- const result=await api('/api/document',{key:button.dataset.doc});
- if(button.dataset.docJump&&!tab(button.dataset.docJump))return;
- output('docLog',result.text);
- if(button.dataset.docJump)$('docLog').scrollIntoView({block:'start'});
-}));
+const systemAppearance=matchMedia('(prefers-color-scheme: dark)');
+function applyManagerTheme(){
+ const selected=$('managerTheme').value;
+ document.documentElement.dataset.theme=selected==='system'?(systemAppearance.matches?'dark':'light'):selected;
+}
+systemAppearance.addEventListener('change',applyManagerTheme);
+const assignSetting=(id,value)=>{
+ if(document.activeElement!==$(id)){
+  if(typeof value==='boolean')$(id).checked=value;
+  else if($(id).value!==value)$(id).value=value;
+ }
+};
+let settingsWrite=false;
+async function loadManagerPreferences(){
+ if(settingsWrite)return;
+ const preferences=await api('/api/manager/settings');
+ if(!preferences.theme||settingsWrite)return;
+ assignSetting('managerTheme',preferences.theme);
+ assignSetting('startMaximized',preferences.startMaximized);
+ applyManagerTheme();
+}
+async function saveManagerPreferences(){
+ settingsWrite=true;
+ applyManagerTheme();
+ try{
+  await api('/api/manager/settings',{theme:$('managerTheme').value,startMaximized:$('startMaximized').checked});
+ }finally{settingsWrite=false;}
+}
+$('managerTheme').onchange=()=>run(saveManagerPreferences);
+$('startMaximized').onchange=()=>run(saveManagerPreferences);
+$('resetAppearance').onclick=()=>run(async()=>{
+ $('managerTheme').value='system';
+ $('startMaximized').checked=true;
+ await saveManagerPreferences();
+});
+const serviceDescriptions={
+ 'bcm-remote.service':'Host paired clients, File Transfer and Remote Desktop Streaming.',
+ 'bcm-controller-steam.service':'Listen for Steam Controller shortcuts.',
+ 'bcm-controller-gamepads.service':'Listen for supported gamepads and process controller wake decisions.',
+ 'bcm-keyboard-hotkeys.service':'Run saved keyboard shortcuts in the desktop session.',
+ 'bcm-ydotoold.service':'Provide virtual input for features that use the BCM input daemon.'
+};
+let serviceWrite=false;
+async function loadServiceSettings(){
+ if(serviceWrite)return;
+ const payload=await api('/api/manager/services');
+ if(!Array.isArray(payload.services)||serviceWrite)return;
+ const list=$('serviceSettings'),stamp=JSON.stringify(payload.services);
+ if(list.dataset.stamp===stamp)return;
+ const focused=list.contains(document.activeElement)?document.activeElement.dataset.unit:'';
+ list.dataset.stamp=stamp;
+ list.replaceChildren(...payload.services.map(row=>{
+  const card=document.createElement('div');
+  card.className='service-setting';
+  const name=document.createElement('strong'),description=document.createElement('p'),status=document.createElement('p');
+  name.textContent=SERVICE_LABELS[row.unit]||row.unit;
+  description.textContent=serviceDescriptions[row.unit]||row.unit;
+  description.className='mini-note';
+  status.textContent=row.installed?['Installed',row.active==='active'?'Running':row.active==='inactive'?'Stopped':row.active==='failed'?'Error':row.active,
+   row.enablement==='enabled'?'Enabled':row.enablement==='disabled'?'Disabled':row.enablement,row.error?'Check unit ownership or status':''].filter(Boolean).join(' · '):'Not Installed';
+  card.append(name,description,status);
+  if(row.canToggle){
+   const enabled=row.enablement!=='enabled';
+   const control=document.createElement('button');
+   control.className='btn';
+   control.dataset.unit=row.unit;
+   control.textContent=enabled?'Enable':'Disable';
+   control.onclick=()=>run(async()=>{
+    if(serviceWrite)return;
+    const warning=row.unit==='bcm-remote.service'?' This stops remote access and safely closes streaming. Finish any active file transfers first.':
+     row.unit==='bcm-controller-gamepads.service'?' This also pauses Controller Wake detection.':'';
+    if(!enabled&&!confirm('Disable '+name.textContent+'?'+warning))return;
+    control.disabled=true;
+    serviceWrite=true;
+    try{
+     const result=await api('/api/manager/services',{unit:row.unit,enabled,confirmed:true});
+     if(result.jobToken)await watchComponentOperation(result,'Change BCM service state');
+    }finally{
+     serviceWrite=false;
+     control.disabled=false;
+     queueLive(['services','remote-settings.json']);
+    }
+   });
+   card.append(control);
+  }
+  return card;
+ }));
+ if(focused)[...list.querySelectorAll('button')].find(button=>button.dataset.unit===focused)?.focus({preventScroll:true});
+}
+let manuals, manualRequest, selectedGuide='readme';
+const contextualGuides={
+ overview:['docs-desktop'],install:['docs-installation_and_updates'],'bcm-remote':['docs-bcm_remote'],
+ screens:['docs-displays_and_audio'],controllers:['docs-controllers'],keyboard:['docs-desktop','keyboard-shortcuts'],
+ clipboard:['docs-desktop','file-transfer'],custom:['docs-custom_actions'],aliases:['docs-action_aliases'],
+ reference:['docs-desktop','shortcut-reference'],steam:['docs-desktop','actions-test'],
+ diagnostics:['docs-maintenance','diagnostics'],'manager-settings':['docs-desktop','manager-settings'],
+ guides:['docs-desktop','guides'],
+};
+async function loadGuides(guide=selectedGuide,anchor=''){
+ selectedGuide=guide;
+ if(!manuals){
+  manualRequest??=api('/api/manager/guides').then(result=>{manuals=result.guides||{};})
+   .finally(()=>{manualRequest=null;});
+  await manualRequest;
+ }
+ if(currentTab==='guides'&&selectedGuide===guide)showGuide(guide,anchor);
+}
+function showGuide(id,anchor='',focus=false){
+ if(!manuals?.[id])return;
+ selectedGuide=id;
+ const article=$('guideContent');
+ if(article.dataset.guide!==id){
+  article.dataset.guide=id;
+  article.innerHTML=manuals[id].html;
+ }
+ renderGuideIndex();
+ if(focus)article.focus({preventScroll:true});
+ const target=(anchor&&document.getElementById('guide-'+anchor))||article;
+ target.scrollIntoView({block:'start'});
+}
+function renderGuideIndex(){
+ const list=$('guideTopics');
+ const query=$('guideSearch').value.trim().toLowerCase();
+ const links=[];
+ for(const [id, guide] of Object.entries(manuals||{})){
+  const heading=query&&guide.headings.find(item=>item.title.toLowerCase().includes(query));
+  const index=query?guide.search.toLowerCase().indexOf(query):0;
+  if(query&&!heading&&index<0)continue;
+  const item=document.createElement('li'),button=document.createElement('button');
+   button.className='btn ghost';
+   button.textContent=guide.title;
+   if(id===selectedGuide)button.setAttribute('aria-current','page');
+   if(query&&index>=0){
+    const snippet=document.createElement('small');
+    snippet.textContent=guide.search.slice(Math.max(0,index-28),index+query.length+45).replace(/\s+/g,' ');
+    button.append(snippet);
+   }
+   button.onclick=()=>showGuide(id,'',true);
+   item.append(button);
+   links.push(item);
+   if(!query&&id===selectedGuide){
+    for(const section of guide.headings.filter(section=>section.depth===2)){
+     const child=document.createElement('li'), jump=document.createElement('button');
+     jump.className='btn ghost guide-heading';
+     jump.textContent=section.title;
+     jump.onclick=()=>showGuide(id,section.anchor,true);
+     child.append(jump);
+     links.push(child);
+    }
+   }
+ }
+ list.replaceChildren(...links);
+ if(!links.length){
+  const empty=document.createElement('li');
+  empty.textContent='No matching guides.';
+  list.append(empty);
+ }
+}
+$('guideSearch').oninput=renderGuideIndex;
+$('guideContent').onclick=event=>{
+ const link=event.target.closest('a[data-guide]');
+ if(!link)return;
+ event.preventDefault();
+ showGuide(link.dataset.guide,link.dataset.anchor,true);
+};
+for(const [page,topic] of Object.entries(contextualGuides)){
+ const title=$(page).querySelector('h2');
+ const heading=document.createElement('header');
+ heading.className='page-heading';
+ const guide=document.createElement('button');
+ guide.className='btn tiny ghost';
+ guide.type='button';
+ guide.dataset.contextGuide=page;
+ guide.textContent=page==='guides'?'Using Guides':'Guide';
+ guide.setAttribute('aria-label','Open guide for '+title.textContent);
+ guide.onclick=()=>tab('guides',...topic);
+ title.replaceWith(heading);
+ heading.append(title,guide);
+}
+const livePending=new Set(), deferredEditors=new Set();
+let liveTimer, liveWatch, liveCursor='', liveRunning=false;
+const catalogKeys=['actions','action-aliases.json','ssh-aliases.json','custom-actions.json','components.json'];
+function editorIdle(view){
+ return currentTab===view&&!changedSections.has(view)&&
+  !document.activeElement?.closest('#'+view+' input,#'+view+' select,#'+view+' textarea');
+}
+function queueLive(keys){
+ keys.forEach(key=>livePending.add(key));
+ if(document.hidden||liveTimer!==undefined||liveRunning)return;
+ liveTimer=setTimeout(()=>{liveTimer=undefined;void flushLive();},180);
+}
+async function refreshPairedDevices(){
+ const result=await api('/api/manager/devices');
+ if(!Array.isArray(result.devices))return;
+ const view=$('dashboardDevices'),key=JSON.stringify(result.devices);
+ if(view.dataset.key!==key){
+  view.dataset.key=key;
+  view.replaceChildren(...result.devices.map(device=>{
+   const line=document.createElement('p');
+   const name=document.createElement('strong');
+   const detail=document.createElement('small');
+   name.textContent=device.name;
+   detail.textContent=' · '+(device.realm==='http'?'Local HTTP':'HTTPS')+
+    (device.scopes.includes('file-transfer')?' · File Transfer':'');
+   line.append(name,detail);
+   return line;
+  }));
+  if(!result.devices.length)view.textContent='No paired devices.';
+ }
+ if(!remoteConnection||currentTab!=='bcm-remote')return;
+ remoteConnection.devices=result.devices;
+ remoteConnection.fileTransfer=result.fileTransfer;
+ $('remoteFileScope').hidden=!result.fileTransfer;
+ $('openFileTransfer').hidden=!result.fileTransfer;
+ renderPairedDevices(result.devices,remoteConnection.streaming);
+ renderRemoteDesktop();
+}
+function loadLiveEditor(section,loader){
+ if(!editorIdle(section)){deferredEditors.add(section);return;}
+ deferredEditors.delete(section);
+ return loader(true);
+}
+async function flushLive(){
+ if(liveRunning||document.hidden||!livePending.size)return;
+ liveRunning=true;
+ const events=new Set(livePending);
+ livePending.clear();
+ const all=events.has('*'),heartbeat=events.has('heartbeat');
+ const has=(...keys)=>all||keys.some(key=>events.has(key));
+ const page=currentTab,tasks=[];
+ const services=has('services','version','components.json','remote-paused.json')||heartbeat;
+ const catalog=has(...catalogKeys);
+ const connections=has('remote-settings.json','remote-stream-layout.json','hardware','services')||heartbeat;
+ const transfers=has('file-transfer-changes.json','file-transfer-progress.json','components.json','remote-devices.json')||heartbeat;
+ if(has('components.json','version','actions','custom-actions.json')||
+    (['overview','install','diagnostics','manager-settings'].includes(page)&&services))tasks.push(loadState());
+ if((page==='bcm-remote'||page==='overview'&&installedModules['bcm-remote'])&&connections)tasks.push(refreshConnectionStatus());
+ if((page==='bcm-remote'||page==='overview'&&installedModules['bcm-remote'])&&(has('remote-devices.json','components.json')||heartbeat))
+  tasks.push(refreshPairedDevices());
+ if(installedModules.fileTransfer&&['clipboard','overview','manager-settings'].includes(page)&&transfers)tasks.push(refreshTransfers(!heartbeat));
+ if(page==='manager-settings'&&services)tasks.push(loadServiceSettings());
+ if(has('manager-ui.json'))tasks.push(loadManagerPreferences());
+ if(page==='screens'){
+  if(has('displays.json')||deferredEditors.has(page))tasks.push(loadLiveEditor(page,loadScreens));
+  else if(has('hardware')||heartbeat){
+   tasks.push(loadDetected(false));
+   if(editorIdle(page))tasks.push(loadDetectedAudio());
+  }
+ }
+ if((page==='bcm-remote'||page==='manager-settings'&&!installedModules['bcm-remote'])&&
+    (has('hardware','wake-on-lan.json','wake-on-lan-observed.json')||heartbeat))
+  tasks.push(refreshLanWake());
+ if(page==='controllers'){
+  if($('controllerWake').open&&!$('controllerWake').contains(document.activeElement)&&
+   (has('controller-hardware','wake-bluetooth.json','controller-wake-devices.json','wake-session-switch.json')||heartbeat))
+   tasks.push(loadWakeDevices());
+  if(installedModules.controllers&&(catalog||has('steam.json','generic.json','preferences.json')||deferredEditors.has(page)))
+   tasks.push(loadLiveEditor(page,loadController));
+ }
+ if(page==='keyboard'&&(catalog||has('hotkeys.json','displays.json')||deferredEditors.has(page)))
+  tasks.push(loadLiveEditor(page,loadKeyboard));
+ if(page==='aliases'&&(catalog||deferredEditors.has(page)))tasks.push(loadLiveEditor(page,loadAliases));
+ if(page==='custom'&&(catalog||deferredEditors.has(page)))tasks.push(loadLiveEditor(page,loadCustomActions));
+ if(page==='reference'&&(catalog||has('steam.json','generic.json','hotkeys.json')))tasks.push(loadReference());
+ if(page==='steam'&&(catalog||has('action-favorites.json')||deferredEditors.has(page)))
+  tasks.push(catalog?loadLiveEditor(page,loadActionsTest):refreshActionFavorites());
+ await Promise.allSettled(tasks);
+ liveRunning=false;
+ if(livePending.size)queueLive([]);
+}
+function watchLocalChanges(){
+ if(document.hidden||liveWatch)return;
+ const watch=new AbortController();
+ liveWatch=watch;
+ void (async()=>{
+  while(!watch.signal.aborted){
+   try{
+    const reply=await api('/api/manager/changes'+(liveCursor?'?since='+encodeURIComponent(liveCursor):''),
+     undefined,false,watch.signal);
+    if(watch.signal.aborted)break;
+    if(!reply.cursor||!Array.isArray(reply.keys))throw Error('Change notifications unavailable');
+    liveCursor=reply.cursor;
+    queueLive(reply.keys.length?reply.keys:['heartbeat']);
+   }catch(error){
+    if(watch.signal.aborted)break;
+    queueLive(['*']);
+    await new Promise(resolve=>setTimeout(resolve,30000));
+   }
+  }
+ })().finally(()=>{
+  if(liveWatch===watch)liveWatch=null;
+  if(!document.hidden)watchLocalChanges();
+ });
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){
+  liveWatch?.abort();
+  liveWatch=null;
+  clearTimeout(liveTimer);
+  liveTimer=undefined;
+ }else{
+  queueLive(['*']);
+  watchLocalChanges();
+ }
+});
+window.addEventListener('focus',()=>queueLive(['heartbeat']));
+document.addEventListener('focusout',()=>{
+ if(deferredEditors.has(currentTab))queueLive(['retry-editor']);
+});
+
  $('quit').onclick=()=>run(async()=>{if(!confirm('Close Bazzite Companion Manager?'))return;await api('/api/stop',{});document.body.innerHTML='<main style="padding:4rem;color:white;font:20px system-ui">Manager closed. You can close this window.</main>';try{window.close()}catch(_){}});
 run(async()=>{
- const state=await loadState();
- if(!state.installed.core&&!state.installed.controllers)tab('install');
+ await Promise.all([loadManagerPreferences(),loadState()]).catch(()=>{});
+ const state=JSON.parse(lastManagerState||'{}');
+ if(state.installed&&!state.installed.core&&!state.installed.controllers)tab('install');
+ queueLive(['*']);
+ watchLocalChanges();
 });
 void watchManagerUpdate();
 </script></body></html>

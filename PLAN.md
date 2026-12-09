@@ -1,10 +1,10 @@
-# BCM Experimental 1.0.3
+# BCM Experimental 1.0.6
 
 Work on `experimental` coordinates Marco G. (`marcog1995`) and Alberto (`AlbiB97`). Alberto's independent listener, tailnet, DNS and Ethernet wake work remains part of the shared implementation. The desktop, Game Mode and streaming work use the same installed backend. The canonical repository is `marcog1995/bazzite-companion-manager`.
 
 ## Current scope
 
-- [x] Keep the Manager, Decky and BCM Remote on version 1.0.3 with the shared BCM package and launcher identity.
+- [x] Keep the Manager, Decky and BCM Remote on version 1.0.6 with the shared BCM package and launcher identity.
 - [x] Preserve one Remote backend with independent Local HTTP, Local HTTPS and Tailscale HTTPS listeners. Keep provider updates and certificate renewal scoped to owned records and the configured network.
 - [x] Keep shared revisions and transaction receipts for controllers, keyboard, profiles and Favorites. Keep Quick Access local. Reuse change notifications and the existing foreground fallback.
 - [x] Preserve the PWA manifest identity, pairing and browser preferences across releases. Verify each complete offline bundle before activation and wait for open drafts, saves and stream shutdown.
@@ -13,7 +13,42 @@ Work on `experimental` coordinates Marco G. (`marcog1995`) and Alberto (`AlbiB97
 - [x] Allow one Game Mode request after an authorized physical controller reconnects within six seconds of resume. A competing event does not block this path. Button-only inference still requires a single unambiguous controller.
 - [x] Validate the incoming update and the installed launcher against the required resources for their respective releases. Keep pairing records under backend ownership during update and rollback.
 
-## Audit changes
+## 1.0.6 modular installation and interface
+
+- [x] Share component script ownership and BCM dependencies between the installer, updater and selective removal. Connect Display Manager restart to System controls, Decky to the controller runtime, and streaming to BCM Remote.
+- [x] Include File Transfer with BCM Remote and separate it from Clipboard and its Linux text tools. Preserve pairing scopes, pending offers, received files and destination settings. Fix missing modules in staged update and cleanup operations.
+- [x] Use runtime component evidence for optional Manager pages and Remote navigation. Refresh catalogs on the existing change feed, scope Remote catalog entries and require the provider for direct display and audio operations. Preserve dormant mappings, aliases, Favorites and Quick Access preferences.
+- [x] Combine action editing and SSH commands with copy controls for alias paths and full commands. Keep SSH export, validation and the existing action invocation paths. Keep archived configurations readable while components are absent.
+- [x] Add one contextual offline guide link per page, improve intrinsic table sizing and confine horizontal overflow to tables and code. Use distinct light theme surfaces and an 860 × 600 logical-pixel native minimum bounded by the work area.
+- [x] Offer one Share or Save File action from the Remote preview. Keep sharing, streamed save and a same-button authenticated attachment fallback.
+- [ ] Record physical mobile attachment behavior, KDE scaling and complete live Bazzite lifecycle checks when hardware and an isolated installation are available.
+
+## 1.0.5 Manager settings, manual and live activity
+
+- [x] Rename the local Overview to Dashboard and align the common navigation order with BCM Remote. Keep host administration and remote Quick Access and Favorites in their respective dashboards. Show recent transfers and pairing on the Manager Dashboard.
+- [x] Keep profile names within their field and lay out New Profile, capture and deletion at the available width. Use a native minimum of 620 × 480 logical pixels, bounded by the available display area. Keep appearance independent of KDE and remote-client preferences. Let the compositor place windows instead of storing display coordinates.
+- [x] Add System Default, Light and Dark with immediate application. Keep Start maximized and Reset Appearance in Manager Settings. Manage only verified BCM Remote, controller-reader and keyboard-listener units. Show installed, running and startup states independently. Preserve startup choices through updates and use capture recovery and the transfer lock for Remote maintenance.
+- [x] Compile the 18 public Markdown documents into a searchable internal manual in the PYZ. Use formatted headings, sections, tables, links and selectable commands. Keep existing technical documentation resources for packaged component compatibility and exclude collaboration files from the integrated manual.
+- [x] Keep a dedicated File Transfer page in the Manager and both Clipboard and File Transfer in BCM Remote. Preserve Clipboard permissions, aliases, Favorites and keyboard and controller workflows. Share a three-file recent activity view and keep a separate complete pending list. New outgoing offers receive their own expiry. Clear Activity changes display history while Clear Temporary Files cancels waiting outgoing offers.
+- [x] Combine BCM Remote settings and scope-checked host tools in Settings. Preserve unsaved alias edits when saving PC preferences. Redirect existing Settings bookmarks that use the legacy tools hash.
+- [x] Open a selected manual guide at the top. Keep explicit heading links targeted and coalesce concurrent manual loads.
+- [x] Use the existing configuration and kernel watcher for a single authenticated local subscription, with keyed changes and bounded foreground fallback. Refresh only the visible page's relevant operations and protect active inputs, unsaved editors, focus and open controller groups.
+- [x] Fix the packaged Manager's change feed. The portable launcher now shares its running extracted Manager with lazy backend imports. Keep watches across creation and replacement of the configuration root, and reread the transfer queue if an event arrives during an existing request.
+- [x] Keep file previews within BCM Remote with a visible Back to BCM Remote button and return focus to the incoming list. Keep the existing authenticated download boundary, direct streaming save and small-file sharing where supported. Viewing a preview leaves the file offer pending.
+- [ ] Verify save and return from the preview on physical iPhone and iPad Home Screen installations, and test Android with large files. Embedded PDF viewing and download destinations depend on the browser. Physical KDE scaling and stream and service transitions remain part of the hardware acceptance round.
+
+## 1.0.4 Manager, File Transfer and display recovery
+
+- [x] Inventory the existing Manager views and preserve their control identities, conditional visibility and backend routes. Overview retains application, service and status controls. Install & updates retains component and method selection, preview, update and the three removal modes. BCM Remote retains independent listeners, certificate setup, advanced TLS, pairing, revocation, streaming and Ethernet Wake. Displays retains profile management, preview, output geometry and audio controls. Controllers retains mappings, preference, test, reference and all Wake-on-Controller operations. Keyboard, Custom actions, Action aliases, SSH commands and Shortcut reference retain their editors, catalogs and imports or exports. Actions Test retains command, action and Clipboard text tests. Diagnostics & docs retains service checks and guides. The Operation Log remains global.
+- [x] Adopt BCM Remote light and dark colors, shared surface and control styles, system typography and matching focus treatment in the existing Manager window. Use stacked cards at narrow widths, two or three columns for independent panels, and full-width editors and logs. Keep the existing navigation and the same Operation Log behavior.
+- [x] Start install choices clear and keep Select All, Install All and individual selection. New invitations default to all available permissions. Send the reviewed permission list only on explicit invitation creation. Existing devices retain their scopes and can gain File Transfer explicitly.
+- [x] Stream file bodies through the existing authenticated listeners. Keep outgoing copies and transfer state in a private SQLite-backed queue, scoped to the intended device. Publish completed incoming data with a no-replace link in the configured receive directory. Track length and SHA-256 during streaming. Keep received files and source originals outside cleanup. Use browser downloads or a detected save picker and retain sent files for retries within seven days.
+- [x] Reuse Remote configuration notifications for incoming file offers, keep File Transfer outside PWA resource caches and defer shell reloads during file selection or active transfers. The native Manager keeps the existing PySide/PyQt and WebKitGTK file choosers and has a KDE dialog fallback for browser app mode.
+- [x] Save a session-identified KScreen snapshot with exact mode ID, refresh and scale values. Wait for owned capture to stop, apply a delta and verify several stable observations. Persist a budget per observed topology and reject repeat commands for the same mismatch. Retain the journal for a missing output or unresolved layout. Show a recovery notice in the global Operation Log.
+- [ ] Verify physical display signal stability on KDE Wayland across HDMI, DisplayPort, mixed refresh rates, HDR and VRR. The host journal did not establish the reported flicker's hardware cause.
+- [ ] Verify the new file flows and browser downloads on physical iOS, iPadOS and Android and with real Tailscale Serve routing. Verify live streaming interference, KDE scaling and suspend, resume and hotplug recovery in an isolated installation.
+
+## 1.0.3 audit changes
 
 - Stream Stop waits for the current start or replacement request before releasing its lease. The browser avoids repeated heartbeat timers while hidden and resumes its existing checks on return. The backend parks its lease watcher while idle.
 - Local HTTP address discovery uses Linux link, IPv4 address and route notifications. The backend checks immediately on a connection change and retains a 30-second fallback while the event socket is available. If the socket is unavailable, the existing service loop still rechecks the address.
@@ -37,9 +72,41 @@ Work on `experimental` coordinates Marco G. (`marcog1995`) and Alberto (`AlbiB97
 - [ ] Verify first install, update, reboot and both removal modes in an isolated Bazzite installation. Confirm Decky Quick Access and another plugin after each removal mode.
 - [ ] Verify Ethernet wake with a real Magic Packet and provider onboarding, renewal and restore in isolated environments. Keep repeat ACME testing on staging.
 
-## Publication
+## Local package and verification
 
-Publish 1.0.3 to the existing `experimental` branch. The stable worktree, public stable branch and release refs are outside this milestone.
+Build and verify 1.0.6 Experimental. Commit the versioned PYZ with the source on the existing experimental branch and keep the Experimental ZIP in the project parent. Publish only to `experimental` after verification. Retain the separate stable worktree, stable packages and the user's active installation.
+
+### 1.0.6 verification
+
+- [x] Passed 200 Python tests and 17 JavaScriptCore tests. Partial installation plans cover Remote and Clipboard independently and verify the actual dependencies of Decky and Display Manager restart. The authenticated transfer fixtures exercised Local HTTP, HTTPS and a simulated Tailscale proxy with Clipboard absent, alongside recipient isolation and revocation tests.
+- [x] Verified Manager navigation after component removal and reinstallation in WebKitGTK, including all contextual guide links, guide-table sizing in three theme modes, alias and full SSH command display, and live File Transfer from a fresh-profile package. Tested layouts at 620 through 3840 CSS pixels and simulated scaling with browser zoom.
+- [x] Launched the packaged native GTK window under X11 and checked its 860 × 600 minimum-size hint. Verified saving an alias and copying a full command in the interactive Manager fixture.
+- [x] Verified the Remote menu's live Clipboard and File Transfer changes, authenticated attachment fallback, pairing, search and streaming controls in WebKitGTK. Reused a single profile with the 1.0.5 packaged PWA and 1.0.6 update fixtures. Pairing and browser preferences survived without a new invitation.
+- [x] Reviewed public links, checked Python, Bash and JSON syntax, and scanned the checkout and package text for private key and common credential patterns. Preserved attribution and pinned third-party assets.
+- [x] Verified the Experimental ZIP and the standalone 1.0.6 PYZ, their matching embedded executable, and the 18 built-in guides from an isolated, source-free directory. Removed the superseded Experimental 1.0.5 archives after verification.
+- [ ] Physical iOS, iPadOS and Android share sheets and downloads, real native KDE scaling, live Bazzite component installation and removal, Game Mode hardware, production DNS, and the real Tailnet remain outside the isolated fixture results.
+
+### 1.0.5 verification
+
+- [x] Passed 198 Python tests and 17 JavaScriptCore tests. New coverage includes paused service transitions, persistent appearance, versioned manual generation, per-offer expiry, activity reset and prevention of treating previews as deliveries.
+- [x] Passed all three WebKitGTK suites. The Manager verified guide selection and reopening at the top, File Transfer recipient focus, five pending files with a three-entry history, themes, and every view at 620 through 3840 CSS pixels including 620 × 480 and portrait windows. Native scaling was simulated with WebKit zoom. A standalone PYZ in a fresh profile received actual file transfer notifications from separate code writing the same spool. Both the open File Transfer page and Dashboard showed completed entries within the event test window without navigation or reload to reveal each new entry.
+- [x] Verified the Remote Clipboard and File Transfer flows, the unified Settings page and its scoped controls, legacy navigation, draft preservation and preview return. Tested both a consecutive-version PWA fixture and the previous 1.0.5 packaged bundle with its unchanged origin, pairing and browser profile.
+- [x] Checked Python, shell and JSON syntax and public documentation link targets.
+- [x] Built and verified the 1.0.5 experimental PYZ and ZIP. Launched the standalone PYZ in an isolated source-free directory and fetched its 18-guide manual over loopback. Matched the embedded PYZ to the standalone file and verified the Stable artifact hashes after replacing the obsolete experimental 1.0.4 files.
+- [ ] Physical iPhone, iPad and Android checks and isolated live systemd and KDE scaling acceptance remain open.
+
+
+### 1.0.4 verification
+
+- [x] Passed 193 Python tests. The added coverage exercises device scope and revocation, transfers over loopback HTTP and TLS fixtures and a simulated Tailscale proxy, multi-file naming, interrupted and concurrent transfers, zero-byte and Unicode files, private spool restart and expiry, no-replace publication and SHA-256 integrity. Display tests cover exact properties, partial application, repeat suppression across process replacement and bounded stability verification. The existing suite retains the simulated stream cycles and the install, rollback, cleanup and shared service checks.
+- [x] Passed 17 JavaScriptCore tests and the Manager, Remote and PWA update WebKitGTK suites. The Manager ran at CSS widths from 620 to 3840 pixels, including a portrait window and zoom at 125%, 150% and 200%. The Remote suite exercised the File Transfer selection and decline UI with fixtures. The 1.0.3 packaged PWA upgraded in the same profile to 1.0.4, keeping its pairing and honoring a draft and an active stream replacement.
+- [x] Compared the original 253 static Manager IDs, 103 data attributes and 64 API paths against the redesigned UI. Captured before-and-after views of Overview, Install & updates, and BCM Remote in an isolated graphical browser.
+- [x] Checked Python, JSON, shell syntax and local documentation link targets.
+- [x] Built and verified the versioned 1.0.4 PYZ and external Experimental ZIP. Checked both archive CRCs, the embedded versus standalone PYZ, its help command, manifest identity and compatibility validation of the 1.0.3 package. Removed the previous Experimental PYZ and ZIP after both new artifacts passed verification. The local Stable checkout and its package hashes matched their starting state.
+- [ ] Physical iPhone, iPad and Android downloads, live tailnet transfers, physical HDR and VRR display signal stability, and end-to-end testing against a real KDE Desktop Mode or Game Mode session remain open. The 8 MiB data fixture checks bounded transfer code and integrity. Maximum-size files and simultaneous real streaming require hardware and network verification.
+
+
+### Prior 1.0.3 evidence
 
 - [x] Passed 176 Python tests, including the 20 simulated stream cycles across the three listener types and fixtures for controller wake, setup, rollback, cleanup and release identity.
 - [x] Passed 17 JavaScriptCore tests and the Manager, Remote and PWA update smoke suites in isolated X11/WebKitGTK sessions. The update suite also migrated the packaged 1.0.2 assets. The two-window fixture exercised a draft, a held stream replacement and the final Stop.

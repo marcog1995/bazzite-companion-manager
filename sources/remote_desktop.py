@@ -100,8 +100,12 @@ def settings():
 
 
 def installed():
-    return (selected() and (ARTIFACT/'web-server').is_file() and
-            (not settings().get('managed') or (PORTABLE/'usr/bin/sunshine').is_file()))
+    if not selected() or not (ARTIFACT/'web-server').is_file():
+        return False
+    try:
+        return not settings().get('managed') or (PORTABLE/'usr/bin/sunshine').is_file()
+    except (OSError,ValueError):
+        return False
 
 
 def selected():
@@ -518,7 +522,8 @@ def service_status():
     bridge_active = active(BRIDGE_UNIT)
     sunshine_active = active(HOST_UNIT)
     return {'bridgeActive':bridge_active,'managedSunshineActive':sunshine_active,
-            'canStop':bridge_active or sunshine_active}
+            'canStop':bridge_active or sunshine_active,
+            'recoveryPending':not bridge_active and not sunshine_active and remote_layout.journal_path().exists()}
 
 
 
@@ -571,9 +576,12 @@ def stop():
 
 
 def stop_and_restore():
-    stop()
-    if remote_layout.journal_path().exists() and not remote_layout.Layout(None,session_kind).restore():
-        raise ValueError('Streaming stopped. Reconnect the original displays and return to KDE Wayland to finish display recovery.')
+    if remote_layout.journal_path().exists():
+        layout = remote_layout.Layout(None,session_kind)
+        if not layout.restore(stop):
+            raise ValueError('Streaming stopped. Reconnect the original displays and return to KDE Wayland to finish display recovery.')
+    else:
+        stop()
 
 
 
@@ -791,7 +799,7 @@ class Sessions:
         return (device.get('digest') == lease['digest'] and 'streaming' in device.get('scopes', [])
                 and access.active_config(lease.get('remote',self.remote)) and installed())
 
-    def recover_layout(self, *, force=False, event=None, requested=False):
+    def recover_layout(self, *, force=False, event=None, capture_stopped=False):
         if not remote_layout.journal_path().exists():
             self.recovery_due = self.recovery_failures = 0
             return True
@@ -800,18 +808,17 @@ class Sessions:
         now = time.monotonic()
         if event is not None and event != self.recovery_event:
             self.recovery_event = event
-            if self.recovery_failures:
-                self.recovery_failures = self.recovery_due = 0
-        if requested and now >= self.recovery_due:
-            self.recovery_failures = 0
+            if self.recovery_failures >= 3 and now >= self.recovery_due:
+                self.recovery_failures = 0
         if not force and (now < self.recovery_due or self.recovery_failures >= 3):
             return False
         self.recovery_due = now+15
         try:
-            return self.layout.restore(stop)
-        except remote_layout.LIFECYCLE_ERRORS:
+            return self.layout.restore(lambda: None if capture_stopped else stop())
+        except remote_layout.LIFECYCLE_ERRORS as error:
             self.recovery_failures += 1
-            print('BCM Remote display recovery is pending. The original layout is saved.',flush=True)
+            if self.recovery_failures == 1:
+                print(f'BCM Remote display recovery is pending. {error}',flush=True)
             return False
 
     def capture_target(self, output, mode):
@@ -861,12 +868,13 @@ class Sessions:
                 if current and self.authorized(current) and time.monotonic() < current['deadline']:
                     raise ValueError('Another approved device is already using Remote Desktop.')
                 self.end()
-                if not self.recover_layout(requested=True):
+                if not self.recover_layout():
                     raise ValueError('Display recovery is pending. Reconnect the original displays and try again.')
                 targeted = self.capture_target(output,mode) if selection == 'current' else None
             config = settings()
             if not config.get('appId'):
                 raise ValueError('Configure Remote Desktop Streaming in the Manager first.')
+            lease_id = replacement or secrets.token_urlsafe(18)
             layout_notice = current.get('layoutNotice','') if replacement is not None else ''
             with release.installation_lock():
                 try:
@@ -880,7 +888,7 @@ class Sessions:
                                 raise ValueError('Profile streaming requires Sunshine managed by BCM.')
                             layout_notice = 'Sunshine uses an existing capture configuration. Keeping the current layout.'
                         else:
-                            layout_notice = self.layout.apply(selection,options)
+                            layout_notice = self.layout.apply(selection,{**options,'_layoutSession':lease_id})
                     if targeted is None:
                         targeted = self.capture_target('',mode)
                     display,alternatives,notice = targeted
@@ -908,7 +916,6 @@ class Sessions:
                     raise
             token = secrets.token_urlsafe(32)
             input_id = secrets.token_urlsafe(18)
-            lease_id = replacement or secrets.token_urlsafe(18)
             dimensions = display_dimensions(preset[0],display)
             self.current = {'device':device,'digest':approved['digest'],'token':token,'client':client,'id':lease_id,
                             'deadline':time.monotonic()+LEASE_SECONDS,'mode':mode,'quality':preset,'config':config,
@@ -967,10 +974,12 @@ class Sessions:
                     or (device is not None and (current['device'] != device or current['id'] != lease_id))):
                 return
             self.current = None
+            stopped = False
             try:
                 self.stop_media(current)
+                stopped = True
             finally:
-                self.recover_layout(force=True)
+                self.recover_layout(force=True,capture_stopped=stopped)
 
     def layout_pending(self):
         with self.lock:

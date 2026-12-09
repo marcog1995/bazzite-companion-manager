@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 
 import bcm_paths
+from components import COMPONENTS, CONTROLLER_RUNTIME, SCRIPTS, has_scripts
 import re
 import secrets
 import shlex
@@ -26,10 +27,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+import queue
+import stat
 import time
 import uuid
 import webbrowser
 import release_manager
+import manager_preferences
 import remote_acme
 from release_manager import KEYBOARD_UNIT, KEYBOARD_UNITS
 from service_maintenance import SYSTEM_UNITS as MANAGED_SYSTEM_UNITS, USER_UNITS as MANAGED_USER_UNITS
@@ -146,7 +150,6 @@ def installed_universal():
             (UNIVERSAL_CONF/'generic.json').is_file())
 
 
-COMPONENTS = ('ssh','clipboard','audio','displays','session','steam','power','system','bcm-remote','remote-desktop','keyboard','display-manager','decky')
 AUDIO_ACTIONS = ('cycle-output','volume-up','volume-down','volume-mute','microphone-cycle','microphone-mute','media-play-pause','media-next','media-previous')
 OPTIONAL_ACTIONS = tuple('audio:'+a for a in AUDIO_ACTIONS)
 CORE_INSTALLER = BASE/'BCM-Toolkit/install-components.py'
@@ -160,7 +163,7 @@ DECKY_PATH = HOME/'homebrew/plugins/BazziteCompanionManager'
 def display_manager_installed():
     # The sudo privileges of this account can come from outside BCM.
     marker=CONF/'display-manager-installed.json'
-    return marker.is_file() and not marker.is_symlink()
+    return marker.is_file() and not marker.is_symlink() and has_scripts(BIN,'system')
 
 
 def _detect_lan_ip():
@@ -191,6 +194,122 @@ def require_connections_backend():
     if not connections_backend_ready():
         raise ValueError('Update the installed Manager from Install & updates to manage connections.')
 
+
+def file_transfer_ready():
+    import remote_access
+    backend = bcm_paths.data_dir(HOME)/'backend'
+    return (remote_access.addon_installed() and (remote_access.app_directory()/'file-transfer.js').is_file()
+            and (backend/'file_transfer.py').is_file()
+            and installed_backend_at_least((1, 0, 4))
+            and (installed_backend_at_least((1, 0, 6)) or has_scripts(BIN,'clipboard')))
+
+
+def file_transfer_state():
+    import file_transfer as files
+    import remote_access
+    transfers = files.Transfers()
+    folder = transfers.folder()
+    warning = ''
+    try:
+        if folder.exists() or transfers.settings.exists():
+            with transfers.receive_directory(folder):
+                pass
+    except (OSError, ValueError):
+        warning = 'The receive folder is unavailable or not writable.'
+    devices = remote_access.devices()
+    names = {key:device['name'] for key,device in devices.items()}
+    recipients = [{'id':key,'name':device['name'],'realm':device.get('realm','https')}
+                  for key,device in devices.items() if files.SCOPE in device['scopes']]
+    return {'available': file_transfer_ready(), 'folder': str(folder), 'warning': warning,
+            'recipients': recipients, 'names': names, 'retention': transfers.retention(), **transfers.activity()}
+
+
+def manage_file_transfer(server, data):
+    import file_transfer as files
+    transfers = files.Transfers()
+    operation = data.get('operation')
+    if operation == 'retention':
+        transfers.set_retention(data.get('seconds'))
+        return {}
+    if operation == 'clear-activity':
+        transfers.clear_activity()
+        return {}
+    if operation == 'clear-staged' and data.get('confirmed') is True:
+        transfers.clear_staged()
+        return {}
+    if operation == 'cancel':
+        transfers.remove(data.get('id'))
+        return {}
+    if not file_transfer_ready():
+        raise ValueError('Install Clipboard & File Transfer and update the installed BCM Remote backend first.')
+    if operation == 'open':
+        with transfers.receive_directory():
+            subprocess.Popen(['xdg-open', str(transfers.folder())], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        return {}
+    if operation in ('directory', 'choose'):
+        if not server.transfer_picker.acquire(blocking=False):
+            raise ValueError('Finish choosing files in the open dialog first.')
+        try:
+            paths = server.choose_transfer_files(operation == 'directory')
+            if operation == 'directory':
+                if paths:
+                    transfers.set_folder(paths[0])
+                return {}
+            picked = {}
+            rows = []
+            for entry in dict.fromkeys(paths[:64]):
+                path = Path(entry)
+                try:
+                    info = path.lstat()
+                    if not stat.S_ISREG(info.st_mode):
+                        continue
+                    files.filename(path.name)
+                except (OSError, ValueError):
+                    continue
+                key = uuid.uuid4().hex
+                picked[key] = path
+                rows.append({'id': key, 'name': path.name, 'size': info.st_size})
+            with server.transfer_lock:
+                server.transfer_paths = picked
+            return {'files': rows}
+        finally:
+            server.transfer_picker.release()
+    if operation != 'send':
+        raise ValueError('Choose a file transfer action.')
+    key = files.identifier(data.get('id'))
+    recipient = files.identifier(data.get('device'))
+    with server.transfer_lock:
+        path = server.transfer_paths.get(key)
+    if path is None:
+        raise ValueError('Choose this file again.')
+    if not files.authorized(recipient):
+        raise ValueError('This device can no longer receive files.')
+    if not server.transfer_send.acquire(blocking=False):
+        raise ValueError('Other files are being prepared. Try again shortly.')
+    try:
+        with files.maintenance_gate():
+            if not file_transfer_ready():
+                raise ValueError('File Transfer is unavailable during maintenance.')
+            transfers.enqueue(key, recipient, path)
+        with server.transfer_lock:
+            server.transfer_paths.pop(key, None)
+    except PermissionError:
+        raise ValueError('This device or file is no longer available.') from None
+    finally:
+        server.transfer_send.release()
+    return {}
+
+
+def external_transfer_picker(folder):
+    title = 'Choose a receive folder' if folder else 'Choose files to send'
+    if shutil.which('kdialog'):
+        mode = ['--getexistingdirectory'] if folder else ['--getopenfilename', '--multiple', '--separate-output']
+        command = ['kdialog', '--title', title, *mode, str(HOME)]
+    else:
+        raise ValueError('Open the Manager in its desktop window to choose files.')
+    result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+    return result.stdout.splitlines() if result.returncode == 0 else []
 
 def connection_statuses(entries=None, tailscale=None):
     import remote_access as access
@@ -273,7 +392,11 @@ def apply_remote_config(config, *, verify_https=False):
                 raise ValueError('Two BCM Remote connections cannot listen on the same address and port.')
     access.save_connections({**entries,kind:config})
     try:
-        if _fresh_status(access.UNIT,user=True) != 'active':
+        from service_maintenance import remote_paused
+        if remote_paused(HOME):
+            if config.get('enabled'):
+                raise ValueError('Enable BCM Remote in Manager Settings before changing its connections.')
+        elif _fresh_status(access.UNIT,user=True) != 'active':
             result = script_check(['systemctl','--user','enable','--now',access.UNIT],12)
             if result['code']:
                 raise ValueError('Could not start the shared BCM Remote backend.')
@@ -492,20 +615,14 @@ def installed_components():
     import remote_access
     import remote_desktop
     return {
+      **{component:has_scripts(BIN,component) for component in SCRIPTS if component != CONTROLLER_RUNTIME},
       # A valid owned shell block repairs a stale manifest after earlier upgrades.
       'ssh': release_manager.managed_ssh_installed(),
-      'clipboard': (BIN/'clipboard-ssh').is_file(),
-      'audio': (BIN/'audio-control').is_file(),
-      'displays': (BIN/'display-profiles').is_file(),
-      'session': (BIN/'session-switch').is_file(),
-      'steam': (BIN/'steam-ssh').is_file(),
-      'power': (BIN/'power-ssh').is_file(),
       'keyboard': any(status(unit) not in ('unknown','not-installed') for unit in KEYBOARD_UNITS),
       'display-manager': display_manager_installed(),
-      'system': (BIN/'system-control').is_file(),
       'decky': decky_plugin_installed(),
       'bcm-remote': remote_access.addon_installed(),
-      'remote-desktop': remote_desktop.selected(),
+      'remote-desktop': remote_access.addon_installed() and remote_desktop.installed(),
     }
 
 
@@ -518,11 +635,10 @@ def visible_category(category, states=None):
 
 def visible_target(target,category,states=None):
     states=states if states is not None else installed_components()
-    if not visible_category(category,states):return False
-    # These actions have a real executable/permission dependency beyond labels.
+    # These actions depend on their provider even when grouped under System.
     if target=='builtin:DisplayManagerRestart':return bool(states.get('display-manager'))
     if target=='builtin:SteamScreenLock':return bool(states.get('steam'))
-    return True
+    return visible_category(category,states)
 
 
 def selectable_actions():
@@ -533,6 +649,7 @@ def selectable_actions():
                   if t.get('aliases') and visible_target(t['target'],t.get('category'),available))
 
 def response_state():
+    from host_dependencies import COMMANDS
     path=Path('/usr/local/libexec/bazzite-companion-manager/keyboard_hotkeys.py')
     hotkey_ready = path.exists() and 'CONFIGURABLE_HOTKEYS' in path.read_text(errors='replace')
     app_state=release_manager.launcher_state()
@@ -542,17 +659,30 @@ def response_state():
     has_install=bool(installed_core() or app_state.get('installed'))
     needs_self_update=bool(can_self_update and has_install and (
         app_state.get('version')!=APP_VERSION or (installed_core() and core_ver!=APP_VERSION)))
+    components = installed_components()
+    commands = {command for group in COMMANDS.values() for command in group}
+    commands.update(('python3','systemctl','systemd-run','loginctl','konsole','sudo','visudo','xprop','rpm-ostree'))
+    available = {command:bool(shutil.which(command) or command == 'sshd' and Path('/usr/sbin/sshd').is_file())
+                 for command in sorted(commands)}
+    try:
+        custom = bool(available_custom_commands())
+    except (OSError,ValueError):
+        custom = False
     return {'version':APP_VERSION,'versionLabel':APP_VERSION_LABEL,'application':app_state,
             'installedCoreVersion':core_ver,
             'canSelfUpdate':can_self_update,
             'needsSelfUpdate':needs_self_update,
             'installed':{'core':installed_core(), 'controllers':installed_universal()},
-            'components':installed_components(),
+            'components':components,
+            'fileTransfer':file_transfer_ready(),
+            'customActions':custom,
             'preferredController':preferred_controller(),
             'controllerOrder':controller_order(),
             'services':visible_services(),
             'interfaces':interface_states(),
-            'dependencies':{x:bool(shutil.which(x) or (x=='sshd' and Path('/usr/sbin/sshd').exists())) for x in ['python3','systemctl','systemd-run','loginctl','konsole','sudo','visudo','kscreen-doctor','pactl','playerctl','wl-copy','wl-paste','ydotool','ydotoold','xclip','xprop','sshd','bluetoothctl','nmcli','rpm-ostree']},
+            'dependencies':available,
+            'missingDependencies':{component:[command for command in group if not available[command]]
+                                   for component,group in COMMANDS.items() if components[component]},
             'hotkeysReady':hotkey_ready,
             'session': script_check([str(BIN/'session-switch'),'status'],4)['output'].strip()
             if (BIN/'session-switch').is_file() else 'Not installed'}
@@ -881,16 +1011,42 @@ def installed_display_names():
         return []
 
 
-def get_aliases():
+def get_aliases(*, commands=False):
     result=ALIASES.alias_listing(outputs=installed_display_names())
     state=installed_components()
-    result['targets']=[t for t in result['targets'] if visible_target(t.get('target'),t.get('category'),state)]
+    descriptors=ALIASES.available_targets() if commands else {}
+    custom={f'custom:{name}' for name in available_custom_commands()}
+    result['targets']=[t for t in result['targets']
+                       if visible_target(t['target'],t.get('category'),state)
+                       and (not t['target'].startswith('custom:') or t['target'] in custom)]
     for target in result['targets']:
         target['minHoldMs']=CONTROLLER.minimum_hold_ms('target:'+target['target'])
         target['defaultAlias']=ALIASES.default_alias(target['target'])
+        if commands:
+            descriptor=descriptors.get(target['target']) or ALIASES._hdr_target(target['target'])
+            if descriptor:
+                target['command']=ssh_target_command(descriptor)
     visible={t['target'] for t in result['targets']}
     result['aliases']=[a for a in result['aliases'] if a['target'] in visible]
     return result
+
+
+def ssh_target_arguments(descriptor):
+    kind, name, *args = descriptor
+    prefix = '~/.local/share/bazzite-companion-manager/bin/'
+    if kind == 'builtin':
+        return [prefix+name, *args]
+    if kind == 'custom':
+        return [str(CUSTOM_BIN/name), *args]
+    operation = {'profile':'apply', 'profile-preview':'preview', 'profile-show':'show', 'hdr':'hdr'}[kind]
+    return [prefix+'display-profiles', operation, name, *args]
+
+
+def ssh_target_command(descriptor):
+    executable, *args = ssh_target_arguments(descriptor)
+    # Keep tilde expansion for the managed bin prefix and quote every argument.
+    prefix = '~/' + shlex.quote(executable[2:]) if executable.startswith('~/') else shlex.quote(executable)
+    return ' '.join((prefix, *map(shlex.quote,args)))
 
 
 @controller_config_lock()
@@ -1028,6 +1184,18 @@ def custom_script_command(action):
     if value is None:return None
     name,args=custom_action_entry(value)
     return [str(valid_custom_script(name)),*args]
+
+
+def available_custom_commands():
+    commands = {}
+    for action,value in load_custom_actions()['actions'].items():
+        name, args = custom_action_entry(value)
+        try:
+            path = valid_custom_script(name)
+        except ValueError:
+            continue
+        commands[action] = [str(path), *args]
+    return commands
 
 
 @controller_config_lock()
@@ -2011,7 +2179,7 @@ def launch_manager_update(http, package, plan):
     try:
         staged = jobdir / ('release.pyz' if plan['kind'] == 'pyz' else 'release.zip')
         shutil.copyfile(package, staged)
-        for script in ('update_install.py','release_manager.py','bcm_paths.py','install_selected.py','decky_installer.py'):
+        for script in ('update_install.py','release_manager.py','bcm_paths.py','components.py','install_selected.py','decky_installer.py'):
             shutil.copy2(Path(__file__).parent / script, jobdir / script)
         launcher = jobdir / 'run-update.sh'
         command = shlex.join([sys.executable,str(jobdir / 'update_install.py'),
@@ -2085,7 +2253,7 @@ def selective_remove_preview(components,choice):
 
 def stage_cleanup_modules(directory):
     source = Path(__file__).parent
-    for name in ('release_manager.py','bcm_paths.py','remote_access.py','remote_tailscale.py','remote_desktop.py',
+    for name in ('release_manager.py','bcm_paths.py','components.py','file_transfer.py','remote_access.py','remote_tailscale.py','remote_desktop.py',
                  'remote_layout.py','display_discovery.py','host_dependencies.py','wake_on_controller.py','wake_on_lan.py',
                  'remote_acme.py','remote_dns.py','selective_uninstall.py','decky_installer.py'):
         shutil.copy2(source/name,directory/name)
@@ -2369,7 +2537,7 @@ def open_document(key):
 
 
 
-def ssh_command_catalog():
+def ssh_command_catalog(known=None):
     """Single-source SSH command inventory; refreshes saved display profiles and custom actions.
 
     Entries document a literal command to paste into an SSH client's script
@@ -2378,9 +2546,7 @@ def ssh_command_catalog():
     groups=[]
     state=installed_components()
     def add(group, title, commands):
-        commands=[x for x in commands if visible_category(x[3],state) and
-                  (group!='system' or state.get('system')) and
-                  (x[0]!='Steam Screen Lock' or state.get('steam'))]
+        commands=[entry for entry in commands if visible_category(entry[3],state)]
         if not commands:return
         groups.append({'id':group, 'title':title, 'entries':[
             {'id':group+'-'+hashlib.sha256((name+'\0'+command).encode('utf-8')).hexdigest()[:12], 'name':name, 'command':command,
@@ -2459,16 +2625,17 @@ def ssh_command_catalog():
         item('Safe clipboard probe','~/.local/share/bazzite-companion-manager/bin/clipboard-ssh --probe','Check tools/session and whether clipboard text exists; does not print the text.','clipboard'),
     ])
     custom=[]
-    for action,value in sorted(load_custom_actions()['actions'].items()):
-        filename,argv=custom_action_entry(value)
-        cmd=shlex.join([str(CUSTOM_BIN/filename),*argv])
+    for action,argv in sorted(available_custom_commands().items()):
+        cmd=shlex.join(argv)
         custom.append(item(action,cmd,'Your registered executable and fixed arguments. Run only trusted scripts.','custom'))
     add('custom','Custom actions',custom)
-    known=ALIASES.alias_listing(outputs=installed_display_names())
+    if known is None:
+        known=ALIASES.alias_listing(outputs=installed_display_names())
+    by_target={t['target']:t for t in known['targets']}
     alias_commands=[]
     for entry in known['aliases']:
         alias=entry['name'];target=entry['target']
-        desc=next((t for t in known['targets'] if t['target']==target),None)
+        desc=by_target.get(target)
         if not visible_target(target,desc['category'] if desc else 'custom',state):continue
         alias_commands.append(item(alias,'~/.local/share/bazzite-companion-manager/bin/'+alias,
             desc['label'] if desc else target,
@@ -2478,16 +2645,13 @@ def ssh_command_catalog():
     # Keep full commands and aliases in the same source for SSH and Actions Test.
     # Keep underlying commands available for local Actions Test, alongside
     # one-word SSH aliases where configured.
-    def full_for_target(target):
-        desc=ALIASES.target_descriptor(target)
-        if desc[0]=='builtin':return ['~/.local/share/bazzite-companion-manager/bin/'+desc[1],*desc[2:]]
-        if desc[0]=='profile':return ['~/.local/share/bazzite-companion-manager/bin/display-profiles','apply',desc[1]]
-        if desc[0]=='profile-preview':return ['~/.local/share/bazzite-companion-manager/bin/display-profiles','preview',desc[1]]
-        if desc[0]=='profile-show':return ['~/.local/share/bazzite-companion-manager/bin/display-profiles','show',desc[1]]
-        if desc[0]=='hdr':return ['~/.local/share/bazzite-companion-manager/bin/display-profiles','hdr',desc[1],desc[2]]
-        if desc[0]=='custom':return [str(CUSTOM_BIN/desc[1]),*desc[2:]]
-        return []
-    by_command={shlex.join(full_for_target(x['target'])):x['name'] for x in known['aliases']}
+    descriptors=ALIASES.available_targets()
+    by_command={}
+    for entry in known['aliases']:
+        target=entry['target']
+        descriptor=descriptors.get(target) or ALIASES._hdr_target(target)
+        if descriptor:
+            by_command[shlex.join(ssh_target_arguments(descriptor))]=entry['name']
     # Prefer exact argv matching over shell-string comparisons.
     for group in groups:
         for entry in group['entries']:
@@ -2581,12 +2745,12 @@ def actions_test_catalog(source=None):
                 (group['id']=='aliases' and any(a['name']==item['name'] and a['target']=='builtin:ClipboardRead'
                        for a in ALIASES.alias_listing()['aliases']))):
                 continue  # Read sensitive clipboard contents only via an SSH terminal.
+            high_risk=test_action_requires_confirmation(group,item)
             entries.append({k:item[k] for k in ('id','name','command','description','component','input','risk')}
                            |{'requiresText':((group['id'],item['name']) in TEXT_TEST_ENTRIES or
                                              (group['id']=='aliases' and ALIASES.accepts_clipboard_arguments(item['name']))),
-                             'highRisk':test_action_requires_confirmation(group,item),
-                             'confirmPhrase':test_action_confirmation_phrase(item)
-                                              if test_action_requires_confirmation(group,item) else ''})
+                             'highRisk':high_risk,
+                             'confirmPhrase':test_action_confirmation_phrase(item) if high_risk else ''})
         groups.append({'id':group['id'],'title':group['title'],'entries':entries})
     return {'groups':groups}
 
@@ -2596,10 +2760,11 @@ def resolve_test_action(action_id, text_value=''):
         raise ValueError('Choose an action from the menu')
     # Authorize by the Actions Test allowlist, not the broader SSH catalog.
     # This also prevents a caller guessing the ID of a clipboard-read command.
-    allowed={e['id'] for g in actions_test_catalog()['groups'] for e in g['entries']}
+    catalog=ssh_command_catalog()['groups']
+    allowed={e['id'] for g in actions_test_catalog(catalog)['groups'] for e in g['entries']}
     if action_id not in allowed:
         raise ValueError('This action cannot be run from Actions Test')
-    matches=[(g,e) for g in ssh_command_catalog()['groups'] for e in g['entries'] if e['id']==action_id]
+    matches=[(g,e) for g in catalog for e in g['entries'] if e['id']==action_id]
     if len(matches)!=1:raise ValueError('Action no longer exists. Refresh the menu.')
     group,item=matches[0]
     action_name=item['name']
@@ -3072,13 +3237,34 @@ class Handler(BaseHTTPRequestHandler):
                 token=parse_qs(path.query).get('token',[''])[0]
                 data=component_job_status(token)
             elif path.path=='/api/update/log':data=manager_update_status(self.server)
+            elif path.path=='/api/file-transfer':data=file_transfer_state()
+            elif path.path=='/api/manager/changes':
+                from urllib.parse import parse_qs
+                cursor = parse_qs(path.query,max_num_fields=1).get('since',[''])[0]
+                if not re.fullmatch(r'[0-9]{0,24}',cursor):
+                    raise ValueError('Invalid Manager change cursor.')
+                watcher = self.server.change_watcher()
+                data = watcher.local_changes(cursor) if watcher else None
+                if data is None:
+                    return self._json(503,{'error':'Change notifications are temporarily unavailable.'})
+            elif path.path=='/api/manager/guides':
+                manual = Path(__file__).with_name('guides.json')
+                data=json.loads(manual.read_text(encoding='utf-8'))
+            elif path.path=='/api/manager/settings':data=manager_preferences.settings()
+            elif path.path=='/api/manager/services':
+                import service_maintenance
+                data={'services':[service_maintenance.unit_info(unit,HOME)
+                                  for unit in (*MANAGED_USER_UNITS,*MANAGED_SYSTEM_UNITS)]}
+            elif path.path=='/api/manager/devices':
+                import remote_access
+                data={'fileTransfer':file_transfer_ready(),'devices':remote_access.public_devices()}
             elif path.path=='/api/lan/wake':data=wake_on_lan.inventory(HOME)
             elif path.path=='/api/lan/remote':
                 import remote_access
                 import remote_desktop
                 report = connection_statuses()
                 data={**remote_access.public_settings(lan_ip=_detect_lan_ip()),**report,
-                      'automaticSetup':remote_acme.status(),
+                      'automaticSetup':remote_acme.status(),'fileTransfer':file_transfer_ready(),
                       'streaming':remote_desktop.status(diagnostics=True)}
                 if data['streaming']['installed']:
                     data['streaming']['displays']=connected_displays().get('connected', [])
@@ -3108,7 +3294,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/hotkeys':
                 h=get_hotkeys();data={'hotkeys':h,'conflicts':keyboard_conflicts(h)}
             elif path.path=='/api/actions':data=load_custom_actions()
-            elif path.path=='/api/aliases':data=get_aliases()
+            elif path.path=='/api/aliases':
+                data=get_aliases(commands=path.query == 'commands=1')
+                if path.query == 'commands=1':
+                    data['commands']=ssh_command_catalog(data)['groups']
             elif path.path=='/api/supported-actions':data={'actions':supported_actions()}
             elif path.path=='/api/reference':data=shortcut_reference()
             elif path.path=='/api/ssh-commands':data=ssh_command_catalog()
@@ -3168,7 +3357,20 @@ class Handler(BaseHTTPRequestHandler):
             data=json.loads(self.rfile.read(size).decode('utf-8'))
             if not isinstance(data,dict):raise ValueError('Invalid request data')
             path=urlparse(self.path).path
-            if path=='/api/lan/remote':
+            if path=='/api/file-transfer':out=manage_file_transfer(self.server,data)
+            elif path=='/api/manager/settings':out=manager_preferences.save(data)
+            elif path=='/api/manager/services':
+                import service_maintenance
+                unit,enabled = data.get('unit'),data.get('enabled')
+                if unit not in service_maintenance.TOGGLE_UNITS or type(enabled) is not bool or data.get('confirmed') is not True:
+                    raise ValueError('Confirm the change to a managed BCM service.')
+                if unit in MANAGED_SYSTEM_UNITS:
+                    out=terminal_action([sys.executable,str(SERVICE_MAINTENANCE),
+                                         '--enable' if enabled else '--disable',unit],
+                                        'Change BCM service state',track_completion=True)
+                else:
+                    out=service_maintenance.set_enabled(unit,enabled,HOME)
+            elif path=='/api/lan/remote':
                 import remote_access
                 operation=data.get('operation')
                 if operation=='enable':
@@ -3207,6 +3409,10 @@ class Handler(BaseHTTPRequestHandler):
                         config = remote_access.connection(kind)
                         if connection_statuses({kind:config})['status'].get(kind,{}).get('state') != 'Active':
                             raise ValueError('Choose an active connection for pairing.')
+                        if not file_transfer_ready():
+                            data.pop('file-transfer',None)
+                        if not has_scripts(BIN,'clipboard'):
+                            data['clipboard']=False
                         out=remote_access.invite(data,owner=self.server.secret,config=config)
                         self.server.created_invite=True
                 elif operation=='cancel-invite':
@@ -3214,7 +3420,16 @@ class Handler(BaseHTTPRequestHandler):
                     out={}
                 elif operation=='revoke':
                     remote_access.revoke(data.get('id'))
+                    import file_transfer
+                    file_transfer.Transfers().cleanup()
                     out=remote_access.public_settings()
+                elif operation=='file-transfer-permission':
+                    if data.get('enabled') is True and not file_transfer_ready():
+                        raise ValueError('Install or update BCM Remote to use File Transfer.')
+                    remote_access.set_device_permission(data.get('id'),data.get('enabled'),'file-transfer')
+                    import file_transfer
+                    file_transfer.Transfers().cleanup()
+                    out={}
                 elif operation=='streaming-permission':
                     remote_access.streaming_permission(data.get('id'),data.get('enabled'))
                     out={}
@@ -3355,7 +3570,31 @@ class LocalServer(ThreadingHTTPServer):
         self.invite_lock = threading.Lock()
         self.closing = False
         self.created_invite = False
+        self.choose_transfer_files = external_transfer_picker
+        self.transfer_picker = threading.Lock()
+        self.transfer_lock = threading.Lock()
+        self.transfer_send = threading.BoundedSemaphore(2)
+        self.transfer_paths = {}
+        self._changes = None
+        self._changes_lock = threading.Lock()
         super().__init__(*args, **kwargs)
+
+    def change_watcher(self):
+        with self._changes_lock:
+            if self._changes is None and not self.closing:
+                from remote_sync import ConfigurationChanges
+                try:
+                    self._changes = ConfigurationChanges(local=True)
+                except OSError:
+                    return None
+            return self._changes
+
+    def server_close(self):
+        with self._changes_lock:
+            self.closing = True
+            if self._changes is not None:
+                self._changes.close()
+        super().server_close()
 
     def process_request(self, request, client_address):
         if not self._slots.acquire(blocking=False):
@@ -3389,13 +3628,13 @@ def _run_qt_dedicated_window(http, url):
     """Open BCM in a native Qt6 (PySide6 / PyQt6) desktop window."""
     try:
         from PySide6.QtCore import QTimer, QUrl
-        from PySide6.QtGui import QColor, QIcon
+        from PySide6.QtGui import QIcon
         from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow
         from PySide6.QtWebEngineCore import QWebEngineSettings
         from PySide6.QtWebEngineWidgets import QWebEngineView
     except ImportError:
         from PyQt6.QtCore import QTimer, QUrl  # type: ignore
-        from PyQt6.QtGui import QColor, QIcon  # type: ignore
+        from PyQt6.QtGui import QIcon  # type: ignore
         from PyQt6.QtWidgets import QApplication, QFileDialog, QMainWindow  # type: ignore
         from PyQt6.QtWebEngineCore import QWebEngineSettings  # type: ignore
         from PyQt6.QtWebEngineWidgets import QWebEngineView  # type: ignore
@@ -3414,19 +3653,19 @@ def _run_qt_dedicated_window(http, url):
     win.setWindowTitle(f'Bazzite Companion Manager {APP_VERSION_LABEL}')
     if icon_file.is_file():
         win.setWindowIcon(QIcon(str(icon_file)))
-    win.setMinimumSize(860, 560)
     screen = app.primaryScreen()
     if screen is not None:
         avail = screen.availableGeometry()
-        w = min(1320, max(860, avail.width() - 80))
-        h = min(860, max(560, avail.height() - 80))
-        win.resize(w, h)
+        minimum, (w,h) = manager_preferences.window_size(avail.width(),avail.height())
+        win.setMinimumSize(*minimum)
+        win.resize(w,h)
         win.move(avail.x() + (avail.width() - w) // 2, avail.y() + (avail.height() - h) // 2)
     else:
-        win.resize(1280, 840)
+        win.setMinimumSize(manager_preferences.MIN_WIDTH,manager_preferences.MIN_HEIGHT)
+        win.resize(1280,840)
 
     view = QWebEngineView(win)
-    view.page().setBackgroundColor(QColor('#10141c'))
+    view.page().setBackgroundColor(app.palette().window().color())
     settings = view.settings()
     settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
     settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanPaste, True)
@@ -3447,8 +3686,27 @@ def _run_qt_dedicated_window(http, url):
     view.page().profile().downloadRequested.connect(on_download)
     win.setCentralWidget(view)
 
+    picker_request = queue.Queue()
+
+    def choose_transfer_files(folder):
+        result = queue.Queue(1)
+        picker_request.put((folder, result))
+        return result.get(timeout=300)
+
+    http.choose_transfer_files = choose_transfer_files
     stop_timer = QTimer(win)
     def check_server_stopped():
+        try:
+            folder, result = picker_request.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            if folder:
+                path = QFileDialog.getExistingDirectory(win, 'Choose a receive folder')
+                paths = [path] if path else []
+            else:
+                paths, _ = QFileDialog.getOpenFileNames(win, 'Choose files to send')
+            result.put(paths)
         if getattr(http, 'stop_requested', False):
             stop_timer.stop()
             win.close()
@@ -3458,7 +3716,7 @@ def _run_qt_dedicated_window(http, url):
 
     with _serve_desktop_window(http):
         view.load(QUrl(url))
-        win.showMaximized()
+        win.showMaximized() if manager_preferences.settings()['startMaximized'] else win.show()
         app.exec()
     return True
 
@@ -3516,6 +3774,35 @@ def _run_webkit_desktop_window(http, url):
 
     session.connect('download-started', on_download)
 
+    def choose_transfer_files(folder):
+        paths = queue.Queue(1)
+
+        def open_picker():
+            dialog = Gtk.FileChooserDialog(
+                title='Choose a receive folder' if folder else 'Choose files to send',
+                modal=True, transient_for=app.get_active_window(), destroy_with_parent=True,
+                action=Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN)
+            dialog.set_select_multiple(not folder)
+            dialog.add_button('Cancel', Gtk.ResponseType.CANCEL)
+            dialog.add_button('Choose', Gtk.ResponseType.ACCEPT)
+
+            def finish(chooser, response):
+                selected = []
+                if response == Gtk.ResponseType.ACCEPT:
+                    model = chooser.get_files()
+                    selected = [model.get_item(i).get_path() for i in range(model.get_n_items())]
+                chooser.destroy()
+                paths.put([path for path in selected if path])
+
+            dialog.connect('response', finish)
+            dialog.present()
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(open_picker)
+        return paths.get(timeout=300)
+
+    http.choose_transfer_files = choose_transfer_files
+
     def activate(application):
         window = Gtk.ApplicationWindow(application=application,
                                        title=f'Bazzite Companion Manager {APP_VERSION_LABEL}')
@@ -3524,10 +3811,17 @@ def _run_webkit_desktop_window(http, url):
             theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
             theme.add_search_path(str(icon.parent))
             window.set_icon_name(icon.stem)
-        window.set_default_size(1320, 860)
+        monitor = Gdk.Display.get_default().get_monitors().get_item(0)
+        workarea = getattr(monitor,'get_workarea',None)
+        geometry = workarea() if workarea else monitor.get_geometry() if monitor else None
+        minimum, initial = manager_preferences.window_size(
+            geometry.width if geometry else 1440,geometry.height if geometry else 960)
+        window.set_size_request(*minimum)
+        window.set_default_size(*initial)
         window.set_child(view)
         view.load_uri(url)
-        window.maximize()
+        if manager_preferences.settings()['startMaximized']:
+            window.maximize()
         window.present()
 
     def check_server_stopped():
@@ -3555,8 +3849,9 @@ def _run_app_mode_browser_window(http, url):
         '--no-first-run',
         '--no-default-browser-check',
         '--window-size=1320,860',
-        '--start-maximized',
     ]
+    if manager_preferences.settings()['startMaximized']:
+        common_flags.append('--start-maximized')
     if os.environ.get('DISPLAY'):
         # Flatpak's Wayland identity may group this window under the browser.
         common_flags.append('--ozone-platform=x11')
@@ -3688,6 +3983,9 @@ def serve(no_browser=False, port=0, restart_fd=-1, force_browser=False):
 
 
 if __name__=='__main__':
+    # Share the extracted Manager with lazy backend imports in a PYZ launch.
+    # Importing it a second time from the archive cannot open the bundled toolkit paths.
+    sys.modules['manager'] = sys.modules[__name__]
     ap=argparse.ArgumentParser(description='Portable Bazzite Companion Manager')
     ap.add_argument('--set-preferred-controller',choices=CONTROLLER_KINDS,help=argparse.SUPPRESS)
     ap.add_argument('--no-browser',action='store_true')

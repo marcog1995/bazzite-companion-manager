@@ -30,11 +30,14 @@ class ConfigurationChanges:
     """Notify connected phones when any interface writes a shared configuration file."""
     events = struct.Struct('iIII')
 
-    def __init__(self):
+    def __init__(self, *, local=False):
         self.lock = threading.Condition()
         self.cursor = str(secrets.randbits(64))
+        self.initial_cursor = int(self.cursor)
         self.hotplug_cursor = self.cursor
         self.closed = False
+        self.local = local
+        self.recent = {}
         self.slots = threading.BoundedSemaphore(4)
         libc = ctypes.CDLL(None, use_errno=True)
         self.fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
@@ -46,12 +49,23 @@ class ConfigurationChanges:
             bcm.CONF: {'controllers','displays.json','hotkeys.json','preferences.json',
                       'custom-actions.json','action-aliases.json','ssh-aliases.json','action-favorites.json',
                       'remote-controller-preference.json','components.json','version',
-                      'wake-on-lan.json','wake-on-lan-observed.json'},
+                      'wake-on-lan.json','wake-on-lan-observed.json',
+                      'file-transfer-changes.json', access.DEVICES.name},
             bcm.UNIVERSAL_CONF: {'steam.json','generic.json'},
             bcm.BIN.parent: {bcm.BIN.name,bcm.CUSTOM_BIN.name},
             bcm.BIN: None, bcm.CUSTOM_BIN: None,
         }
-        self.interests.setdefault(bcm.HOME,set()).add('.bashrc')
+        if local:
+            self.interests[bcm.CONF].update({'file-transfer-progress.json','manager-ui.json',
+                                            'remote-settings.json','remote-stream-layout.json','remote-paused.json','wake-bluetooth.json',
+                                            'controller-wake-devices.json','wake-session-switch.json'})
+            systemd = bcm.HOME/'.config/systemd/user'
+            self.interests[systemd] = {'default.target.wants'}
+            self.interests[systemd/'default.target.wants'] = None
+        # Keep a watch above the settings root so first install and Complete
+        # Cleanup can create a new directory without stranding the old watch.
+        self.interests.setdefault(bcm.HOME,set()).update({'.bashrc', '.config'})
+        self.interests.setdefault(bcm.CONF.parent,set()).add(bcm.CONF.name)
         config_home = Path(os.environ.get('XDG_CONFIG_HOME') or bcm.HOME/'.config')
         data_home = Path(os.environ.get('XDG_DATA_HOME') or bcm.HOME/'.local/share')
         self.interests.setdefault(config_home,set()).update({'kwinoutputconfig.json','kscreen'})
@@ -88,7 +102,7 @@ class ConfigurationChanges:
             # Close-write, move, create and delete, including atomic replacements.
             wd = self.add(self.fd, os.fsencode(path), 0x00000fc8)
             if wd >= 0:
-                self.watches[wd] = names
+                self.watches[wd] = path,names
 
     @staticmethod
     def drm_change(packet, sender):
@@ -105,12 +119,24 @@ class ConfigurationChanges:
             if self.stop_read in ready:
                 return
             changed = hotplug = False
+            affected = set()
             if self.drm_socket in ready:
                 try:
                     packet, sender = self.drm_socket.recvfrom(16384)
                     changed = hotplug = self.drm_change(packet, sender)
+                    if hotplug:
+                        affected.add('hardware')
+                    elif self.local and bcm.wake_on_controller.controller_uevent(packet,sender):
+                        changed = True
+                        affected.add('controller-hardware')
+                    elif self.local and sender[0] == 0 and any(
+                            subsystem in packet.split(b'\0') for subsystem in
+                            (b'SUBSYSTEM=sound',b'SUBSYSTEM=bluetooth',b'SUBSYSTEM=net')):
+                        changed = True
+                        affected.add('hardware')
                 except OSError:
-                    changed = hotplug = True  # A dropped event requires a new inventory.
+                    changed = hotplug = True
+                    affected.add('*')
             if self.fd in ready:
                 data = os.read(self.fd, 65536)
                 pos = 0
@@ -119,14 +145,29 @@ class ConfigurationChanges:
                     pos += self.events.size
                     name = os.fsdecode(data[pos:pos+size].split(b'\0',1)[0])
                     pos += size
-                    names = self.watches.get(wd)
+                    path,names = self.watches.get(wd,(None,None))
                     if mask & 0x4000 or names is None or name in names:
                         changed = True
+                        if mask & 0x4000 or path is None:
+                            affected.add('*')
+                        elif ((path == bcm.CONF.parent and name == bcm.CONF.name) or
+                              (path == bcm.HOME and name == '.config')):
+                            affected.add('*')
+                        elif path in (bcm.CONF,bcm.UNIVERSAL_CONF):
+                            affected.add(name if names and name in names else '*')
+                        elif 'systemd' in path.parts:
+                            affected.add('services')
+                        elif path.name == 'kscreen' or name in ('kwinoutputconfig.json','kscreen'):
+                            affected.add('hardware')
+                        else:
+                            affected.add('actions')
                 if changed:
                     self.watch_directories()
             if changed:
                 with self.lock:
                     self.cursor = str(int(self.cursor) + 1)
+                    if self.local:
+                        self.recent.update(dict.fromkeys(affected,int(self.cursor)))
                     if hotplug:
                         self.hotplug_cursor = self.cursor
                     self.lock.notify_all()
@@ -140,6 +181,17 @@ class ConfigurationChanges:
                 return None if self.closed else self.cursor
         finally:
             self.slots.release()
+
+    def local_changes(self, cursor):
+        current = self.wait(cursor) if cursor else self.cursor
+        if current is None:
+            return None
+        with self.lock:
+            if not cursor or not self.initial_cursor <= int(cursor) <= int(self.cursor):
+                keys = ['*']
+            else:
+                keys = sorted(key for key,revision in self.recent.items() if revision > int(cursor))
+            return {'cursor':self.cursor, 'keys':keys}
 
     def close(self):
         with self.lock:
@@ -203,9 +255,9 @@ def version_info(device):
 
 def catalog():
     """Publish safe command references without copying fixed custom argv to a device."""
-    ssh = bcm.ssh_command_catalog()['groups']
-    menu = {entry['id']: entry for group in bcm.actions_test_catalog(ssh)['groups'] for entry in group['entries']}
     aliases = bcm.get_aliases()
+    ssh = bcm.ssh_command_catalog(aliases)['groups']
+    menu = {entry['id']: entry for group in bcm.actions_test_catalog(ssh)['groups'] for entry in group['entries']}
     alias_targets = {row['name']:row['target'] for row in aliases['aliases']}
     for group in ssh:
         for entry in group['entries']:

@@ -22,6 +22,7 @@ SRC = Path(__file__).resolve().parent
 if str(SRC.parent.parent) not in sys.path:
     sys.path.insert(0,str(SRC.parent.parent))
 import bcm_paths
+from components import COMPONENTS, CONTROLLER_RUNTIME, REQUIRES, SCRIPTS
 import release_manager
 import host_dependencies
 import wake_on_controller
@@ -32,21 +33,7 @@ CONF = bcm_paths.config_dir(HOME)
 APP = bcm_paths.data_dir(HOME)
 SYSTEM_UNITS = Path('/etc/systemd/system')
 KEYBOARD_LISTENER = Path('/usr/local/libexec/bazzite-companion-manager/keyboard_hotkeys.py')
-ALL = {'ssh', 'clipboard', 'audio', 'displays', 'session', 'steam', 'power', 'system', 'bcm-remote', 'remote-desktop', 'keyboard', 'controller-runtime','display-manager','decky'}
-SCRIPTS = {
-  'clipboard': ['clipboard-ssh','clipboard_bridge.py'],
-  'audio': ['audio-control'],
-  'displays': ['display-ssh','display-profiles','display_profiles.py','display_audio.py'],
-  'session': ['session-switch'],
-  'steam': ['steam-ssh','steam-actions.py'],
-  'power': ['power-ssh'],
-  'controller-runtime': ['controller-shortcuts-config','controller_configurator.py'],
-  'system': ['system-control'],
-}
-DEPENDENCIES = {
-  'decky': {'controller-runtime'},
-  'remote-desktop': {'bcm-remote'},
-}
+ALL = {*COMPONENTS, CONTROLLER_RUNTIME}
 
 SYSTEM_COMMANDS = host_dependencies.COMMANDS
 
@@ -56,7 +43,7 @@ def expand(selected):
     if not chosen or not chosen <= ALL:
         raise ValueError('Select one or more valid components')
     while True:
-        nxt=chosen|set().union(*(DEPENDENCIES.get(n,set()) for n in chosen))
+        nxt=chosen|set().union(*(REQUIRES.get(n,set()) for n in chosen))
         if nxt==chosen:return sorted(chosen)
         chosen=nxt
 
@@ -150,9 +137,9 @@ def setup_shared_backend():
     dest=APP/'backend'
     if dest.is_symlink():raise ValueError('Backend destination is a symlink')
     dest.mkdir(parents=True,exist_ok=True)
-    for filename in ('manager.py','bcm_paths.py','display_discovery.py',
+    for filename in ('manager.py','manager_preferences.py','bcm_paths.py','components.py','display_discovery.py',
                      'release_manager.py','release.json','update_install.py','install_selected.py',
-                     'remote_access.py','remote_acme.py','remote_sync.py','remote_server.py','remote_desktop.py','remote_layout.py','remote_tailscale.py','remote_dns.py',
+                     'file_transfer.py','remote_access.py','remote_acme.py','remote_sync.py','remote_server.py','remote_desktop.py','remote_layout.py','remote_tailscale.py','remote_dns.py',
                      'service_maintenance.py','host_dependencies.py','button_glyphs.json','wake_on_controller.py','wake_on_lan.py'):
         origin=source/filename
         if not origin.is_file():raise ValueError('Missing backend resource '+filename)
@@ -190,7 +177,7 @@ def setup_shared_backend():
     return dest
 
 
-def setup_remote_service():
+def setup_remote_service(upgrade=False):
     """Install the shared listener with independent BCM connections."""
     import remote_access
     entries = remote_access.connections()
@@ -211,10 +198,17 @@ def setup_remote_service():
                'Restart=on-failure\nRestartSec=3\nNoNewPrivileges=true\nPrivateTmp=true\n'
                'MemoryAccounting=true\nMemoryMax=256M\nTasksMax=48\nUMask=0077\n\n'
                '[Install]\nWantedBy=default.target\n')
+    preserve = upgrade and unit.is_file()
+    active = preserve and subprocess.run(['systemctl','--user','is-active','--quiet',remote_access.UNIT],
+                                         capture_output=True).returncode == 0
     release_manager._atomic_bytes(unit,content.encode(),0o644)
     run('systemctl','--user','daemon-reload')
-    run('systemctl','--user','enable',remote_access.UNIT)
-    run('systemctl','--user','restart',remote_access.UNIT)
+    from service_maintenance import remote_paused
+    if not remote_paused(HOME):
+        if not preserve:
+            run('systemctl','--user','enable',remote_access.UNIT)
+        if active or not preserve:
+            run('systemctl','--user','restart',remote_access.UNIT)
     for config in entries.values():
         if config.get('enabled'):
             print('BCM Remote:',config.get('app') or 'Waiting for an active network address.')
@@ -564,7 +558,7 @@ def main():
     if 'bcm-remote' in expanded:
         import remote_access
         remote_access.install_addon(SRC.parent.parent/'BCM-Remote',interactive=False)
-        setup_remote_service()
+        setup_remote_service(upgrade=a.upgrade)
     if 'power' in expanded:setup_power(upgrade=a.upgrade)
     if 'display-manager' in expanded:setup_display_manager(upgrade=a.upgrade)
     if 'keyboard' in expanded:setup_keyboard(upgrade=a.upgrade)

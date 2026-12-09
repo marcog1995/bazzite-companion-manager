@@ -2,7 +2,7 @@
 
 1. Install the **SSH** input method in the Manager. Connect Android and the PC to the same trusted network.
 2. In an SSH app that supports saved commands, connect using the PC address, user name and SSH credentials.
-3. Save an action alias displayed under **SSH Commands** (for example `VolumeMute`). Tap the command to run it.
+3. Save an action alias displayed under **Action Aliases & SSH** (for example `VolumeMute`). Tap the command to run it.
 
 To send clipboard text using Termux and Termux:API:
 

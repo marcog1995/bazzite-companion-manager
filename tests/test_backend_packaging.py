@@ -19,6 +19,20 @@ import release_manager
 
 
 class BackendPackagingTests(unittest.TestCase):
+    def test_partial_install_plans_share_only_real_dependencies(self):
+        planner = runpy.run_path(str(SRC_DIR/'bcm-components/bcm-toolkit/install-components.py'))
+        with patch.dict(planner['plan'].__globals__,{'command_available':lambda _: False}):
+            selected, scripts, packages = planner['plan'](['bcm-remote'])
+            self.assertEqual(selected,['bcm-remote'])
+            self.assertNotIn('clipboard-ssh',scripts)
+            self.assertFalse({'wl-clipboard','xclip','ydotool'}.intersection(packages))
+            selected, scripts, packages = planner['plan'](['clipboard'])
+            self.assertEqual(selected,['clipboard'])
+            self.assertIn('clipboard-ssh',scripts)
+            self.assertIn('wl-clipboard',packages)
+        self.assertEqual(planner['expand'](['display-manager']),['display-manager','system'])
+        self.assertEqual(planner['expand'](['decky']),['controller-runtime','decky'])
+
     def test_keyboard_service_reads_only_bounded_regular_user_configuration(self):
         source = SRC_DIR/'bcm-components/bcm-toolkit/root/keyboard_hotkeys.py'
         read_config = runpy.run_path(str(source))['user_config']
@@ -301,7 +315,7 @@ def verify_staged(launcher, title, *, on_completion):
     try:
         assert {file.name for file in staged.iterdir()} == {
             'release.pyz','release_manager.py','bcm_paths.py','update_install.py','install_selected.py',
-            'decky_installer.py','run-update.sh',
+            'decky_installer.py','components.py','run-update.sh',
         }
         subprocess.run([sys.executable,'-I','-B','-c',script,str(staged),str(staged/'release.pyz'),
                         str(Path(payload).parent/'home')],check=True)

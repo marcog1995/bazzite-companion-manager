@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 
 from remote.build import icon, site_files
+from guide_build import build_guides
 
 HERE = Path(__file__).resolve().parent
 SRC_DIR = HERE / "sources"
@@ -62,6 +63,9 @@ def build_pyz(version: str, output_dir: Path = HERE) -> Path:
     canonical_map = json.loads(MAP_FILE.read_text(encoding="utf-8"))
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        docs = ('readme.md', *(f'documentation/{name}.md' for name in RELEASE_DOCS), 'changelog.md')
+        manual = build_guides(HERE, docs, version)
+        zf.writestr('guides.json',json.dumps(manual,ensure_ascii=False),compress_type=zipfile.ZIP_DEFLATED)
         for rel, arcname in sorted(canonical_map.items()):
             root = HERE if Path(rel).parts[0] in ("assets", "documentation") else SRC_DIR
             file_path = root / rel
