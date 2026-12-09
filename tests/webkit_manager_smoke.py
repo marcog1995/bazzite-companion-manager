@@ -546,6 +546,27 @@ def exercise(html, origin, width):
       }
       return true;
     """) == 'true'
+    assert run("""
+      const navigate = id => document.querySelector('[data-tab="'+id+'"]').click();
+      const ids = ['install','bcm-remote','guides'];
+      const pages = ids.map(id=>document.getElementById(id));
+      for (const page of pages) page.style.minHeight = '175vh';
+      try {
+        for (const id of ids) {
+          window.scrollTo(0,400);
+          if (window.scrollY < 200) throw Error('Expected to start partway down the previous section.');
+          navigate(id);
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+          if (currentTab !== id || window.scrollY !== 0) throw Error('Section did not start at the top: '+id);
+        }
+        window.scrollTo(0,400);
+        const previous = window.scrollY;
+        navigate('guides');
+        return previous > 0 && window.scrollY === previous;
+      } finally {
+        for (const page of pages) page.style.minHeight = '';
+      }
+    """) == 'true'
     run("document.querySelector('[data-tab=aliases]').click();return true;")
     wait_for(lambda: run("return document.querySelectorAll('#aliasActionRows [data-copy-ssh]').length") == '2')
     assert run("""return [...document.querySelectorAll('#aliasActionRows [data-copy-ssh]')]

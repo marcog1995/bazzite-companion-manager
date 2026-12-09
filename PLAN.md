@@ -23,6 +23,11 @@ Work on `experimental` coordinates Marco G. (`marcog1995`) and Alberto (`AlbiB97
 - [x] Offer one Share or Save File action from the Remote preview. Keep sharing, streamed save and a same-button authenticated attachment fallback.
 - [ ] Record physical mobile attachment behavior, KDE scaling and complete live Bazzite lifecycle checks when hardware and an isolated installation are available.
 
+### Manager navigation follow-up
+
+- [x] Reset the Manager scroll position when switching sections. Opening Guides from the sidebar starts at the page heading. Direct links to a guide or chapter still reveal the selected content.
+- [x] Verified navigation among long Install & Updates, BCM Remote and Guides pages in WebKitGTK. Selecting the current section keeps its scroll position.
+
 ## 1.0.5 Manager settings, manual and live activity
 
 - [x] Rename the local Overview to Dashboard and align the common navigation order with BCM Remote. Keep host administration and remote Quick Access and Favorites in their respective dashboards. Show recent transfers and pairing on the Manager Dashboard.

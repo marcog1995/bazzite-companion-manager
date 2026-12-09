@@ -865,6 +865,7 @@ function tab(which,guide,anchor){
   if(active)button.setAttribute('aria-current','page');
   else button.removeAttribute('aria-current');
  });
+ window.scrollTo(0,0);
  if(which==='controllers'&&installedModules.controllers){$('controllerSelect').value=preferredController;}
  if(which==='bcm-remote'){
   run(async()=>{await loadState();await refreshRemote();await watchRemoteSetup();});
@@ -3038,16 +3039,17 @@ const contextualGuides={
  diagnostics:['docs-maintenance','diagnostics'],'manager-settings':['docs-desktop','manager-settings'],
  guides:['docs-desktop','guides'],
 };
-async function loadGuides(guide=selectedGuide,anchor=''){
- selectedGuide=guide;
+async function loadGuides(guide,anchor=''){
+ const topic=guide||selectedGuide;
+ selectedGuide=topic;
  if(!manuals){
   manualRequest??=api('/api/manager/guides').then(result=>{manuals=result.guides||{};})
    .finally(()=>{manualRequest=null;});
   await manualRequest;
  }
- if(currentTab==='guides'&&selectedGuide===guide)showGuide(guide,anchor);
+ if(currentTab==='guides'&&selectedGuide===topic)showGuide(topic,anchor,Boolean(guide));
 }
-function showGuide(id,anchor='',focus=false){
+function showGuide(id,anchor='',reveal=false){
  if(!manuals?.[id])return;
  selectedGuide=id;
  const article=$('guideContent');
@@ -3056,9 +3058,11 @@ function showGuide(id,anchor='',focus=false){
   article.innerHTML=manuals[id].html;
  }
  renderGuideIndex();
- if(focus)article.focus({preventScroll:true});
- const target=(anchor&&document.getElementById('guide-'+anchor))||article;
- target.scrollIntoView({block:'start'});
+ if(reveal){
+  article.focus({preventScroll:true});
+  const target=(anchor&&document.getElementById('guide-'+anchor))||article;
+  target.scrollIntoView({block:'start'});
+ }
 }
 function renderGuideIndex(){
  const list=$('guideTopics');
