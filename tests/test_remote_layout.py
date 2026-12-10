@@ -94,6 +94,30 @@ class LayoutTests(unittest.TestCase):
                     controller.restore()
                 self.assertTrue(path.exists())
 
+    def test_explicit_recovery_retry_resets_attempt_budget_and_keeps_snapshot(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/'journal.json'
+            controller = layout.Layout(None,lambda: 'wayland')
+            applied = layout.adaptive_plan(self.current,self.modes,(390,844,3,True,True))
+            record = {'version':3,'session':'retry','original':self.current,'applied':applied,
+                      'attempts':{'old-topology':['previous-correction']}}
+            path.touch()
+            journal_writes = []
+            def save_journal(target_path, value):
+                journal_writes.append(deepcopy(value))
+            with (patch.object(layout,'journal_path',return_value=path),
+                  patch.object(layout.access,'read',return_value=record),
+                  patch.object(layout,'write_journal',side_effect=save_journal),
+                  patch.object(controller,'snapshot',return_value=({},applied,self.modes)),
+                  patch.object(controller,'settled',return_value=({},applied,self.modes)),
+                  patch.object(controller,'invoke',side_effect=ValueError('KDE not ready'))):
+                with self.assertRaisesRegex(ValueError,'KDE not ready'):
+                    controller.retry_restore()
+                self.assertNotIn('old-topology',record['attempts'])
+                self.assertEqual(sum(map(len,record['attempts'].values())),1)
+                self.assertTrue(path.exists())
+                self.assertTrue(any(value.get('attempts') == {} for value in journal_writes))
+
     def test_partial_apply_recovers_changes_before_a_stream_can_start(self):
         desired = layout.adaptive_plan(self.current,self.modes,(390,844,3,True,True))
         observed = deepcopy(desired)

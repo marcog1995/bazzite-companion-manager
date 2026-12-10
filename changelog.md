@@ -6,6 +6,7 @@
 - Adapt the Manager and BCM Remote menus to installed components and device permissions. Keep saved settings when features are temporarily unavailable.
 - Include File Transfer with BCM Remote and keep Clipboard independently installable. Use one **Share or Save File** action from each Remote file preview.
 - Combine action alias editing, SSH copy controls and SSH PDF export in **Action Aliases & SSH**.
+- Add **Restore Saved Display Layout** to BCM Remote when display recovery is pending. Require an explicit confirmation, retry under the display-operation lock and retain the original snapshot unless KDE verifies the restored layout.
 
 ## 1.0.5
 

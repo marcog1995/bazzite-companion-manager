@@ -28,6 +28,10 @@ Work on `experimental` coordinates Marco G. (`marcog1995`) and Alberto (`AlbiB97
 - [x] Reset the Manager scroll position when switching sections. Opening Guides from the sidebar starts at the page heading. Direct links to a guide or chapter still reveal the selected content.
 - [x] Verified navigation among long Install & Updates, BCM Remote and Guides pages in WebKitGTK. Selecting the current section keeps its scroll position.
 - [x] Removed the clipped outline on pointer interaction with native selects and retained an inset keyboard focus indicator. Verified mouse and keyboard input on Theme and Display Profile in WebKitGTK on X11.
+- [x] Added an authenticated BCM Remote action to retry restoration of the saved display snapshot after automatic recovery reaches its retry limit. A manual retry resets only the correction budget and retains the snapshot until KDE verifies the layout.
+- [x] Confirmed the retry is serialized with display operations, requires the paired device's Streaming permission, and leaves the saved snapshot in place on failure. Added a Remote UI callback and regression coverage for retaining the journal and resetting only the explicit retry budget.
+- [x] Passed 202 Python tests, 17 JavaScriptCore tests and both BCM Remote WebKitGTK smoke suites. Rebuilt and verified the version 1.0.6 PYZ and Experimental ZIP, including the Remote recovery action in the packaged app bundle.
+- [ ] Verify manual recovery on the actual KDE display stack with the user's saved layout. No physical display recovery was triggered during these tests.
 
 ## 1.0.5 Manager settings, manual and live activity
 

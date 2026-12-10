@@ -86,6 +86,15 @@ class RemoteDesktopTests(unittest.TestCase):
         self.assertIsNone(self.sessions.current)
         self.stop.assert_called_once()
 
+    def test_explicit_display_recovery_retries_saved_snapshot_without_active_stream(self):
+        layout = Mock()
+        layout.retry_restore.return_value = True
+        self.sessions.layout = layout
+        with patch.object(desktop.remote_layout,'journal_path') as journal:
+            journal.return_value.exists.return_value = True
+            self.assertTrue(self.sessions.retry_layout_recovery())
+            layout.retry_restore.assert_called_once()
+
     def test_disabled_listener_cannot_acquire_a_stream(self):
         with patch.object(desktop.access,'active_config',return_value=False):
             with self.assertRaises(PermissionError):

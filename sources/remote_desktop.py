@@ -799,7 +799,7 @@ class Sessions:
         return (device.get('digest') == lease['digest'] and 'streaming' in device.get('scopes', [])
                 and access.active_config(lease.get('remote',self.remote)) and installed())
 
-    def recover_layout(self, *, force=False, event=None, capture_stopped=False):
+    def recover_layout(self, *, force=False, event=None, capture_stopped=False, reset_attempts=False):
         if not remote_layout.journal_path().exists():
             self.recovery_due = self.recovery_failures = 0
             return True
@@ -814,7 +814,8 @@ class Sessions:
             return False
         self.recovery_due = now+15
         try:
-            return self.layout.restore(lambda: None if capture_stopped else stop())
+            release = lambda: None if capture_stopped else stop()
+            return self.layout.retry_restore(release) if reset_attempts else self.layout.restore(release)
         except remote_layout.LIFECYCLE_ERRORS as error:
             self.recovery_failures += 1
             if self.recovery_failures == 1:
@@ -984,6 +985,22 @@ class Sessions:
     def layout_pending(self):
         with self.lock:
             return self.current is None and remote_layout.journal_path().exists()
+
+    def retry_layout_recovery(self):
+        with self.lock:
+            if self.current is not None:
+                raise ValueError('Stop the active stream before restoring the saved display layout.')
+            path = remote_layout.journal_path()
+            if not path.exists():
+                return False
+            if not self.layout or session_kind() != 'wayland':
+                raise ValueError('Display recovery requires the original KDE Wayland session.')
+            self.recovery_due = self.recovery_failures = 0
+            # A user-requested retry gets a fresh bounded correction budget.
+            # Keep the original snapshot intact until KDE verifies restoration.
+            if not self.recover_layout(force=True,reset_attempts=True):
+                raise ValueError('KDE could not verify the saved layout. The recovery snapshot is still available for another retry.')
+            return True
 
     def close(self):
         with self.lease_changed:

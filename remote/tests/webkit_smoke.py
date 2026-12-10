@@ -734,9 +734,11 @@ def main():
         assert run("""
           const {desktopPage} = await import('./ui.js?b=' + document.querySelector('meta[name="bcm-remote-build"]').content);
           const {trackDesktopControls} = await import('./desktop-viewer.js?b=' + document.querySelector('meta[name="bcm-remote-build"]').content);
-          let stops = 0, keyboards = 0;
-          const element = desktopPage({stop:() => stops++,keyboard:() => keyboards++});
+          let stops = 0, keyboards = 0, recoveries = 0;
+          const element = desktopPage({stop:() => stops++,keyboard:() => keyboards++,recover:() => recoveries++});
           document.body.append(element);
+          element.querySelector('#desktop-recover').click();
+          if (recoveries !== 1) throw Error('Saved display recovery action is unavailable');
           const stage = element.querySelector('#desktop-stage'); stage.hidden = false;
           const panel = stage.querySelector('#desktop-controls');
           const tab = stage.querySelector('#desktop-controls-toggle');

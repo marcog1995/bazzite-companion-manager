@@ -174,6 +174,8 @@ export function desktopPage(h) {
     'aria-label':label,title:label,...(action ? {onclick:action} : {})},icon(symbol));
   return node('div', {id:'desktop-screen'}, title('Remote Desktop'),
     node('div', {id:'desktop-setup'}, card(node('p', {id:'desktop-status', class:'small muted', role:'status'}),
+      node('div',{id:'desktop-recovery',hidden:''},notice('The original display layout is saved. Retry its verified restoration here.'),
+        row(button('Restore Saved Display Layout',h.recover,{id:'desktop-recover'}))),
       location.protocol === 'http:' && notice('Local HTTP leaves the page, pairing credentials and stream setup unencrypted. Use a trusted local network. The browser may limit physical gamepads or capture of keyboard shortcuts.'),
       node('label',{class:'field'},'Display Configuration',
         select([['adaptive','Adaptive Streaming'],['current','Current Configuration'],['profile','Display Profile']],

@@ -494,7 +494,11 @@ class Layout:
         with discovery.display_operation_lock() as lock_fd:
             return self._restore(release_capture,lock_fd)
 
-    def _restore(self, release_capture, lock_fd):
+    def retry_restore(self, release_capture=lambda: None):
+        with discovery.display_operation_lock() as lock_fd:
+            return self._restore(release_capture,lock_fd,reset_attempts=True)
+
+    def _restore(self, release_capture, lock_fd, *, reset_attempts=False):
         path = journal_path()
         if not path.exists():
             return True
@@ -504,6 +508,9 @@ class Layout:
         record = access.read(path,{})
         if record.get('version') not in (1,2,3) or not valid_snapshot(record.get('original')):
             raise ValueError('The saved display recovery data is invalid.')
+        if reset_attempts:
+            record['attempts'] = {}
+            write_journal(path,record)
         session = record.get('session','previous-version')
         env,_,_ = self.snapshot()
         _,current,modes = self.settled(env)

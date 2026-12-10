@@ -169,11 +169,14 @@ function updateDesktop() {
   const stream = desktopStream;
   const active = !!stream;
   const pending = active && !stream.ready;
+  const recoveryPending = !!state().displayRecovery;
   const description = desktopClosing ? 'Stopping the stream and checking the display layout…' :
     desktopStatus || (state().displayRecovery ? displayRecoveryNotice : '') || (!available ? 'Remote Desktop is unavailable for this PC or device.' :
     !online ? 'The PC is unreachable.' : webRTC ? 'Ready to stream.' : 'This browser cannot open the WebRTC viewer.');
   page.querySelector('#desktop-status').textContent = description;
   page.querySelector('#desktop-setup').hidden = active;
+  page.querySelector('#desktop-recovery').hidden = active || !recoveryPending;
+  page.querySelector('#desktop-recover').disabled = !!desktopClosing || !online || !available;
   page.querySelector('#desktop-stage').hidden = !active;
   document.documentElement.classList.toggle('desktop-active',active);
   const needsProfile = page.querySelector('#desktop-configuration').value === 'profile' &&
@@ -190,6 +193,29 @@ function updateDesktop() {
   page.querySelector('#desktop-live-status').textContent = pending ? description : stream?.inputNotice || '';
   page.querySelector('#desktop-settings-status').textContent = pending ? '' :
     [stream?.captureNotice, stream?.inputNotice, desktopStatus === 'Streaming' ? '' : desktopStatus].filter(Boolean).join(' ');
+}
+
+async function retryDisplayRecovery() {
+  const pc = current();
+  if (!pc || !state(pc.id).displayRecovery || desktopClosing) return;
+  if (!window.confirm('Restore the saved display layout now? BCM will keep the recovery snapshot if KDE cannot verify the result.')) return;
+  const button = document.getElementById('desktop-recover');
+  button.disabled = true;
+  button.textContent = 'Restoring saved layout…';
+  desktopStatus = '';
+  try {
+    const result = await request(pc,'desktop-recover',{});
+    state(pc.id).displayRecovery = result.recoveryPending === true;
+    desktopStatus = state(pc.id).displayRecovery
+      ? 'KDE has not confirmed the saved display layout. The recovery data is still available.'
+      : 'The saved display layout was restored and verified.';
+  } catch (error) {
+    desktopStatus = error.message;
+  } finally {
+    await loadCaptureDisplays(pc);
+    updateDesktop();
+    updates.changed();
+  }
 }
 
 function showKeyboardState(enabled) {
@@ -579,6 +605,7 @@ function draw(force = false) {
   if (route === 'desktop') {
     if (viewChanged || !document.getElementById('desktop-screen')) {
       view.replaceChildren(desktopPage({start:startDesktop,stop:() => stopDesktop(),audio:updateDesktopAudio,
+        recover:retryDisplayRecovery,
         closeControls:event => desktopStream?.controls.close(event.detail === 0),
         fullscreen:desktopFullscreen,configuration:selectDisplayConfiguration,display:() => void changeDesktop('display'),
         quality:() => void changeDesktop('quality'),qualityChanged:() => { if (!desktopStream) rememberDesktopQuality(); },

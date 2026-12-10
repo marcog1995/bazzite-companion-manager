@@ -38,7 +38,7 @@ ROUTES = {
     'GET': {'status', 'snapshot', 'audio', 'audio-outputs', 'displays', 'connected-displays', 'changes',
             'desktop-displays', 'aliases', 'host-info', 'wake-on-lan', 'files', 'catalog'},
     'POST': {'pair', 'sync', 'action', 'clipboard', 'apply-display', 'custom-details', 'select-audio-output', 'select-display',
-             'desktop-start', 'desktop-refresh', 'desktop-stop', 'desktop-text', 'aliases-update', 'profile-exchange',
+             'desktop-start', 'desktop-refresh', 'desktop-stop', 'desktop-recover', 'desktop-text', 'aliases-update', 'profile-exchange',
              'file-upload', 'file-ticket', 'file-decline', 'diagnostics', 'action-preview', 'display-preview', 'display-audio-test','keyboard-defaults'},
 }
 ROUTE_PROVIDERS = {
@@ -458,6 +458,14 @@ class RemoteHandler(BaseHTTPRequestHandler):
                 data = self.content()
                 if 'streaming' not in scopes or not desktop.local_app(self.server.config):
                     raise PermissionError
+                if route == 'desktop-recover':
+                    if not self.server.action_gate.acquire(blocking=False):
+                        raise ValueError('Another action is running.')
+                    try:
+                        self.server.desktop.retry_layout_recovery()
+                    finally:
+                        self.server.action_gate.release()
+                    return self.send(200,{'active':False,'recoveryPending':self.server.desktop.layout_pending()})
                 if route == 'desktop-start':
                     if not self.server.action_gate.acquire(blocking=False):
                         raise ValueError('Another action is running.')
@@ -506,7 +514,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
             return self.send(409, {'error': 'Configuration changed. Read the latest revision.'})
         except (ValueError, KeyError, TypeError, RecursionError, RuntimeError) as error:
             message = str(error)[:350] if route in {'sync', 'select-audio-output', 'apply-display', 'select-display',
-                'desktop-start','desktop-stop','desktop-text','aliases-update','profile-exchange','action-preview','display-preview',
+                'desktop-start','desktop-stop','desktop-recover','desktop-text','aliases-update','profile-exchange','action-preview','display-preview',
                 'display-audio-test'} and isinstance(error, ValueError) else 'Manager rejected the request. Check the action, session and configuration.'
             return self.send(422, {'error': message})
         except (OSError, HTTPException):
