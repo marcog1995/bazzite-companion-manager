@@ -146,6 +146,14 @@ def run_as_user(action, username):
     user = pwd.getpwnam(username)
     home = Path(user.pw_dir)
     bin_dir = home / '.local/share/bazzite-companion-manager/bin'
+    try:
+        state = user_config(home/'.config/bazzite-companion-manager/component-state.json',user.pw_uid,4096)
+        if 'keyboard-shortcuts' in state.get('disabled',[]):
+            return
+    except FileNotFoundError:
+        pass
+    except (OSError,ValueError,TypeError):
+        return
     if action.startswith('target:'):
         argv=[str(bin_dir/'bcm-action'),'--target',action[7:]]
     elif action in ('session-plasma','session-game'):

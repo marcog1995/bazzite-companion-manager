@@ -22,7 +22,7 @@ SRC = Path(__file__).resolve().parent
 if str(SRC.parent.parent) not in sys.path:
     sys.path.insert(0,str(SRC.parent.parent))
 import bcm_paths
-from components import COMPONENTS, CONTROLLER_RUNTIME, REQUIRES, SCRIPTS
+from components import COMPONENTS, CONTROLLER_RUNTIME, SCRIPTS, required_modules
 import release_manager
 import host_dependencies
 import wake_on_controller
@@ -42,10 +42,7 @@ def expand(selected):
     chosen=set(selected)
     if not chosen or not chosen <= ALL:
         raise ValueError('Select one or more valid components')
-    while True:
-        nxt=chosen|set().union(*(REQUIRES.get(n,set()) for n in chosen))
-        if nxt==chosen:return sorted(chosen)
-        chosen=nxt
+    return sorted(required_modules(chosen))
 
 def command_available(name):
     return bool(shutil.which(name) or (name=='sshd' and Path('/usr/sbin/sshd').exists()))
@@ -137,9 +134,9 @@ def setup_shared_backend():
     dest=APP/'backend'
     if dest.is_symlink():raise ValueError('Backend destination is a symlink')
     dest.mkdir(parents=True,exist_ok=True)
-    for filename in ('manager.py','manager_preferences.py','bcm_paths.py','components.py','display_discovery.py',
+    for filename in ('manager.py','manager_preferences.py','bcm_paths.py','components.py','component_state.py','display_discovery.py',
                      'release_manager.py','release.json','update_install.py','install_selected.py',
-                     'file_transfer.py','remote_access.py','remote_acme.py','remote_sync.py','remote_server.py','remote_desktop.py','remote_layout.py','remote_tailscale.py','remote_dns.py',
+                     'file_transfer.py','remote_access.py','remote_acme.py','remote_sync.py','remote_server.py','remote_input.py','remote_desktop.py','remote_layout.py','remote_tailscale.py','remote_dns.py',
                      'service_maintenance.py','host_dependencies.py','button_glyphs.json','wake_on_controller.py','wake_on_lan.py'):
         origin=source/filename
         if not origin.is_file():raise ValueError('Missing backend resource '+filename)
@@ -198,7 +195,7 @@ def setup_remote_service(upgrade=False):
                'Restart=on-failure\nRestartSec=3\nNoNewPrivileges=true\nPrivateTmp=true\n'
                'MemoryAccounting=true\nMemoryMax=256M\nTasksMax=48\nUMask=0077\n\n'
                '[Install]\nWantedBy=default.target\n')
-    preserve = upgrade and unit.is_file()
+    preserve = unit.is_file()
     active = preserve and subprocess.run(['systemctl','--user','is-active','--quiet',remote_access.UNIT],
                                          capture_output=True).returncode == 0
     release_manager._atomic_bytes(unit,content.encode(),0o644)
@@ -220,19 +217,36 @@ def setup_ydotool():
     # A stock ydotool daemon may already be enabled but not running.
     enabled=subprocess.run(['systemctl','is-enabled','--quiet','ydotool.service'],capture_output=True)
     if enabled.returncode==0:
-        sudo('systemctl','start','ydotool.service')
-        if Path('/run/ydotool/socket').is_socket():return
-        print('NOTE: ydotool.service enabled, socket not ready. Inspect service status.')
+        if command_available('ydotoold'):
+            try:sudo('systemctl','start','ydotool.service')
+            except subprocess.CalledProcessError:
+                print('NOTE: ydotool.service could not start. Inspect its status after installation.')
+                return
+            if Path('/run/ydotool/socket').is_socket():return
+        print('NOTE: ydotool.service is enabled; verify its input socket after reboot.')
         return
-    unit='/etc/systemd/system/bcm-ydotoold.service'
-    if not Path(unit).exists():
+    unit=SYSTEM_UNITS/'bcm-ydotoold.service'
+    if unit.is_symlink() or (unit.exists() and not unit.is_file()):
+        raise ValueError('Refusing to modify an unverified BCM input service.')
+    if unit.is_file():
+        existing=unit.read_text(encoding='utf-8')
+        if ('Description=BCM Toolkit ydotool daemon' not in existing or
+                'ExecStart=/usr/bin/ydotoold --socket-path=/run/ydotool/socket --socket-perm=0660' not in existing):
+            raise ValueError('Refusing to modify an unverified BCM input service.')
+    else:
         content=(SRC/'services/bcm-ydotoold.service.in').read_text().replace('@GROUP@',grp.getgrgid(os.getgid()).gr_name)
         with tempfile.NamedTemporaryFile('w',delete=False) as f:
             f.write(content);tmp=f.name
         try:sudo('install','-m','0644',tmp,unit)
         finally:os.unlink(tmp)
     sudo('systemctl','daemon-reload')
-    sudo('systemctl','enable','--now','bcm-ydotoold.service')
+    # rpm-ostree may have staged ydotool for the next boot. Enable the owned
+    # unit now so the socket comes up once that deployment is active.
+    if command_available('ydotoold'):
+        sudo('systemctl','enable','--now','bcm-ydotoold.service')
+    else:
+        sudo('systemctl','enable','bcm-ydotoold.service')
+        print('ydotool is staged for reboot; the BCM input socket will start with the next deployment.')
 
 def setup_ssh(upgrade=False):
     if not command_available('sshd'):
@@ -269,6 +283,8 @@ def setup_keyboard(upgrade=False):
     service = SYSTEM_UNITS/KEYBOARD_UNIT
     if service.is_symlink():
         raise ValueError('Keyboard service path cannot be a symbolic link: '+str(service))
+    import component_state
+    upgrade = upgrade or service.is_file() or not component_state.enabled('keyboard-shortcuts',HOME)
 
     source = SRC/'root/keyboard_hotkeys.py'
     rendered = (SRC/'services'/(KEYBOARD_UNIT+'.in')).read_text().replace('@USERNAME@', username)
@@ -551,9 +567,8 @@ def main():
         print('WARNING: Bazzite Game Mode session switch command not found; desktop switching unavailable until host provides it.')
     if 'steam' in expanded and not command_available('steam'):
         print('WARNING: Steam executable unavailable; Steam actions cannot run until provided by the host.')
-    if 'clipboard' in expanded and not a.upgrade:
-        if command_available('ydotoold'):setup_ydotool()
-        else:print('NOTE: ydotool not yet available, activate service after reboot.')
+    if {'clipboard','remote-input'} & set(expanded) and not a.upgrade and not a.defer_packages:
+        setup_ydotool()
     if 'ssh' in expanded:setup_ssh(upgrade=a.upgrade)
     if 'bcm-remote' in expanded:
         import remote_access
@@ -578,8 +593,8 @@ def main():
     pending={c:xs for c,xs in pending.items() if xs}
     if pending:
         print('INSTALLATION INCOMPLETE until restart/recheck:',json.dumps(pending,sort_keys=True))
-    for unit,component in [('sshd.service','ssh'),('bcm-ydotoold.service','clipboard'),(KEYBOARD_UNIT,'keyboard')]:
-        if component not in expanded: continue
+    for unit,components in [('sshd.service',{'ssh'}),('bcm-ydotoold.service',{'clipboard','remote-input'}),(KEYBOARD_UNIT,{'keyboard'})]:
+        if not components.intersection(expanded): continue
         if unit=='bcm-ydotoold.service' and Path('/run/ydotool/socket').is_socket(): continue
         if unit=='bcm-ydotoold.service' and not command_available('ydotoold'):continue
         active=subprocess.run(['systemctl','is-active','--quiet',unit],capture_output=True).returncode==0

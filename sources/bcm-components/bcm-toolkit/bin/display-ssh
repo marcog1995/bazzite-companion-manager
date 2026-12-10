@@ -2,6 +2,12 @@
 # Host-agnostic KScreen invocation. Discover the active Plasma compositor and
 # probe candidate sockets read-only before applying any output change.
 set -euo pipefail
+
+# Standalone commands are also used by SSH and saved BCM mappings.
+feature_gate="${BASH_SOURCE[0]%/*}/../backend/component_state.py"
+if [[ -f "$feature_gate" ]]; then
+  python3 "$feature_gate" display-hdr
+fi
 UID_NUM="$(id -u)"
 RUNTIME="/run/user/$UID_NUM"
 if ! pgrep -u "$UID_NUM" -x kwin_wayland >/dev/null 2>&1 && \

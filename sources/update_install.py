@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 
 import bcm_paths
-from components import COMPONENTS, CONTROLLER_RUNTIME, SCRIPTS
+from components import COMPONENTS, CONTROLLER_RUNTIME, PACKAGE_REQUIREMENTS, SCRIPTS, required_modules
 import subprocess
 import sys
 import tempfile
@@ -38,7 +38,7 @@ def installed_components():
     # because their old manifest entries remain.
     observed_optional = {
         'bcm-remote': (APP/'remote-app/index.html').is_file(),
-        'remote-desktop': (CONF/'remote-desktop/settings.json').is_file(),
+        'remote-desktop': any((APP/'remote-desktop').glob('*/web-server')),
         'keyboard': any((Path('/etc/systemd/system')/unit).is_file()
                         for unit in release.KEYBOARD_UNITS),
         'decky': False,
@@ -131,7 +131,9 @@ def apply_locked(package,mode):
             raise ValueError('Selected release changed during the update. Select it again.')
         source=directory/'source'
         release.extract_payload(candidate,source)
-        parts=set(plan['components'])
+        parts=required_modules(plan['components'])
+        if 'bcm-remote' in parts:
+            parts.update(PACKAGE_REQUIREMENTS['bcm-remote'])
         with zipfile.ZipFile(candidate) as archive:
             _,icon_path=release.icon_identity(archive.read('assets/bcm-icon.png'))
         launcher_paths=(release.APP_FILE,release.DESKTOP_FILE,icon_path)

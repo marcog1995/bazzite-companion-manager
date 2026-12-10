@@ -26,6 +26,12 @@ class HostDependencyTests(unittest.TestCase):
         self.assertEqual(dependencies.ledger_path(self.home).stat().st_mode & 0o777,0o600)
         run.assert_called_once_with(['sudo','rpm-ostree','install','lego'])
 
+    def test_reference_model_counts_shared_input_tools_once_per_module(self):
+        self.assertEqual(dependencies.references(['clipboard','remote-input'])['ydotool'],
+                         ['clipboard','remote-input'])
+        self.assertEqual(dependencies.references(['clipboard'])['ydotool'], ['clipboard'])
+        self.assertNotIn('ydotool',dependencies.references(['decky']))
+
     def test_uninstall_preserves_native_and_unconfirmed_layers(self):
         dependencies.write(self.home,{'packages':['lego','native-example'],'preexisting':['bluez']})
         run = Mock()

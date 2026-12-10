@@ -42,7 +42,8 @@ USER_SERVICES={
 }
 SYSTEM_SERVICES={
   'keyboard':KEYBOARD_UNITS,
-  'clipboard':(bcm_paths.YDOTOOL_UNIT,),
+  'clipboard':(),
+  'remote-input':(),
 }
 # Decky needs a controller reader to edit the mappings. Other features are
 # deliberately independent: removing Audio must not uninstall a controller or
@@ -105,7 +106,8 @@ def installed():
     if owned_decky():found.add('decky')
     import remote_access
     if remote_access.addon_installed():found.add('bcm-remote')
-    if (CONF/'remote-desktop/settings.json').is_file():found.add('remote-desktop')
+    import remote_desktop
+    if remote_desktop.installed():found.add('remote-desktop')
     if wake_on_controller.cleanup_pending(wake_on_controller.Host(), HOME, os.getuid()):
         found.add('controllers')
     return found
@@ -146,7 +148,10 @@ def removal_plan(selection):
     # Manager shared backend/dispatcher, other module files, user aliases,
     # stored controller profiles, custom actions and KDE launcher are preserved.
     user_services=tuple(u for c in selection for u in USER_SERVICES.get(c,()))
-    sys_services=tuple(u for c in selection for u in SYSTEM_SERVICES.get(c,()))
+    sys_services=tuple(dict.fromkeys(
+        [u for c in selection for u in SYSTEM_SERVICES.get(c,())] +
+        ([bcm_paths.YDOTOOL_UNIT] if selection.intersection({'clipboard','remote-input'}) and
+         not remains.intersection({'clipboard','remote-input'}) else [])))
     user_paths=[USER_UNITS/u for u in user_services if (USER_UNITS/u).exists() or (USER_UNITS/u).is_symlink()]
     admin_paths=[SYS_UNITS/u for u in sys_services if (SYS_UNITS/u).exists() or (SYS_UNITS/u).is_symlink()]
     for path in (*user_paths,*admin_paths):
@@ -176,17 +181,14 @@ def removal_plan(selection):
         import remote_access
         if not remote_access.addon_installed():
             raise ValueError('Unverified BCM Remote installation directory')
-        remote_paths = (remote_access.app_directory(), remote_access.SETTINGS, remote_access.DEVICES,
-                        remote_access.INVITE, remote_access.ROOT/'remote-acme',remote_access.ROOT/'remote-tailscale',
-                        remote_access.ROOT/'remote-tls/imported',
-                        remote_access.ROOT/'remote-receipts.json',remote_access.ROOT/'remote-last-backup.json')
+        # Selective removal stops serving the app and keeps pairing, listener
+        # configuration, certificates and transfer data for reinstallation.
+        remote_paths = (remote_access.app_directory(),)
         for path in remote_paths:
             if path.is_symlink() or path.parent.is_symlink():
                 raise ValueError('Symbolic link not accepted: '+str(path))
             if path.exists():
                 user_paths.append(path)
-    if 'remote-desktop' in selection:
-        user_paths.extend(path for path in (CONF/'remote-desktop', SHARE/'remote-desktop') if path.exists())
     user=pwd.getpwuid(os.getuid()).pw_name
     sudoers_paths=[]
     for c,suffix in (('power','power'),('display-manager','display-manager')):
@@ -269,6 +271,14 @@ def remove_shell_integration():
 
 
 def remove(plan):
+    from contextlib import nullcontext
+    from file_transfer import maintenance_gate
+
+    with maintenance_gate(exclusive=True) if 'bcm-remote' in plan['selected'] else nullcontext():
+        return remove_locked(plan)
+
+
+def remove_locked(plan):
     # Recompute plan immediately before any change; do not trust an old preview.
     plan=removal_plan(set(plan['selected']))
     if os.geteuid()==0:raise ValueError('Run as the desktop user, not root')
@@ -290,8 +300,10 @@ def remove(plan):
             raise ValueError(f'Wake-on-Controller cleanup failed. Removal stopped before deleting components: {exc}') from exc
     if 'bcm-remote' in plan['selected']:
         import remote_access
+        import remote_desktop
         import remote_tailscale
         import wake_on_lan
+        remote_desktop.stop_and_restore()
         wake_on_lan.cleanup(HOME)
         remote_tailscale.remove(remote_access.connection('tailscale'),interactive=True)
     for unit in plan['user_services']:
@@ -309,7 +321,7 @@ def remove(plan):
             raise ValueError('Unable to remove '+str(path))
     if 'remote-desktop' in plan['selected']:
         import remote_desktop
-        remote_desktop.remove()
+        remote_desktop.remove(preserve_settings=True)
     for path in plan['files']:
         remove_owned(path)
     for path in plan['user_paths']:

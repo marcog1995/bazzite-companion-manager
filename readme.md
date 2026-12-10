@@ -12,7 +12,7 @@ Bazzite Companion Manager (BCM) is an independent community tool for managing, a
 ## Start in Desktop Mode
 
 1. Use the standalone `.pyz` or extract it from the supplied release ZIP. This checkout builds **BCM 1.0.6**. Open it as your desktop user, or run it with `python3` in Konsole. [Project on GitHub](https://github.com/marcog1995/bazzite-companion-manager)
-2. Open **Install & updates**, select your components and use **Preview selected components** to check dependencies. Choose **Install selected components** and follow the prompts in Konsole.
+2. Open **Install & updates**, select your components and use **Preview install** to check dependencies. Choose **Install or repair selection** and follow the prompts in Konsole.
 3. Choose **Install KDE Application** to add the permanent menu entry. Open **Action Aliases & SSH** to name an action, then assign it in the keyboard or controller editor.
 
 For an existing BCM installation, open the new PYZ and choose **Update Installed Manager**. [Installation, updates and removal](documentation/installation_and_updates.md)

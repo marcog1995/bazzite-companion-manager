@@ -26,7 +26,7 @@ def _xdg_root(variable, default, home):
     return path if path.is_absolute() and path.is_relative_to(home) else default
 
 
-VERSION = '1.0.6'
+VERSION = '1.0.8'
 CHANNEL = 'stable'
 VERSION_LABEL = VERSION.removesuffix('.0') if VERSION.count('.') == 2 else VERSION
 APP_ID = bcm_paths.APP_ID
@@ -88,7 +88,8 @@ REMOTE_ASSETS['file-transfer.js'] = 'text/javascript'
 REMOTE_ASSETS['guide.txt'] = 'text/plain; charset=utf-8'
 REMOTE_ASSETS['desktop-viewer.js'] = 'text/javascript'
 REMOTE_ASSETS['desktop-keyboard.js'] = 'text/javascript'
-REMOTE_ASSETS.update({'desktop-audio.js':'text/javascript','qr-worker.js':'text/javascript'})
+REMOTE_ASSETS.update({'desktop-audio.js':'text/javascript','qr-worker.js':'text/javascript',
+                      'remote-input.js':'text/javascript'})
 MINIMUM_CONTENT = {
     '__main__.py','manager.py','release_manager.py','update_install.py',
     'decky_installer.py','reset_tool.py','selective_uninstall.py','service_maintenance.py','ui.html','button_glyphs.json',
@@ -102,6 +103,7 @@ MINIMUM_CONTENT = {
     'remote_server.py', 'remote_sync.py', 'remote_tailscale.py', 'display_discovery.py',
     'BCM-Components/BCM-Toolkit/bin/display_audio.py',
 }
+REMOTE_INPUT_CONTENT = {'remote_input.py', 'BCM-Components/BCM-Toolkit/bin/remote-input'}
 
 
 def lan_web_installed(home=None):
@@ -170,24 +172,34 @@ def inspect_pyz(pyz):
     try:
         with zipfile.ZipFile(path) as z:
             names=check_entries(z)
-            if not MINIMUM_CONTENT.issubset(names):
-                raise ValueError('The application payload is missing required Manager or Decky files')
             info=json.loads(z.read('release.json'))
+            channel=release_channel(info)
+            version=info['version']
+            # Validate an installed launcher against the requirements of its
+            # own release. New resources must not make the preceding valid
+            # launcher look corrupt while a maintenance update is replacing it.
+            required_content = set(MINIMUM_CONTENT)
+            if version_tuple(version) >= (1,0,7):
+                required_content.update(REMOTE_INPUT_CONTENT)
+            if version_tuple(version) >= (1,0,8):
+                required_content.add('component_state.py')
+            if not required_content.issubset(names):
+                raise ValueError('The application payload is missing required Manager or Decky files')
             plugin=json.loads(z.read('Decky/BazziteCompanionManager/package.json'))
             identity=json.loads(z.read('Decky/BazziteCompanionManager/plugin.json'))
             if not all(isinstance(data, dict) for data in (info, plugin, identity)):
                 raise ValueError('Invalid Manager or Decky release metadata')
-            version=info.get('version')
-            channel=release_channel(info)
             # Maintenance validates the installed package as well as the candidate.
             # The automatic update client first shipped in 1.0.2.
-            assets = REMOTE_ASSETS.keys()
+            assets = set(REMOTE_ASSETS)
             if version_tuple(version) < (1,0,2):
                 assets = assets - {'app-update.js'}
             if version_tuple(version) < (1,0,4):
                 assets = assets - {'file-transfer.js'}
             elif 'file_transfer.py' not in names:
                 raise ValueError('Missing BCM File Transfer backend')
+            if version_tuple(version) < (1,0,7):
+                assets = assets - {'remote-input.js'}
             if version_tuple(version) >= (1,0,5):
                 if not {'guides.json','manager_preferences.py'}.issubset(names):
                     raise ValueError('Missing Manager preferences or integrated guides')

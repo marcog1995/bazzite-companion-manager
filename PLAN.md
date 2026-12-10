@@ -1,10 +1,42 @@
-# BCM Experimental 1.0.6
+# BCM Experimental 1.0.8
+
+## UI refinement and publication
+
+- [x] Consolidate Manager Settings around installed feature switches, appearance and file storage. Keep detailed service information in Diagnostics. Present package selection, repair and removal together in Install & updates.
+- [x] Keep only generic PC and Linux/KDE presets in the integrated keyboard. Use a common modifier row, preserve both keyboard modes and clear local input state on disconnect.
+- [x] Store pointer sensitivity per paired PC in the existing IndexedDB settings. Use a full-width native range with a multiplier readout and pace cursor motion below the backend event limit.
+- [x] Audit the component registry, staged maintenance, permission checks, transport, shared services, public guides and package inventory. Apply the Clipboard scope on the action route, limit the receive time for partial WebSocket frames, reject unverified input units and retain state and dependencies after a failed service stop.
+- [x] Validate Python, Bash and JSON syntax, repository documentation links and common credential patterns. Retain the existing application version because 1.0.8 is the pending experimental release and the PWA build identity distinguishes updated resources.
+- [x] Pass 216 Python tests and 17 JavaScriptCore checks. Run the Manager, Remote and PWA update smoke suites in isolated Xvfb profiles. Exercise native pointer clicks at both slider endpoints and verify the preference across navigation, reload and update from the preceding local 1.0.8 bundle.
+- [x] Verify the standalone PYZ, its matching copy in the ZIP and the 19 offline guides. Check that the stable worktree remains clean at its original commit.
+- [ ] Verify remaining physical mobile, KDE Wayland, Game Mode and target Bazzite service lifecycle behavior on isolated hardware.
+
+## 1.0.8 package architecture and Remote Input
+
+### Decisions and implementation
+
+- [x] Organize install choices into System Features, Additional Interfaces and Input Methods. Resolve shared module requirements from the existing component registry and track the RPM consumers separately from package ownership.
+- [x] Include Remote Desktop, Remote Input and File Transfer with BCM Remote and reuse the local Clipboard module. Keep Decky independent of BCM Remote and preserve the shared Decky Loader.
+- [x] Persist feature deactivation separately from installation. Check the activation record for remote operations, the Manager, the action dispatcher and installed control commands. Keep remote permissions and paired credentials independent of activation. Reuse component-change notifications for available actions and UI state.
+- [x] Repair one selected package from the open Manager build. Preserve pairings, certificates and pending file transfers on selective Remote removal. Leave the existing dependency ownership ledger and Complete Cleanup in charge of host package removal.
+- [x] Separate Clipboard, Remote Input and File Transfer in BCM Remote. Keep an integrated grouped BCM System Keyboard and a separate Device Keyboard. Use the same authenticated WebSocket for both.
+- [x] Fix idle input connections. The old buffered HTTP reader could remain unusable after a socket timeout. Read frames directly after the WebSocket upgrade, add lightweight heartbeat messages and reconnect with the saved pairing using a single backoff timer. Send key combinations as complete press and release events.
+- [x] Require the new activation module in 1.0.8 packages and validate preceding launchers against their own release requirements. Preserve stable PWA installation identifiers.
+
+### Verification and next steps
+
+- [x] Pass 213 Python tests and 17 JavaScriptCore checks. Exercise idle ping followed by input, stale requests after deactivation, shared host dependency references, UTF-8 input forwarding and staged updater rollback in isolated fixtures.
+- [x] Pass all three WebKitGTK smoke suites on Xvfb. Exercise both Remote Input keyboard modes, touchpad gestures, reconnect without input replay, live Manager File Transfer and the PWA update on the same origin. Verify upgrade from the preceding packaged 1.0.7 worker without re-pairing.
+- [x] Validate the tracked 1.0.6 launcher and the previous 1.0.7 package with the new updater's release-aware payload checks.
+- [x] Build and verify the 1.0.8 Manager PYZ and complete Experimental ZIP. Keep the executable in the experimental checkout and the ZIP in the projects directory.
+- [ ] Verify iOS Safari and Home Screen, iPadOS, Android, real Wi-Fi loss and changes, physical input alongside Remote Input, KDE Wayland and Steam Game Mode.
+- [ ] Verify real installation, repair and selective removal from a clean Bazzite deployment, including systemd, layered RPM activation and Decky in Game Mode.
 
 Work on `experimental` coordinates Marco G. (`marcog1995`) and Alberto (`AlbiB97`). Alberto's independent listener, tailnet, DNS and Ethernet wake work remains part of the shared implementation. The desktop, Game Mode and streaming work use the same installed backend. The canonical repository is `marcog1995/bazzite-companion-manager`.
 
 ## Current scope
 
-- [x] Keep the Manager, Decky and BCM Remote on version 1.0.6 with the shared BCM package and launcher identity.
+- [x] Keep the Manager, Decky and BCM Remote on version 1.0.8 with the shared BCM package and launcher identity.
 - [x] Preserve one Remote backend with independent Local HTTP, Local HTTPS and Tailscale HTTPS listeners. Keep provider updates and certificate renewal scoped to owned records and the configured network.
 - [x] Keep shared revisions and transaction receipts for controllers, keyboard, profiles and Favorites. Keep Quick Access local. Reuse change notifications and the existing foreground fallback.
 - [x] Preserve the PWA manifest identity, pairing and browser preferences across releases. Verify each complete offline bundle before activation and wait for open drafts, saves and stream shutdown.
@@ -12,6 +44,22 @@ Work on `experimental` coordinates Marco G. (`marcog1995`) and Alberto (`AlbiB97
 - [x] Keep the physical controller registry independent of the current USB route when identification is reliable. Retain Retry Wake Setup and Remove Device, recheck hardware support on the current route and preserve shared USB wake controls.
 - [x] Allow one Game Mode request after an authorized physical controller reconnects within six seconds of resume. A competing event does not block this path. Button-only inference still requires a single unambiguous controller.
 - [x] Validate the incoming update and the installed launcher against the required resources for their respective releases. Keep pairing records under backend ownership during update and rollback.
+
+## 1.0.7 Remote Input
+
+- [x] Add an optional Remote Input component that depends on BCM Remote and the existing ydotool/uinput path. Clipboard and File Transfer remain technically independent; Remote Desktop is unaffected.
+- [x] Add the per-device `remote-input` pairing scope without changing permissions already stored for paired devices. The invitation UI offers this scope only when the component is installed.
+- [x] Add a same-origin WebSocket endpoint with exact Origin and host checks, existing token authorization, permission revalidation, a single active client, bounded frames and event-rate limits.
+- [x] Restrict events to bounded relative pointer motion, wheel movement, three mouse buttons and explicit Linux key codes. Launch a transient user worker with fixed ydotool argument lists; close it on disconnect, revocation or backend shutdown. No shell command or Sunshine/Moonlight path is exposed.
+- [x] Add the responsive Remote Input page, relative touchpad, tap-click, two-finger scroll, click buttons, sensitivity control and a modifier-aware virtual keyboard. Stop sessions when leaving the page or backgrounding the PWA and defer PWA reload while a session is active. The page now hosts Clipboard in a distinct panel when both permissions are available; File Transfer has its own page and Clipboard authorization remains independent.
+- [x] Stage the existing BCM ydotool daemon for the next boot when `rpm-ostree` has staged its package. Keep the shared daemon installed while Clipboard or Remote Input remains; selective removal keeps stock ydotool services and shared RPM dependencies.
+- [x] Include the worker, backend and versioned PWA asset in the release and installed backend inventories. Add user guidance and dependency documentation.
+- [x] Make Manager payload validation release-aware. Remote Input resources are mandatory for 1.0.7 and later, while a valid installed 1.0.6 launcher remains acceptable during a 1.0.7 maintenance update.
+- [x] Rebuild the 1.0.7 PYZ and Experimental ZIP after the updater compatibility correction; retain the existing version number.
+- [x] Pass 208 Python unit and integration tests, including WebSocket scope, event validation, one-client enforcement, revocation and disconnect cleanup. Pass 17 JavaScriptCore model checks and the BCM Remote, PWA update and Manager WebKitGTK smoke suites. The Manager UI smoke ran with a 4096 × 2304 Xvfb screen to cover its 4K resize case.
+- [x] Build and verify the experimental 1.0.7 PYZ and ZIP, including the Remote Input helper, static PWA module, pairing scope and bundled guide.
+- [ ] Exercise real KDE Wayland input, simultaneous physical input, mobile browsers, Wi-Fi loss, Game Mode and systemd service lifecycle on an isolated Bazzite host. No physical input was injected during implementation tests.
+- [ ] Retry the 1.0.7 maintenance update on the user's Bazzite installation; this workspace does not modify or install packages on that host.
 
 ## 1.0.6 modular installation and interface
 
@@ -82,9 +130,7 @@ Work on `experimental` coordinates Marco G. (`marcog1995`) and Alberto (`AlbiB97
 - [ ] Verify first install, update, reboot and both removal modes in an isolated Bazzite installation. Confirm Decky Quick Access and another plugin after each removal mode.
 - [ ] Verify Ethernet wake with a real Magic Packet and provider onboarding, renewal and restore in isolated environments. Keep repeat ACME testing on staging.
 
-## Local package and verification
-
-Build and verify 1.0.6 Experimental. Commit the versioned PYZ with the source on the existing experimental branch and keep the Experimental ZIP in the project parent. Publish only to `experimental` after verification. Retain the separate stable worktree, stable packages and the user's active installation.
+## Earlier release verification
 
 ### 1.0.6 verification
 

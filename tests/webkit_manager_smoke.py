@@ -23,6 +23,7 @@ let fixtureCursor = 1, fixtureKeys = ['*'], fixtureResolve;
 let pairedExtra = [];
 let preferences = {theme:'system',startMaximized:true};
 let serviceActive = true;
+let clipboardActive = true;
 let fixtureModules = {'bcm-remote':true,audio:true,clipboard:true,displays:true,keyboard:true,ssh:true};
 let fixtureControllers = true;
 let fixtureTransfer = true;
@@ -94,10 +95,11 @@ window.fetch = async (path, opts = {}) => {
     if(opts.body)preferences=JSON.parse(opts.body);
     return Response.json(preferences);
   }
-  if (path === '/api/manager/services') {
-    if(opts.body)serviceActive=JSON.parse(opts.body).enabled;
-    return Response.json({services:[{unit:'bcm-remote.service',installed:true,canToggle:true,
-      active:serviceActive?'active':'inactive',enablement:serviceActive?'enabled':'disabled'}]});
+  if (path === '/api/components/activation') {
+    const body=JSON.parse(opts.body);
+    if(body.feature==='bcm-remote')serviceActive=body.enabled;
+    if(body.feature==='clipboard')clipboardActive=body.enabled;
+    return Response.json({feature:body.feature,enabled:body.enabled});
   }
   if (path === '/api/reset/preview') return Response.json({output:'Fixture uninstall preview',resetToken:'fixture-preview'});
   if (path === '/api/reset/start') {
@@ -154,7 +156,13 @@ window.fetch = async (path, opts = {}) => {
   }
   if (path === '/api/state') return Response.json({
     installed:{core:true,controllers:fixtureControllers}, components:fixtureModules, fileTransfer:fixtureTransfer,
-    application:{installed:true}, interfaces:{'bcm-remote':'Running'},
+    application:{installed:true}, interfaces:{'bcm-remote':serviceActive?'Running':'Disabled'},
+    componentState:{
+      'bcm-remote':{installed:true,enabled:serviceActive,desired:serviceActive,health:'healthy'},
+      clipboard:{installed:true,enabled:clipboardActive,desired:clipboardActive,health:'healthy'},
+      'remote-input':{installed:true,enabled:serviceActive,desired:true,health:'healthy'},
+    },
+    packages:{'bcm-remote':{installed:true,enabled:serviceActive}},
     services:{managed:[],dependencies:[]}, dependencies:{}});
   if (path === '/api/lan/remote/hostname') {
     if (failHostnamePreview) return Response.json({}, {status:500});
@@ -260,9 +268,15 @@ def exercise(html, origin, width):
     open_remote = "document.querySelector('[data-tab=bcm-remote]').click();return true;"
     leave = "document.querySelector('[data-tab=overview]').click();return true;"
     run("document.querySelector('[data-tab=install]').click();return true;")
-    assert run("return !document.querySelector('#install [data-component]:checked,#controllerInstall:checked')") == 'true'
-    run("document.querySelector('[data-select-group=features]').click();return true;")
-    assert run("return document.querySelectorAll('[data-install-group=features] input:checked').length") == '8'
+    assert run("return !document.querySelector('#install [data-package]:checked')") == 'true'
+    run("document.querySelector('[data-select-group=system]').click();return true;")
+    assert run("return [...document.querySelectorAll('#install [data-package]:checked')].map(box=>box.dataset.package).join()") == 'system-features'
+    assert run("return document.querySelectorAll('#install [data-package]').length") == '6'
+    assert run("return document.querySelector('#installPreview').disabled===false") == 'true'
+    run("document.querySelector('#selectAllPackages').click();return true;")
+    assert run("return document.querySelectorAll('#install [data-package]:checked').length") == '6'
+    run("document.querySelector('#clearPackages').click();return true;")
+    assert run("return document.querySelector('#installPreview').disabled") == 'true'
     run(open_remote)
     assert run("return [...document.querySelectorAll('#remotePairDevice input[type=checkbox]')].every(box=>box.checked)") == 'true'
     wait_for(lambda: run("return document.querySelector('#remoteInvite').disabled") == 'false')
@@ -496,18 +510,25 @@ def exercise(html, origin, width):
     """)
     wait_for(lambda: 'New paired tablet' in run("return document.querySelector('#dashboardDevices').textContent"))
     run("document.querySelector('[data-tab=manager-settings]').click();return true;")
-    wait_for(lambda: run("return document.querySelector('#serviceSettings button')?.textContent") == 'Disable')
+    wait_for(lambda: run("""return !!document.querySelector('[data-feature="bcm-remote"]:checked')""") == 'true')
     run("""
       window.confirm=()=>true;
       const theme=document.querySelector('#managerTheme');
       theme.value='dark';theme.dispatchEvent(new Event('change'));
       const expiry=document.querySelector('#transferRetention');
       expiry.value='3600';expiry.dispatchEvent(new Event('change'));
-      document.querySelector('#serviceSettings button').click();
+      document.querySelector('[data-feature="bcm-remote"]').click();
       return true;
     """)
     wait_for(lambda: run("return preferences.theme+' '+document.documentElement.dataset.theme+' '+retainSeconds") == 'dark dark 3600')
-    wait_for(lambda: 'Stopped' in run("return document.querySelector('#serviceSettings').textContent"))
+    wait_for(lambda: run("""return !document.querySelector('[data-feature="bcm-remote"]').checked &&
+        document.querySelector('#interfaceSettings').textContent.includes('Disabled')""") == 'true')
+    assert run("""return !!document.querySelector('[data-feature="remote-input"]:checked') &&
+        document.querySelector('#remoteFeatureSettings').textContent.includes('Unavailable')""") == 'true'
+    run("""window.confirm=()=>false;
+      document.querySelector('[data-feature="clipboard"]').click();return true;""")
+    wait_for(lambda: run("""return !clipboardActive && !document.querySelector('[data-feature="clipboard"]').disabled""") == 'true')
+    run("window.confirm=()=>true;return true;")
     run("document.querySelector('#resetAppearance').click();return true;")
     wait_for(lambda: run("return preferences.theme") == 'system')
     run("document.querySelector('[data-tab=guides]').click();return true;")

@@ -410,6 +410,16 @@ def schedule_action(tasks, action, name, actions, lock):
 
 async def execute_action(action, name, actions, lock):
     async with lock:
+        backend = Path.home()/'.local/share/bazzite-companion-manager/backend'
+        if (backend/'component_state.py').is_file():
+            if str(backend) not in sys.path:
+                sys.path.insert(0,str(backend))
+            import component_state
+            try:
+                if not component_state.enabled('controller-input'):
+                    return
+            except (OSError,ValueError):
+                return
         command = [part.replace("{HOME}", str(Path.home())) for part in actions[action]]
         if not os.path.isabs(command[0]):
             LOG.error("Action %s requires an absolute executable path", action)

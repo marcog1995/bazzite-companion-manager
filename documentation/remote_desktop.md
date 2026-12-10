@@ -4,7 +4,7 @@ Remote Desktop Streaming is an optional component of Bazzite Companion Manager. 
 
 ## Install and pair
 
-1. Open **Install & updates → Optional interfaces** in the KDE Manager. Select **Remote Desktop Streaming** and install the selection. This also installs BCM Remote if it is missing.
+1. Open **Install & updates → Additional Interfaces** in the KDE Manager. Select **BCM Remote** and install the selection. The package includes Remote Desktop Streaming.
 2. In the Manager, open **BCM Remote → Remote Desktop Streaming → Configure and pair**. Keep Desktop Mode active while the Manager checks the capture backend and pairs the bridge. Setup works even when BCM Remote is disabled. The Manager reports the session, GPU and any encoder information Sunshine provides.
 3. Enable any of Local HTTP, Local HTTPS and Tailscale HTTPS. Pair on the address you intend to use. The three connections share a single viewing lease and one set of capture services. Disabling a different connection leaves the current stream available. [Connection setup](bcm_remote.md#install-bcm-remote-and-enable-access)
 4. When Sunshine is paired, the Manager shows the next step. Under **Pair Device**, grant **Desktop streaming** when creating a pairing code. For a previously paired device, enable **Desktop access** under **Paired devices**. Approve only devices you trust with access to the active desktop.

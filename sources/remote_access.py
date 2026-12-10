@@ -566,7 +566,7 @@ def qr_matrix(value):
 
 def invite(request, *, owner=None, config=None):
     code = secrets.token_urlsafe(32)
-    scopes = (['configuration'] if request.get('configuration') is not False else []) + [name for name in ('control', 'clipboard', 'custom', 'streaming', 'file-transfer') if request.get(name) is True]
+    scopes = (['configuration'] if request.get('configuration') is not False else []) + [name for name in ('control', 'clipboard', 'custom', 'streaming', 'file-transfer', 'remote-input') if request.get(name) is True]
     with pairing_lock():
         if config is None:
             selected = request.get('connection')
@@ -661,7 +661,7 @@ def streaming_permission(key, enabled):
 
 
 def set_device_permission(key, enabled, permission):
-    if permission not in ('streaming', 'file-transfer'):
+    if permission not in ('streaming', 'file-transfer', 'remote-input'):
         raise ValueError('Choose an available device permission.')
     with pairing_lock():
         registered = devices()

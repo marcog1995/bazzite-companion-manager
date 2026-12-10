@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Optional playback and microphone actions for Bazzite Companion.
 set -euo pipefail
+
+# Standalone commands are also used by SSH and saved BCM mappings.
+feature_gate="${BASH_SOURCE[0]%/*}/../backend/component_state.py"
+if [[ -f "$feature_gate" ]]; then
+  python3 "$feature_gate" system-audio
+fi
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
 export PULSE_SERVER="unix:${XDG_RUNTIME_DIR}/pulse/native"

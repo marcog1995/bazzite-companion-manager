@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from collections import deque
+import base64
+import binascii
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import CookieError, SimpleCookie
@@ -28,6 +30,7 @@ import remote_acme
 import remote_tailscale
 import remote_desktop as desktop
 import remote_layout
+import remote_input
 import remote_sync as sync
 
 PREFIX = '/bcm/v1/'
@@ -48,6 +51,16 @@ ROUTE_PROVIDERS = {
     'select-display': ('displays',), 'apply-display': ('displays',),
     'display-preview': ('displays',), 'display-audio-test': ('displays',),
 }
+ROUTE_FEATURES = {
+    'clipboard':'remote-clipboard','files':'file-transfer','file-upload':'file-transfer',
+    'file-ticket':'file-transfer','file-decline':'file-transfer',
+    'desktop-displays':'remote-desktop','desktop-start':'remote-desktop',
+    'desktop-refresh':'remote-desktop','desktop-stop':'remote-desktop',
+    'desktop-recover':'remote-desktop','desktop-text':'remote-desktop',
+    'audio':'system-audio','select-audio-output':'system-audio',
+    'displays':'display-hdr','connected-displays':'display-hdr','select-display':'display-hdr',
+    'apply-display':'display-hdr','display-preview':'display-hdr','display-audio-test':'display-hdr',
+}
 
 
 def action_entry(action, scopes):
@@ -55,15 +68,35 @@ def action_entry(action, scopes):
                   if entry['id'] == action and entry['runnable']), None)
     if entry is None or 'control' not in scopes or (entry['custom'] and 'custom' not in scopes):
         raise PermissionError
+    component = entry['component']
+    if component == 'clipboard':
+        if 'clipboard' not in scopes:
+            raise PermissionError
+        component = 'remote-clipboard'
+    if not bcm.component_enabled(component):
+        raise PermissionError
     return entry
 
 
 def scoped_groups(scopes, groups):
     """Expose commands only to devices authorized to use their kind of action."""
+    import component_state
+
+    installed = bcm.installed_components()
+    disabled = set(component_state.read(bcm.HOME)['disabled'])
+    availability = {}
+
+    def available(component):
+        if component not in availability:
+            feature = 'remote-clipboard' if component == 'clipboard' else component
+            availability[component] = bcm.component_enabled(feature,installed,disabled)
+        return availability[component]
+
     for group in groups:
         entries = [action for action in group['entries']
                    if (not action['custom'] or 'custom' in scopes)
-                   and ('clipboard' if action['component'] == 'clipboard' else 'control') in scopes]
+                   and ('clipboard' if action['component'] == 'clipboard' else 'control') in scopes
+                   and available(action['component'])]
         if entries:
             yield {**group, 'entries': entries}
 
@@ -77,6 +110,7 @@ class RemoteApplication:
         self.session_lock = threading.Lock()
         self.transfers = transfers.Transfers()
         self.transfer_slots = threading.BoundedSemaphore(3)
+        self.input_slot = threading.BoundedSemaphore(1)
         self.download_tickets = {}
         try:
             self.changes = sync.ConfigurationChanges()
@@ -343,6 +377,8 @@ class RemoteHandler(BaseHTTPRequestHandler):
         return data
 
     def do_GET(self):
+        if self.path == PREFIX + 'remote-input-socket':
+            return self.remote_input_socket()
         if self.path.startswith(DOWNLOAD):
             return self.file_download()
         if self.path.startswith(desktop.PREFIX):
@@ -372,6 +408,187 @@ class RemoteHandler(BaseHTTPRequestHandler):
             return self.desktop_proxy()
         self.dispatch()
 
+    def _websocket_read(self):
+        original_timeout = self.connection.gettimeout()
+
+        def exact(size):
+            data = bytearray()
+            while len(data) < size:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ValueError('WebSocket frame took too long.')
+                self.connection.settimeout(remaining)
+                try:
+                    part = self.connection.recv(size-len(data))
+                except socket.timeout as error:
+                    raise ValueError('Incomplete WebSocket frame.') from error
+                if not part:
+                    raise EOFError
+                data.extend(part)
+            return bytes(data)
+        # A buffered HTTP reader cannot be reused after a socket timeout.
+        # Browser clients begin sending frames only after the upgrade reply.
+        first_byte = self.connection.recv(1)
+        if not first_byte:
+            raise EOFError
+        deadline = time.monotonic()+3
+        try:
+            first, second = first_byte[0], exact(1)[0]
+            final, opcode = bool(first & 0x80), first & 0x0f
+            if first & 0x70 or not final or not second & 0x80:
+                raise ValueError('Invalid WebSocket frame.')
+            length = second & 0x7f
+            if length == 126:
+                length = int.from_bytes(exact(2),'big')
+            elif length == 127:
+                length = int.from_bytes(exact(8),'big')
+            if length > remote_input.MAX_EVENT_BYTES or opcode >= 8 and length > 125:
+                raise ValueError('Oversized WebSocket frame.')
+            mask = exact(4)
+            payload = bytearray(exact(length))
+        finally:
+            self.connection.settimeout(original_timeout)
+        for index in range(length):
+            payload[index] ^= mask[index & 3]
+        return opcode, bytes(payload)
+
+    def _websocket_send(self, opcode, payload=b''):
+        if len(payload) > 125:
+            raise ValueError('WebSocket control frame is too large.')
+        self.connection.sendall(bytes((0x80|opcode,len(payload)))+payload)
+
+    def _websocket_close(self, code=1000):
+        self._websocket_send(8,code.to_bytes(2,'big'))
+
+    def remote_input_socket(self):
+        config = self.server.config
+        origins = self.headers.get_all('Origin') or []
+        keys = self.headers.get_all('Sec-WebSocket-Key') or []
+        protocols = self.headers.get_all('Sec-WebSocket-Protocol') or []
+        connection = {part.strip().lower() for value in self.headers.get_all('Connection') or []
+                      for part in value.split(',')}
+        upgrade = self.headers.get_all('Upgrade') or []
+        offered = [part.strip() for value in protocols for part in value.split(',')]
+        auth_values = [value for value in offered if value.startswith('bcm-auth.')]
+        match = re.fullmatch(r'bcm-auth\.([0-9a-f]{32})\.([A-Za-z0-9_-]{43})',auth_values[0]) if len(auth_values)==1 else None
+        device = token = None
+        try:
+            if match:
+                device,token = match.groups()
+                authenticated,scopes = access.authorize(f'Bearer {device}.{token}',mode=access.mode(config))
+            else:
+                authenticated,scopes = None,()
+            valid_key = len(keys)==1 and len(base64.b64decode(keys[0],validate=True))==16
+        except (ValueError,binascii.Error,PermissionError):
+            valid_key = False
+            authenticated,scopes = None,()
+        if (self.path != PREFIX+'remote-input-socket' or not self.host_allowed() or
+                not access.active_config(config) or origins != [self.request_origin()] or
+                self.headers.get('Sec-WebSocket-Version') != '13' or upgrade != ['websocket'] or
+                'upgrade' not in connection or 'bcm-remote-input-v1' not in offered or not valid_key or
+                authenticated != device or remote_input.SCOPE not in scopes):
+            return self.send(403,{'error':'Remote Input access denied'})
+        if not bcm.component_enabled('remote-input'):
+            return self.send(409,{'error':'Remote Input is disabled in Manager Settings.'})
+        if not has_scripts(bcm.BIN,'remote-input'):
+            return self.send(409,{'error':'Install the Remote Input component in the Manager.'})
+        if not remote_input.socket_available():
+            return self.send(503,{'error':'Remote Input is unavailable. Check the ydotool input service.'})
+        app = self.server.application
+        if not app.input_slot.acquire(blocking=False):
+            return self.send(409,{'error':'Another device is controlling Remote Input.'})
+        worker = None
+        try:
+            worker = remote_input.InputWorker(bcm.BIN)
+            accept = base64.b64encode(hashlib.sha1(
+                (keys[0]+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode('ascii')).digest()).decode('ascii')
+            self.wfile.write(('HTTP/1.1 101 Switching Protocols\r\n'
+                'Upgrade: websocket\r\nConnection: Upgrade\r\n'
+                f'Sec-WebSocket-Accept: {accept}\r\n'
+                'Sec-WebSocket-Protocol: bcm-remote-input-v1\r\n'
+                'Cache-Control: no-store\r\n\r\n').encode('ascii'))
+            self.wfile.flush()
+            self.connection.settimeout(remote_input.IDLE_TIMEOUT)
+            self._websocket_send(1,b'{"type":"ready"}')
+            ping_sent = False
+            last_auth_check = time.monotonic()
+            interval_start = time.monotonic()
+            interval_count = 0
+            while not self.server.finished.is_set():
+                try:
+                    opcode,payload = self._websocket_read()
+                except socket.timeout:
+                    if ping_sent:
+                        break
+                    if not self._remote_input_still_authorized(device,token,config):
+                        self._websocket_close(1008)
+                        break
+                    self._websocket_send(9,secrets.token_bytes(8))
+                    ping_sent = True
+                    self.connection.settimeout(remote_input.PONG_TIMEOUT)
+                    continue
+                now = time.monotonic()
+                if now-last_auth_check >= remote_input.AUTHORIZATION_INTERVAL:
+                    if not self._remote_input_still_authorized(device,token,config):
+                        self._websocket_close(1008)
+                        break
+                    last_auth_check = now
+                if opcode == 8:
+                    self._websocket_send(8,payload[:125])
+                    break
+                if opcode == 9:
+                    self._websocket_send(10,payload)
+                    continue
+                if opcode == 10:
+                    ping_sent = False
+                    self.connection.settimeout(remote_input.IDLE_TIMEOUT)
+                    continue
+                if opcode != 1:
+                    self._websocket_close(1003)
+                    break
+                try:
+                    event = json.loads(payload.decode('utf-8'),parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()))
+                    remote_input.event_arguments(event)
+                    import component_state
+                    if not component_state.enabled('remote-input', bcm.HOME):
+                        self._websocket_close(1008)
+                        break
+                    now = time.monotonic()
+                    if now-interval_start >= 1:
+                        interval_start,interval_count = now,0
+                    interval_count += 1
+                    if interval_count > 100:
+                        self._websocket_close(1013)
+                        break
+                    if event.get('type') == 'keepalive':
+                        self._websocket_send(1,b'{"type":"heartbeat"}')
+                    elif event.get('type') != 'release':
+                        worker.send(event)
+                except RuntimeError:
+                    self._websocket_close(1011)
+                    break
+                except (UnicodeDecodeError,ValueError,TypeError,RecursionError):
+                    self._websocket_close(1008)
+                    break
+        except (EOFError,OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+            # Before switching protocols, report a normal HTTP failure.
+            if worker is None:
+                return self.send(503,{'error':'The Remote Input worker could not start.'})
+        finally:
+            if worker is not None:
+                worker.close()
+            app.input_slot.release()
+
+    def _remote_input_still_authorized(self,device,token,config):
+        if (self.server.finished.is_set() or not access.active_config(config) or
+                not remote_input.available(bcm.BIN) or not bcm.component_enabled('remote-input')):
+            return False
+        try:
+            key,scopes = access.authorize(f'Bearer {device}.{token}',mode=access.mode(config))
+            return key == device and remote_input.SCOPE in scopes
+        except (OSError,ValueError,PermissionError):
+            return False
+
     def do_PATCH(self):
         self.desktop_proxy()
 
@@ -382,6 +599,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
         origin = self.headers.get_all('Origin') or []
         config = self.server.config
         if (not access.active_config(config) or not desktop.local_app(config)
+                or not bcm.component_enabled('remote-desktop')
                 or not self.path.startswith(desktop.PREFIX) or not self.host_allowed()
                 or (origin and origin != [self.request_origin()])
                 or self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin'
@@ -434,11 +652,16 @@ class RemoteHandler(BaseHTTPRequestHandler):
             if route in {'audio','select-audio-output','select-display','apply-display','display-preview',
                          'display-audio-test'} and 'control' not in scopes:
                 raise PermissionError
+            if route == 'clipboard' and 'clipboard' not in scopes:
+                raise PermissionError
+            if route in {'files', 'file-upload', 'file-ticket', 'file-decline'} and transfers.SCOPE not in scopes:
+                raise PermissionError
             if route in ROUTE_PROVIDERS and not any(has_scripts(bcm.BIN,name) for name in ROUTE_PROVIDERS[route]):
                 return self.send(409, {'error':'Install the required component in the Manager.'})
+            feature=ROUTE_FEATURES.get(route)
+            if feature and not bcm.component_enabled(feature):
+                return self.send(409, {'error':'This feature is disabled in Manager Settings.'})
             if route in {'files', 'file-upload', 'file-ticket', 'file-decline'}:
-                if transfers.SCOPE not in scopes:
-                    raise PermissionError
                 return self.file_request(route, device)
             if route == 'desktop-displays':
                 streaming = desktop.status(self.server.config,diagnostics=False)
@@ -525,7 +748,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
 
     def verify_transfer(self, device):
         if (self.server.finished.is_set() or not access.active_config(self.server.config)
-                or not transfers.authorized(device)):
+                or not transfers.authorized(device) or not bcm.component_enabled('file-transfer')):
             raise PermissionError
 
     def file_request(self, route, device):
@@ -545,6 +768,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
                 return self.send(429, {'error':'Other files are being transferred. Try again shortly.'})
             try:
                 with transfers.maintenance_gate():
+                    self.verify_transfer(device)
                     result = queue.receive(query['id'][0], device, query['name'][0], int(lengths[0]),
                                            self.rfile, lambda: self.verify_transfer(device))
             finally:
@@ -594,6 +818,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
                 return self.send(429, {'error':'Other files are being transferred. Try again shortly.'})
             try:
                 with transfers.maintenance_gate(), app.transfers.download(key, device,exclusive=True) as (source, row):
+                    self.verify_transfer(device)
                     try:
                         if not preview:
                             app.transfers.download_progress(key,device,0)
@@ -643,16 +868,22 @@ class RemoteHandler(BaseHTTPRequestHandler):
         files = transfers.SCOPE in scopes
         if components is None:
             components = {**bcm.installed_components(),'controllers':bcm.installed_universal()}
-        return {'scopes':scopes, 'fileTransfer':files, 'components':components,
-                'clipboard':'clipboard' in scopes and components['clipboard'],
+        import component_state
+        disabled = set(component_state.read(bcm.HOME)['disabled'])
+        enabled={key:bcm.component_enabled(key,components,disabled) for key in
+                 (*bcm.FEATURES.keys(),*bcm.FEATURE_FOR_COMPONENT.keys())}
+        files=files and enabled['file-transfer']
+        return {'scopes':scopes, 'fileTransfer':files, 'components':components,'componentEnabled':enabled,
+                'remoteInputReady':bool(components.get('remote-input') and enabled['remote-input'] and remote_input.available(bcm.BIN)),
+                'clipboard':'clipboard' in scopes and components['clipboard'] and enabled['remote-clipboard'],
                 'incomingCount':self.server.application.transfers.count(device) if files else 0, 'mode':access.mode(self.server.config),'session':desktop.session_kind(),
-                'desktop':'streaming' in scopes and desktop.status(self.server.config)['available']}
+                'desktop':'streaming' in scopes and enabled['remote-desktop'] and desktop.status(self.server.config)['available']}
 
     def read_route(self, route, scopes, device):
         changes = getattr(self.server, 'changes', None)
         cursor = changes.cursor if changes else None
         if route == 'changes':
-            change_scopes = {'configuration', 'control', 'clipboard', transfers.SCOPE}
+            change_scopes = {'configuration','control','clipboard','streaming',remote_input.SCOPE,transfers.SCOPE}
             if not change_scopes.intersection(scopes):
                 raise PermissionError
             since = parse_qs(urlsplit(self.path).query, max_num_fields=1).get('since', [''])[0]
@@ -669,7 +900,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
         if route == 'status':
             return {'protocol': 1, 'manager': bcm.APP_VERSION, 'scopes': scopes,
                     **self.host_state(scopes, device),
-                    'features': ['clipboard-send','clipboard-paste','clipboard-insert','display-audio'],
+                    'features': ['clipboard-send','clipboard-paste','clipboard-insert','display-audio','remote-input'],
                     'cursor':cursor, **sync.version_info(device)}
         if route == 'snapshot':
             result = sync.snapshot(device)

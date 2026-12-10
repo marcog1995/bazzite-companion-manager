@@ -49,7 +49,7 @@ class ConfigurationChanges:
             bcm.CONF: {'controllers','displays.json','hotkeys.json','preferences.json',
                       'custom-actions.json','action-aliases.json','ssh-aliases.json','action-favorites.json',
                       'remote-controller-preference.json','components.json','version',
-                      'wake-on-lan.json','wake-on-lan-observed.json',
+                      'wake-on-lan.json','wake-on-lan-observed.json','component-state.json',
                       'file-transfer-changes.json', access.DEVICES.name},
             bcm.UNIVERSAL_CONF: {'steam.json','generic.json'},
             bcm.BIN.parent: {bcm.BIN.name,bcm.CUSTOM_BIN.name},
@@ -236,7 +236,8 @@ def revision(document):
 
 def catalog_stamp():
     paths = (bcm.ALIASES.MANIFEST, bcm.ALIASES.PREFERENCES, bcm.custom_actions_path(),
-             bcm.BIN, bcm.CUSTOM_BIN, bcm.HOME/'.bashrc', bcm.CONF/'components.json')
+             bcm.BIN, bcm.CUSTOM_BIN, bcm.HOME/'.bashrc', bcm.CONF/'components.json',
+             bcm.CONF/'component-state.json')
     marks = []
     for path in paths:
         try:

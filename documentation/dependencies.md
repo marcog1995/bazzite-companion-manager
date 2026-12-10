@@ -12,20 +12,22 @@ The desktop Manager requires Bazzite with KDE Plasma, Python 3.11 or later and K
 | System controls | `bluetoothctl`, `nmcli` |
 | BCM Remote | `lego` 5 (automatic HTTPS certificate setup), OpenSSL, `qrencode-libs` (pairing QR codes) |
 
-Only the portable Manager is needed to open Dashboard, installation, settings, diagnostics and the offline guides. The features and control methods below are optional. **Manager Settings** shows the installed BCM services and their runtime and startup states. A missing host tool can affect a particular operation even when its component is installed.
+Only the portable Manager is needed to open Dashboard, installation, settings, diagnostics and the offline guides. The features and control methods below are optional. **Manager Settings** shows installed features and their activation state. **Diagnostics** shows the services and host tools. A missing host tool can affect a particular operation even when its component is installed.
 
 | Component | Provides | BCM requirements and access |
 | --- | --- | --- |
-| Clipboard | Read, paste and send text through the installed control methods. | Independent. The Remote text panel requires the device's Clipboard permission. |
-| BCM Remote | Pairing and scoped LAN or tailnet access, including File Transfer and its private queue. | Runs `bcm-remote.service`. File Transfer needs its own device permission. |
-| Remote Desktop Streaming | Sunshine and the Moonlight viewer, with temporary display and audio recovery. | Includes BCM Remote. The viewing lease requires Desktop streaming permission. Native text injection also uses Clipboard. |
-| Audio, Displays, Steam, Session, Power, System | Install only the action families you want to run or assign. | Remote actions require Action control. Editing keyboard shortcuts, mappings or profiles requires Configuration. |
+| Clipboard | Read, paste and send text through the installed control methods. | Included with System Features and reused by BCM Remote. The Remote text panel requires the device's Clipboard permission. |
+| BCM Remote | Complete browser/PWA interface, including Remote Desktop, Remote Input, File Transfer and remote Clipboard support. | Installed as one interface package. Reuses Clipboard scripts and their shared ydotool dependency. File Transfer and each remote permission remain separately authorized. |
+| Remote Input | Direct pointer and keyboard control over the authenticated BCM Remote connection. | Included with BCM Remote and uses the existing `ydotool`/uinput input path. Does not use Sunshine or Moonlight. |
+| Input Methods | Controller Input, Keyboard Shortcuts and SSH Commands. | Independently installed control methods that reuse BCM's central action registry instead of installing duplicate action backends. |
+| Remote Desktop Streaming | Sunshine and the Moonlight viewer, with temporary display and audio recovery. | Included with BCM Remote. The viewing lease requires Desktop streaming permission. Native text injection uses the installed Clipboard tools. |
+| Audio, Displays, Steam, Session, Power, System | Installed together with System Features and enabled individually. | Remote actions require Action control. Editing keyboard shortcuts, mappings or profiles requires Configuration. |
 | Keyboard shortcuts and controllers | Local input listeners with saved action mappings. | Each mapped action needs its corresponding component. Pausing a listener keeps the bindings. |
 | Display Manager restart | An explicit privileged restart action. | Includes System controls and requires its own narrowly scoped authorization setup. |
 | SSH | OpenSSH access and command aliases in compatible remote shells. | Install the action components to run their commands. |
 | Decky Plugin | Manage controller shortcuts in Game Mode. | Includes the controller runtime. Decky Loader is shared and installed independently. |
 
-Use **Install & updates → Preview selected components** to see needed packages. The installer stages missing supported packages and tells you if a Bazzite reboot is needed. Install Decky Loader separately to use the optional plugin.
+Use **Install & updates → Preview install** to see needed packages. The installer stages missing supported packages and tells you if a Bazzite reboot is needed. Install Decky Loader separately to use the optional plugin.
 
 The desktop window uses Qt 6 WebEngine through PySide6 or PyQt6, or GTK 4 with WebKitGTK 6 through PyGObject. If neither embedded engine is available, the Manager tries a Chromium-family app window. Use `--browser` to open the Manager in your regular browser.
 

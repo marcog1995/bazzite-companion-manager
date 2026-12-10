@@ -1,20 +1,23 @@
 import {KINDS, LABELS, KEYS, MODIFIERS, equal, mergeDisplayEdit, localId, QUICK_ROUTES, quickAccess, searchActions, favoriteEntries} from './model.js';
 import './display-layout.js';
 import {filePanels} from './file-transfer.js';
+import {textEdit} from './desktop-keyboard.js';
 
 export const SECTIONS = {
   dashboard:'Dashboard', displays:'Displays', controllers:'Controllers', keyboard:'Keyboard shortcuts',
-  clipboard:'Clipboard & File Transfer', audio:'Audio', desktop:'Remote Desktop', system:'System & Steam',
-  actions:'Actions', settings:'Settings',
+  'file-transfer':'File Transfer', audio:'Audio', desktop:'Remote Desktop', system:'System & Steam',
+  clipboard:'Clipboard', 'remote-input':'Remote Input', actions:'Actions', settings:'Settings',
 };
 const paths = {
   dashboard:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  'file-transfer':'M4 4h16v16H4z M8 8h8m-8 4h8m-8 4h5 M12 2v3m-2-2 2 2 2-2',
   controllers:'M7.5 7h9c2.4 0 4 2.2 4.7 5.2l.6 2.7c.5 2.3-2.2 3.8-3.8 2.1l-2.3-2.3H8.3L6 17c-1.6 1.7-4.3.2-3.8-2.1l.6-2.7C3.5 9.2 5.1 7 7.5 7Z M6 11h4m-2-2v4m7-2h.01m3 2h.01',
   keyboard:'M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z M6 9h1m3 0h1m3 0h1m3 0h1M6 13h1m3 0h1m3 0h1m3 0h1M8 16h8',
   clipboard:'M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3 M10 3h4a1 1 0 0 1 1 1v3H9V4a1 1 0 0 1 1-1Z M8 12h8m-8 4h6',
   audio:'M3 9h4l5-4v14l-5-4H3z M16 9a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10',
   displays:'M4 4h16a1 1 0 0 1 1 1v11H3V5a1 1 0 0 1 1-1Z M8 20h8m-4-4v4 M7 12h.01',
   desktop:'M4 4h16a1 1 0 0 1 1 1v11H3V5a1 1 0 0 1 1-1Z M8 20h8m-4-4v4 M8 9l2 2-2 2m4 0h4',
+  'remote-input':'M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z M8 8h.01m4 0h.01m4 0h.01M8 12h.01m4 0h.01m4 0h.01',
   fullscreen:'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6',
   system:'M12 2v9m-5.3-6a8 8 0 1 0 10.6 0',
   actions:'m13 2-9 12h7l-1 8 10-12h-7z',
@@ -104,7 +107,9 @@ export function permittedSection(id,pc,state,desktop) {
   const scopes = pc.scopes;
   const components = state.components || pc.snapshot?.components;
   if (id === 'desktop') return desktop;
-  if (id === 'clipboard') return clipboardAvailable(pc,state) || state.fileTransfer;
+  if (id === 'clipboard') return clipboardAvailable(pc,state);
+  if (id === 'remote-input') return remoteInputAvailable(pc,state);
+  if (id === 'file-transfer') return state.fileTransfer === true;
   if (id === 'actions') return actionGroups(pc,state).length > 0;
   if (id === 'system') return scopes.includes('control') && (!components ||
     ['system','session','power','steam'].some(key=>components[key]));
@@ -113,13 +118,14 @@ export function permittedSection(id,pc,state,desktop) {
 }
 
 function clipboardAvailable(pc,state) {
+  const components=state.components || pc?.snapshot?.components;
   return Boolean(pc?.scopes.includes('clipboard') &&
-    (state.clipboard ?? (state.components || pc.snapshot?.components)?.clipboard ?? true));
+    (components?.clipboard ?? state.clipboard ?? true));
 }
 
-export function exchangeLabel(pc,state) {
-  return clipboardAvailable(pc,state) ?
-    (state.fileTransfer ? 'Clipboard & File Transfer' : 'Clipboard') : 'File Transfer';
+function remoteInputAvailable(pc,state) {
+  return Boolean(pc?.scopes.includes('remote-input') &&
+    (state.components || pc.snapshot?.components)?.['remote-input'] === true);
 }
 
 function actionGroups(pc,state) {
@@ -128,6 +134,7 @@ function actionGroups(pc,state) {
   return (state.actionGroups || pc.snapshot?.catalog?.groups || []).map(group => ({...group,
     entries:group.entries.filter(action => action.installed !== false &&
       (!action.custom || pc.scopes.includes('custom')) &&
+      state.componentEnabled?.[action.component === 'clipboard' ? 'remote-clipboard' : action.component] !== false &&
       (action.clipboard || action.component === 'clipboard' ? clipboardAvailable(pc,state) :
         pc.scopes.includes('control') && components?.[action.component] !== false)),
   })).filter(group => group.entries.length);
@@ -135,8 +142,7 @@ function actionGroups(pc,state) {
 
 export function chrome(route, desktop, pc, state) {
   const navigation=document.getElementById('navigation');
-  const sections=Object.entries(SECTIONS).filter(([id])=>permittedSection(id,pc,state,desktop))
-    .map(([id,label])=>[id,id === 'clipboard' ? exchangeLabel(pc,state) : label]);
+  const sections=Object.entries(SECTIONS).filter(([id])=>permittedSection(id,pc,state,desktop));
   const key=JSON.stringify([route,sections]);
   if(navigation.dataset.key===key)return;
   navigation.dataset.key=key;
@@ -225,10 +231,9 @@ export function dashboard(pc, state, h) {
       state.incomingCount+' files ready to download', h.openFiles, {symbol:'clipboard'}),
       state.conflict && button('Review sync conflict',h.review,{kind:'primary'}),
       button('Sync now',h.sync,{disabled:syncing,symbol:'sync'})));
-  const available = QUICK_ROUTES.filter(key => {
-    return permittedSection(key,pc,state,h.desktop);
-  });
-  const labels = {...SECTIONS,clipboard:exchangeLabel(pc,state)};
+  const available = QUICK_ROUTES.filter(key => key === 'clipboard' ? clipboardAvailable(pc,state) :
+    permittedSection(key,pc,state,h.desktop));
+  const labels = {...SECTIONS,clipboard:'Clipboard'};
   const pinned = visibleFavorites(pc,state);
   const selected = quickAccess(pc?.quickAccess);
   const quick = card(node('div',{class:'toolbar spread'},node('h2',{},'Quick Access'),
@@ -485,16 +490,19 @@ export function actionPage(pc, state, h, type) {
     }))) : card(notice('No commands were reported for this section.')));
 }
 
-export function clipboardPage(pc, state, h) {
+export function clipboardPanel(pc, state, h) {
   const allowed = clipboardAvailable(pc,state);
+  if (!allowed) return null;
+  const active = state.componentEnabled?.['remote-clipboard'] !== false &&
+    state.componentEnabled?.clipboard !== false && state.clipboard !== false;
   const box = node('textarea', {id:'clipboard-text', rows:6, spellcheck:'false', autocomplete:'off',
     autocapitalize:'off', maxlength:32768, placeholder:'Type or paste text here',value:state.clipboardDraft || ''});
   const access = node('output', {'aria-live':'polite', class:'small'});
   let busy = false;
   let noticeTimer;
   const update = () => {
-    read.disabled = phone.disabled = !allowed || busy;
-    send.disabled = !allowed || busy || !box.value;
+    read.disabled = phone.disabled = !active || busy;
+    send.disabled = !active || busy || !box.value;
     copy.disabled = busy || !box.value;
     clear.disabled = busy || !box.value;
     box.readOnly = busy;
@@ -518,6 +526,7 @@ export function clipboardPage(pc, state, h) {
   }
   async function transfer(operation, source, fromPhone = false) {
     if (busy) return;
+    if (!active) { report('Clipboard is disabled in Manager Settings.',true); return; }
     busy = true;
     const release = h.holdUpdate?.();
     try {
@@ -559,13 +568,324 @@ export function clipboardPage(pc, state, h) {
     onclick:() => { box.value = ''; update(); h.editorChanged?.(); }},icon('clear'));
   box.addEventListener('input', update);
   update();
-  return node('div', {class:'stack'}, title(exchangeLabel(pc,state)),
-    allowed && node('section',{id:'clipboard-panel',class:'card stack'},
-      state.fileTransfer && node('h2',{},'Clipboard'),
-      row(read, globalThis.isSecureContext && phone), field('Text', box), row(send, copy, clear), access,
-      notice(globalThis.isSecureContext ? 'Select a text field on the PC. Send Phone Clipboard transfers the phone’s copied text directly.' :
-        'Paste or type text in the box. Direct access to this device’s clipboard requires HTTPS.')),
-    pc && state.fileTransfer && filePanels(pc,state,h,node));
+  return node('section',{id:'clipboard-panel',class:'card stack remote-clipboard-panel'},
+    node('h2',{},'Clipboard'), row(read, globalThis.isSecureContext && phone), field('Text', box),
+    row(send, copy, clear), access,
+    notice(!active ? 'Clipboard is installed but disabled in Manager Settings. Enable it there to exchange text with the PC.' :
+      globalThis.isSecureContext ? 'Select a text field on the PC. Send Phone Clipboard transfers the phone’s copied text directly.' :
+      'Paste or type text in the box. Direct access to this device’s clipboard requires HTTPS.'));
+}
+
+export function fileTransferPage(pc,state,h) {
+  return node('div',{class:'stack file-transfer-page'},title('File Transfer',
+    'Send files to this PC and manage files waiting on this device.'),
+    state.fileTransfer && pc && filePanels(pc,state,h,node));
+}
+
+export function clipboardPage(pc,state,h) {
+  return node('div',{class:'stack clipboard-page'},title('Clipboard',
+    'Exchange text between this device and the PC. Clipboard access is separate from Remote Input.'),
+    clipboardPanel(pc,state,h));
+}
+
+export function remoteInputPage(pc,state,h) {
+  const available = remoteInputAvailable(pc,state);
+  const enabled = state.componentEnabled?.['remote-input'] !== false;
+  const ready = state.connection === 'Online' && available && enabled && state.remoteInputReady === true;
+  const status = node('span',{id:'remote-input-status',class:'pill warn'},!enabled?'Disabled':state.inputState || 'Disconnected');
+  const detail = node('p',{id:'remote-input-detail',class:'small muted','aria-live':'polite'},
+    !enabled ? 'Remote Input is installed but disabled in Manager Settings.' :
+      ready ? 'Connect to start controlling the PC. It reconnects after brief network interruptions.' :
+        'Remote Input needs its permission and the PC’s active input service.');
+  const connect = available && button('Connect to PC',() => h.connect(),{kind:'primary',disabled:!ready,id:'remote-input-connect'});
+  const disconnect = button('Stop input',() => h.disconnect(),{disabled:true,id:'remote-input-disconnect'});
+  const savedSensitivity = typeof state.pointerSensitivity === 'number' && Number.isFinite(state.pointerSensitivity)
+    ? Math.max(.5,Math.min(3,Math.round(state.pointerSensitivity*4)/4)) : 1;
+  const sensitivity = node('input',{type:'range',class:'range-control',min:'0.5',max:'3',step:'0.25',
+    value:savedSensitivity,id:'remote-input-sensitivity',disabled:!enabled});
+  const sensitivityValue = node('output',{for:sensitivity.id,class:'range-value'});
+  const updateSensitivity = () => {
+    const value = sensitivity.valueAsNumber;
+    sensitivityValue.textContent = value+'×';
+    sensitivity.setAttribute('aria-valuetext',value+' times');
+    sensitivity.style.setProperty('--range-position',String((value-.5)/2.5));
+    return value;
+  };
+  updateSensitivity();
+  sensitivity.addEventListener('input',() => h.pointerSensitivity?.(pc,updateSensitivity(),false));
+  sensitivity.addEventListener('change',() => h.pointerSensitivity?.(pc,updateSensitivity(),true));
+  const pad = node('div',{class:'remote-touchpad'+(!enabled?' disabled':''),id:'remote-touchpad',role:'application',tabindex:'0',
+    'aria-disabled':String(!enabled),
+    'aria-label':'Remote touchpad. Drag to move, tap to click, use two fingers to scroll.'},
+    node('span',{class:'remote-touchpad-label'},'Touchpad'),
+    node('span',{class:'remote-touchpad-help'},'Drag to move · tap to click · two fingers to scroll'));
+  const pointers = new Map();
+  let startPoint;
+  let movePoint;
+  let twoFingerY;
+  let scrollRemainder = 0;
+  let motionX = 0, motionY = 0, motionTimer;
+  const send = event => enabled && h.send(event);
+  const flushMotion = () => {
+    clearTimeout(motionTimer);
+    motionTimer = undefined;
+    const dx = Math.max(-180,Math.min(180,Math.round(motionX)));
+    const dy = Math.max(-180,Math.min(180,Math.round(motionY)));
+    motionX -= Math.round(motionX);
+    motionY -= Math.round(motionY);
+    if (dx || dy) send({type:'move',dx,dy});
+  };
+  pad.addEventListener('contextmenu',event => event.preventDefault());
+  pad.addEventListener('pointerdown',event => {
+    if (!enabled || event.button !== 0) return;
+    event.preventDefault();
+    pad.focus({preventScroll:true});
+    pad.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    if (pointers.size === 1) {
+      startPoint = {x:event.clientX,y:event.clientY,time:performance.now(),moved:false};
+      movePoint = {x:event.clientX,y:event.clientY};
+      twoFingerY = undefined;
+    } else {
+      flushMotion();
+      if (startPoint) startPoint.moved = true;
+      twoFingerY = [...pointers.values()].reduce((sum,point) => sum+point.y,0)/pointers.size;
+    }
+  });
+  pad.addEventListener('pointermove',event => {
+    if (!pointers.has(event.pointerId)) return;
+    event.preventDefault();
+    pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    if (pointers.size >= 2) {
+      const currentY = [...pointers.values()].reduce((sum,point) => sum+point.y,0)/pointers.size;
+      const distance = twoFingerY === undefined ? 0 : twoFingerY-currentY;
+      twoFingerY = currentY;
+      if (startPoint) startPoint.moved = true;
+      scrollRemainder += distance/30;
+      const steps = Math.max(-5,Math.min(5,Math.trunc(scrollRemainder)));
+      if (steps) { scrollRemainder -= steps; send({type:'scroll',delta:steps}); }
+      return;
+    }
+    const dx = (event.clientX-movePoint.x)*sensitivity.valueAsNumber;
+    const dy = (event.clientY-movePoint.y)*sensitivity.valueAsNumber;
+    movePoint = {x:event.clientX,y:event.clientY};
+    if (startPoint && Math.hypot(event.clientX-startPoint.x,event.clientY-startPoint.y)>8) startPoint.moved = true;
+    motionX += dx;
+    motionY += dy;
+    // Keep high refresh touchscreens below the backend's input event limit.
+    motionTimer ??= setTimeout(flushMotion,17);
+  });
+  const endPointer = event => {
+    if (!pointers.has(event.pointerId)) return;
+    const wasSingle = pointers.size === 1;
+    const point = pointers.get(event.pointerId);
+    pointers.delete(event.pointerId);
+    try { pad.releasePointerCapture(event.pointerId); } catch {}
+    if (wasSingle) {
+      flushMotion();
+      motionX = motionY = 0;
+    }
+    if (wasSingle && startPoint && !startPoint.moved && performance.now()-startPoint.time<450 &&
+        Math.hypot(point.x-startPoint.x,point.y-startPoint.y)<9) send({type:'click',button:'left'});
+    startPoint = undefined;
+    movePoint = pointers.size === 1 ? pointers.values().next().value : undefined;
+    if (pointers.size < 2) { twoFingerY = undefined; scrollRemainder = 0; }
+  };
+  pad.addEventListener('pointerup',endPointer);
+  const resetPointers = () => {
+    const captured = [...pointers.keys()];
+    pointers.clear();
+    for (const id of captured) {
+      try { pad.releasePointerCapture(id); } catch {}
+    }
+    startPoint = movePoint = twoFingerY = undefined;
+    scrollRemainder = 0;
+    clearTimeout(motionTimer);
+    motionTimer = undefined;
+    motionX = motionY = 0;
+  };
+  for (const type of ['pointercancel','lostpointercapture']) pad.addEventListener(type,event => {
+    if (pointers.has(event.pointerId)) resetPointers();
+  });
+  const left = button('Left click',() => send({type:'click',button:'left'}),{disabled:!ready});
+  const right = button('Right click',() => send({type:'click',button:'right'}),{disabled:!ready});
+  const controls = node('div',{class:'remote-input-bar'},
+    node('div',{class:'toolbar spread'},status,row(connect,disconnect)),detail);
+  const touch = node('section',{class:'card stack remote-touchpad-card','aria-label':'Touchpad'},
+    controls,pad,node('div',{class:'remote-input-tools'},row(left,right),
+      node('div',{class:'remote-input-sensitivity'},
+        node('label',{for:sensitivity.id},'Pointer sensitivity'),sensitivityValue,sensitivity)));
+  const clearModifiers = () => keyboard.querySelectorAll('.remote-key[aria-pressed=true]')
+    .forEach(control => control.setAttribute('aria-pressed','false'));
+  const keyboardToggle = button('Show keyboard',() => {
+    keyboard.hidden = !keyboard.hidden;
+    if (keyboard.hidden) deviceText.blur();
+    clearModifiers();
+    keyboardToggle.textContent = keyboard.hidden ? 'Show keyboard' : 'Hide keyboard';
+    keyboardToggle.setAttribute('aria-expanded',String(!keyboard.hidden));
+  },{id:'remote-input-keyboard-toggle',symbol:'keyboard',disabled:!enabled});
+  keyboardToggle.setAttribute('aria-controls','remote-input-keyboard');
+  keyboardToggle.setAttribute('aria-expanded','false');
+  const keyboard = node('section',{class:'card stack remote-virtual-keyboard',id:'remote-input-keyboard',hidden:true,
+    'aria-label':'Remote Input keyboard'});
+  const deviceText = node('textarea',{id:'remote-device-keyboard',class:'remote-device-keyboard',rows:'2',maxlength:'4096',
+    autocomplete:'on',spellcheck:'true','aria-label':'Text for the PC',hidden:true,disabled:!enabled,
+    placeholder:'Tap here to open your device keyboard'});
+  let committedText = '';
+  let composing = false;
+  const resetText = () => { committedText = ''; deviceText.value = ''; composing = false; };
+  deviceText.addEventListener('blur',resetText);
+  const sendDeviceEdit = () => {
+    if (composing) return;
+    const edit = textEdit(committedText,deviceText.value);
+    if (!edit.erase && !edit.text) return;
+    const bytes = new TextEncoder();
+    let remaining = edit.erase;
+    while (remaining > 40) {
+      if (!send({type:'text',erase:40,text:''})) { resetText(); return; }
+      remaining -= 40;
+    }
+    let chunk = '';
+    for (const char of edit.text) {
+      if (bytes.encode(chunk+char).length > 1200) {
+        if (!send({type:'text',erase:remaining,text:chunk})) { resetText(); return; }
+        chunk = '';
+        remaining = 0;
+      }
+      chunk += char;
+    }
+    if (send({type:'text',erase:remaining,text:chunk})) committedText = deviceText.value;
+    else resetText();
+  };
+  deviceText.addEventListener('compositionstart',() => { composing = true; });
+  deviceText.addEventListener('compositionend',() => { composing = false; sendDeviceEdit(); });
+  deviceText.addEventListener('input',event => { if (!event.isComposing && !composing) sendDeviceEdit(); });
+  deviceText.addEventListener('keydown',event => {
+    if (event.isComposing || composing) return;
+    const map = {Enter:'ENTER',Tab:'TAB',Escape:'ESC',Delete:'DELETE',
+      ArrowLeft:'LEFT',ArrowRight:'RIGHT',ArrowUp:'UP',ArrowDown:'DOWN',Home:'HOME',End:'END'};
+    if (map[event.key]) {
+      event.preventDefault(); sendDeviceEdit(); send({type:'key',keys:[map[event.key]]}); resetText();
+    }
+    else if (event.key === 'Backspace' && !deviceText.value) {
+      event.preventDefault(); send({type:'key',keys:['BACKSPACE']});
+    }
+  });
+  const modeButtons = node('div',{class:'remote-keyboard-modes','role':'group','aria-label':'Keyboard mode'});
+  const groupButtons = node('div',{class:'remote-keyboard-groups','role':'group','aria-label':'System keyboard groups'});
+  const keyboardBody = node('div',{class:'remote-keyboard-body'});
+  const key = (label,name,extra={}) => {
+    const control = node('button',{type:'button',class:'remote-key'+(extra.wide?' wide':''),
+      'aria-label':extra.label || label,disabled:!enabled},label);
+    control.dataset.key = name;
+    if (extra.modifier) control.setAttribute('aria-pressed','false');
+    control.addEventListener('click',() => {
+      if (extra.modifier) {
+        control.setAttribute('aria-pressed',String(control.getAttribute('aria-pressed')!=='true'));
+        return;
+      }
+      const modifiers = [...keyboard.querySelectorAll('.remote-key[aria-pressed=true]')].map(button => button.dataset.key);
+      send({type:'key',keys:[...modifiers,name]});
+      clearModifiers();
+    });
+    return control;
+  };
+  const keyRow = (...keys) => node('div',{class:'remote-key-row'},keys);
+  const shortcut = (label,keys,description='') => button(label,() => {
+    clearModifiers();
+    send({type:'key',keys});
+  },{disabled:!enabled,title:description});
+  const groupViews = new Map();
+  const makeGroup = (name,rows) => {
+    const id = 'input-keys-'+name.toLowerCase().replace(/[^a-z]+/g,'-');
+    const section = node('div',{class:'remote-key-group',id,hidden:true,'data-key-group':name},rows);
+    groupViews.set(name,section);
+    const tab = button(name,() => {
+      for (const [label,view] of groupViews) view.hidden = label !== name;
+      groupButtons.querySelectorAll('button').forEach(item => item.setAttribute('aria-pressed',String(item.textContent===name)));
+    },{kind:'tiny'});
+    tab.setAttribute('aria-pressed','false');
+    tab.setAttribute('aria-controls',id);
+    groupButtons.append(tab);
+    keyboardBody.append(section);
+  };
+  const letters = (...rows) => rows.map(chars => keyRow(...[...chars].map(char => key(char,char))));
+  makeGroup('Main',[
+    keyRow(key('Esc','ESC'),key('Tab','TAB'),key('⌫','BACKSPACE',{label:'Backspace'}),key('Del','DELETE'),key('Enter','ENTER',{wide:true})),
+    keyRow(...[...'1234567890'].map(char => key(char,char))),
+    ...letters('QWERTYUIOP','ASDFGHJKL'),
+    ...letters('ZXCVBNM'),
+    keyRow(key('Space','SPACE',{wide:true}),key('Menu','MENU'),key('←','LEFT'),key('↑','UP'),key('↓','DOWN'),key('→','RIGHT')),
+    keyRow(...[['−','MINUS'],['=','EQUAL'],['[','LEFTBRACE'],[']','RIGHTBRACE'],[';','SEMICOLON'],["'",'APOSTROPHE'],[',','COMMA'],['.','DOT'],['/','SLASH']].map(([label,name])=>key(label,name))),
+  ]);
+  makeGroup('Navigation',[
+    keyRow(key('Esc','ESC'),key('Tab','TAB'),key('Home','HOME'),key('End','END'),key('Page Up','PAGEUP'),key('Page Down','PAGEDOWN')),
+    keyRow(key('Insert','INSERT'),key('Delete','DELETE'),key('Backspace','BACKSPACE'),key('Enter','ENTER')),
+    keyRow(key('←','LEFT'),key('↑','UP'),key('↓','DOWN'),key('→','RIGHT'),key('Menu','MENU'),key('Pause','PAUSE')),
+  ]);
+  makeGroup('Function',[
+    ...[1,7].map(start=>keyRow(...Array.from({length:6},(_,index)=>key('F'+(start+index),'F'+(start+index))))),
+    keyRow(key('Print Screen','SYSRQ'),key('Pause / Break','PAUSE'),key('Esc','ESC'),key('Tab','TAB')),
+  ]);
+  makeGroup('Numpad',[
+    keyRow(key('Num Lock','NUMLOCK'),key('/','KPSLASH'),key('*','KPASTERISK'),key('−','KPMINUS')),
+    keyRow(key('7','KP7'),key('8','KP8'),key('9','KP9'),key('+','KPPLUS')),
+    keyRow(key('4','KP4'),key('5','KP5'),key('6','KP6'),key('Enter','KPENTER')),
+    keyRow(key('1','KP1'),key('2','KP2'),key('3','KP3'),key('0','KP0',{wide:true}),key('.','KPDOT')),
+  ]);
+  makeGroup('Media',[
+    keyRow(key('Mute','MUTE'),key('Volume −','VOLUMEDOWN'),key('Volume +','VOLUMEUP')),
+    keyRow(key('Previous','PREVIOUS'),key('Play / Pause','PLAYPAUSE'),key('Next','NEXT'),key('Stop','STOP')),
+  ]);
+  makeGroup('Linux / KDE',[
+    notice('Common suggestions. Shortcuts depend on the active desktop and its keyboard settings.'),
+    node('div',{class:'remote-shortcut-grid'},
+      shortcut('Ctrl + Alt + T',['LEFTCTRL','LEFTALT','T'],'Often opens a terminal; desktop settings may differ.'),
+      shortcut('Super',['LEFTMETA'],'Open the desktop launcher on many Linux desktops.'),
+      shortcut('Alt + Tab',['LEFTALT','TAB'],'Switch windows.'),
+      shortcut('Ctrl + C',['LEFTCTRL','C'],'Copy selected content.'),
+      shortcut('Ctrl + X',['LEFTCTRL','X'],'Cut selected content.'),
+      shortcut('Ctrl + V',['LEFTCTRL','V'],'Paste.'),
+      shortcut('Ctrl + A',['LEFTCTRL','A'],'Select all.'),
+      shortcut('Ctrl + Z',['LEFTCTRL','Z'],'Undo in applications that support it.'),
+      shortcut('Ctrl + Shift + Z',['LEFTCTRL','LEFTSHIFT','Z'],'Redo in applications that use this combination.'),
+      shortcut('Ctrl + Shift + Esc',['LEFTCTRL','LEFTSHIFT','ESC'],'System monitor shortcut varies by desktop.'),
+      shortcut('Super + E',['LEFTMETA','E'],'File manager shortcut varies by desktop.')),
+  ]);
+  groupViews.get('Main').hidden = false;
+  groupButtons.querySelector('button')?.setAttribute('aria-pressed','true');
+  const modifiers = node('div',{class:'remote-modifiers','role':'group','aria-label':'Modifiers for the next key'},
+    keyRow(key('Ctrl','LEFTCTRL',{modifier:true}),key('Alt','LEFTALT',{modifier:true}),
+      key('Shift','LEFTSHIFT',{modifier:true}),key('Super','LEFTMETA',{modifier:true})));
+  const switchMode = mode => {
+    if (!enabled) return;
+    modeButtons.querySelectorAll('button').forEach(control=>control.setAttribute('aria-pressed',String(control.dataset.mode===mode)));
+    keyboardBody.hidden = mode !== 'system';
+    groupButtons.hidden = mode !== 'system';
+    modifiers.hidden = mode !== 'system';
+    deviceText.hidden = mode !== 'device';
+    if (mode === 'device') deviceText.focus({preventScroll:true});
+    else deviceText.blur();
+    clearModifiers();
+  };
+  for (const [mode,label] of [['system','BCM System Keyboard'],['device','Device Keyboard']]) {
+    const control = button(label,()=>switchMode(mode),{kind:'tiny',disabled:!enabled});
+    control.dataset.mode=mode; control.setAttribute('aria-pressed',String(mode==='system')); modeButtons.append(control);
+  }
+  keyboard.append(modeButtons,groupButtons,modifiers,keyboardBody,deviceText);
+  const input = available && node('div',{class:'remote-input-controls'},touch,
+    card(node('div',{class:'toolbar spread'},node('h2',{},'Keyboard'),keyboardToggle),keyboard));
+  const page = node('div',{class:'stack remote-input-page'},
+    title('Remote Input','Use this device as a touchpad and keyboard.'),input);
+  page.addEventListener('inputconnection',event => {
+    left.disabled = right.disabled = !event.detail;
+    if (event.detail) return;
+    clearModifiers();
+    resetPointers();
+    resetText();
+    deviceText.blur();
+  });
+  return page;
 }
 
 export function connectedDisplays(pc, state, h) {

@@ -640,13 +640,14 @@ def remove_capture_permissions(home=None):
         path.unlink()
 
 
-def remove():
+def remove(*, preserve_settings=False):
     stop_and_restore()
     remove_capture_permissions()
-    for path in (ARTIFACTS, ROOT):
+    for path in (ARTIFACTS,) if preserve_settings else (ARTIFACTS, ROOT):
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
-    access.clear_streaming_permissions()
+    if not preserve_settings:
+        access.clear_streaming_permissions()
 
 
 def allowed_peer(remote, client):

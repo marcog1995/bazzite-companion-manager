@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # System connectivity controller. Does not manage network profiles or credentials.
 set -euo pipefail
+
+# Standalone commands are also used by SSH and saved BCM mappings.
+feature_gate="${BASH_SOURCE[0]%/*}/../backend/component_state.py"
+if [[ -f "$feature_gate" ]]; then
+  python3 "$feature_gate" system-controls
+  if [[ "${1:-}" == display-manager ]]; then python3 "$feature_gate" display-manager; fi
+fi
 export LC_ALL=C
 if [[ "${1:-}" == 'display-manager' ]]; then
   if [[ "${2:-}" != 'restart' || $# -gt 3 ]]; then

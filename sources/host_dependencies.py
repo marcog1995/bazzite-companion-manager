@@ -11,6 +11,7 @@ COMMANDS = {
     'ssh': {'sshd':'openssh-server'},
     'clipboard': {'ydotool':'ydotool','ydotoold':'ydotool','wl-copy':'wl-clipboard',
                   'wl-paste':'wl-clipboard','xclip':'xclip'},
+    'remote-input': {'ydotool':'ydotool','ydotoold':'ydotool'},
     'audio': {'pactl':'pulseaudio-utils','playerctl':'playerctl'},
     'displays': {'kscreen-doctor':'libkscreen'},
     'steam': {'xprop':'xprop'},
@@ -22,6 +23,20 @@ EXTERNAL_SERVICES = {'tailscaled.service':'tailscale'}
 SHARED_HOST_PACKAGES = frozenset({'bluez','NetworkManager','ydotool'})
 SHARED_LEGACY_SERVICES = {'plugin_loader.service','ydotool.service'}
 ZONE = re.compile(r'[A-Za-z0-9_-]{1,63}')
+
+
+def references(modules):
+    """Derive consumers from installed modules, independently of RPM ownership."""
+    from components import required_modules
+
+    consumers = {}
+    for module in sorted(required_modules(modules)):
+        packages = set(COMMANDS.get(module,{}).values())
+        if module == 'bcm-remote':
+            packages.add('qrencode-libs')
+        for package in sorted(packages):
+            consumers.setdefault(package,[]).append(module)
+    return consumers
 
 
 def ledger_path(home):

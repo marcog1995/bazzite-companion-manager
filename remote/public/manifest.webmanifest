@@ -13,7 +13,7 @@
     {"src":"icons/icon-512.png?v=__ICON_VERSION__","sizes":"512x512","type":"image/png","purpose":"any"}
   ],
   "shortcuts": [
-    {"name":"Clipboard","url":"./#clipboard"},
+    {"name":"Remote Input","url":"./#remote-input"},
     {"name":"Favorites","url":"./#dashboard"},
     {"name":"Controllers","url":"./#controllers"}
   ]

@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Bazzite Steam Maintenance CLI, works from interactive terminal or SSH.
 set -euo pipefail
+
+# Standalone commands are also used by SSH and saved BCM mappings.
+feature_gate="${BASH_SOURCE[0]%/*}/../backend/component_state.py"
+if [[ -f "$feature_gate" ]]; then
+  python3 "$feature_gate" steam-controls
+fi
 action="${1:---help}"
 option="${2:-}"
 case "$action" in

@@ -14,7 +14,8 @@ app = (ROOT / 'public/app.js').read_text()
 ui = (ROOT / 'public/ui.js').read_text()
 storage = (ROOT / 'public/storage.js').read_text()
 for script in (app, ui, storage, (ROOT / 'public/scanner.js').read_text(),
-               (ROOT / 'public/app-update.js').read_text()):
+               (ROOT / 'public/app-update.js').read_text(),
+               (ROOT / 'public/remote-input.js').read_text()):
     plain = re.sub(r'^import[\s\S]*?;\n', '', script, flags=re.MULTILINE)
     plain = re.sub(r'^export ', '', plain, flags=re.MULTILINE)
     context.evaluate('new Function(' + json.dumps(plain) + ')', -1)

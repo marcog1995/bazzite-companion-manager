@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+# Standalone commands are also used by SSH and saved BCM mappings.
+feature_gate="${BASH_SOURCE[0]%/*}/../backend/component_state.py"
+if [[ -f "$feature_gate" && ( "${1:-}" != --live-edits || -n "${SSH_CONNECTION:-}" ) ]]; then
+  python3 "$feature_gate" clipboard
+fi
 # Receives iPhone clipboard via argv or stdin, Android via stdin, and controller --copy/--paste.
 exec /usr/bin/python3 "$HOME/.local/share/bazzite-companion-manager/bin/clipboard_bridge.py" "$@"

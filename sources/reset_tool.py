@@ -387,14 +387,17 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None) -> int:
         if not uninstall:
             print(failed[-1],file=sys.stderr)
             return 1
+    blocked_units = set()
     for unit in USER_UNITS:
         units = home/'.config/systemd/user'
         unit_file = units/unit
         if unit_file in user_paths and unit_file.is_file() and not unit_file.is_symlink():
             if not attempt('Disable '+unit,lambda: execute('systemctl','--user','disable','--now',unit)):
+                blocked_units.add(unit)
                 retained.update((unit_file,units/'default.target.wants'/unit,units/(unit+'.d')/'zzzz-bcm.conf'))
                 retained.add(data/'backend' if unit == bcm_paths.REMOTE_UNIT else data/'bin')
-    blocked_units = set()
+    if bcm_paths.REMOTE_UNIT in blocked_units:
+        retained.update((config,data/'remote-app',data/'bin'))
     if authorized:
         for unit in SYSTEM_UNITS:
             if Path('/etc/systemd/system',unit) in admin_paths and not attempt(
@@ -418,8 +421,8 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None) -> int:
             remote_connections = saved_remote_connections(config)
         except (OSError,ValueError,TypeError):
             failed.append('The saved BCM Remote listeners could not be verified.')
-    serve_ok = True
-    if not config.is_symlink() and (config/'remote-settings.json').is_file():
+    serve_ok = bcm_paths.REMOTE_UNIT not in blocked_units
+    if serve_ok and not config.is_symlink() and (config/'remote-settings.json').is_file():
         serve_ok = attempt('Remove the BCM Tailscale Serve route',remove_serve)
         if not serve_ok:
             retained.add(config/'remote-settings.json')
@@ -444,7 +447,7 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None) -> int:
         print('Removal stopped before deleting files: '+', '.join(failed),file=sys.stderr)
         return 1
 
-    if not preserve and (config/'file-transfers').is_dir():
+    if not preserve and bcm_paths.REMOTE_UNIT not in blocked_units and (config/'file-transfers').is_dir():
         import file_transfer
 
         def discard_transfers():
@@ -454,7 +457,7 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None) -> int:
         if not attempt('Remove BCM file transfer staging', discard_transfers):
             retained.add(config/'file-transfers')
 
-    if mode == 'complete':
+    if mode == 'complete' and bcm_paths.REMOTE_UNIT not in blocked_units:
         import remote_acme
         pending_dns = remote_acme.cleanup_lan_dns(config)
         if pending_dns:
@@ -468,8 +471,12 @@ def apply(mode: str, home: Path, username: str, *, dependencies=None) -> int:
             keep_packages.add('bluez')
         if not serve_ok:
             keep_packages.add('tailscale')
-        ledger_ok = attempt('Remove optional dependencies and external services',lambda:
-            host_dependencies.remove(home,dependencies,keep_packages=keep_packages))
+        if blocked_units or not authorized or not streaming_ok:
+            ledger_ok = False
+            print('Dependency removal deferred until the owned BCM services can be stopped.')
+        else:
+            ledger_ok = attempt('Remove optional dependencies and external services',lambda:
+                host_dependencies.remove(home,dependencies,keep_packages=keep_packages))
     attempt('Remove the Manager PATH entry',lambda: remove_shell_path(home))
     attempt('Remove the Manager Decky plugin',lambda: decky_installer.remove_plugin(home))
     for path in user_paths:

@@ -151,3 +151,18 @@ class CleanupTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'belongs to another plugin'):
             decky_installer.remove_plugin(self.home)
         self.assertEqual(path.read_text(),'{"name":"Another plugin"}')
+
+    def test_cleanup_keeps_remote_state_and_dependencies_when_stop_fails(self):
+        unit = reset_tool.bcm_paths.REMOTE_UNIT
+        self.put('.config/systemd/user/'+unit,
+                 '[Unit]\nDescription=Bazzite Companion Manager - BCM Remote\n')
+        settings = self.put('.config/bazzite-companion-manager/remote-settings.json','{}')
+        transfers = self.put('.config/bazzite-companion-manager/file-transfers/fixture')
+        backend = self.put('.local/share/bazzite-companion-manager/backend/remote_server.py')
+        ledger = reset_tool.host_dependencies.ledger_path(self.home)
+        reset_tool.host_dependencies.write(self.home,{'packages':['lego']})
+        with (patch.object(reset_tool,'execute',side_effect=lambda *args: args[-2:] != ('--now',unit)),
+              patch.object(reset_tool.host_dependencies,'remove') as remove):
+            self.assertEqual(reset_tool.apply('complete',self.home,'fixture',dependencies={}),1)
+        self.assertTrue(all(path.is_file() for path in (settings,transfers,backend,ledger)))
+        remove.assert_not_called()

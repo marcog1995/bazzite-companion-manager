@@ -1,15 +1,16 @@
 import {KINDS, equal, merge, request, connectionAddress, localId, validateConfig, backup, backupPreferences,
   importBackup, favoriteEntries, favoriteMap} from './model.js';
 import {pcs, putPC, removePC, getSetting, putSetting} from './storage.js';
-import {node, SECTIONS, chrome, dashboard, mappings, actionPage, clipboardPage, displaysPage, connectedDisplays, canApplyDisplay,
+import {node, SECTIONS, chrome, dashboard, mappings, actionPage, fileTransferPage, displaysPage, connectedDisplays, canApplyDisplay,
   settingsPage, settingsHaveDrafts, refreshSettingsHost, actionSearch, conflictPage, desktopPage, wakeInfo, permittedSection,
-  exchangeLabel} from './ui.js';
+  clipboardPage, remoteInputPage} from './ui.js';
 import {referencePDF} from './pdf.js';
 import {attachDesktopViewer, desktopPan, exitDesktopFullscreen, toggleDesktopFullscreen,
   trackDesktopControls, trackDesktopViewport} from './desktop-viewer.js';
 import {DesktopAudio} from './desktop-audio.js';
 import {scanInvitation} from './scanner.js';
 import {appUpdates} from './app-update.js';
+import {RemoteInputSession} from './remote-input.js';
 
 const view = document.getElementById('view');
 const banner = document.getElementById('banner');
@@ -17,7 +18,7 @@ const menu = document.getElementById('mobile-menu');
 const wideNavigation = matchMedia('(min-width: 1000px)');
 const states = new Map();
 const inFlight = new Set();
-const formRoutes = new Set(['clipboard','controllers','keyboard','displays','settings','conflict']);
+const formRoutes = new Set(['clipboard','remote-input','file-transfer','controllers','keyboard','displays','settings','conflict']);
 let paired = [];
 let selected = '';
 let route = 'dashboard';
@@ -35,7 +36,10 @@ let foregroundAgain;
 let viewChanged = false;
 let editingForm = false;
 let updateHolds = 0;
-let renderedClipboardPC;
+let renderedFileTransferPC;
+let renderedRemoteInputPC;
+let renderedRemoteInputKey;
+let remoteInputSession;
 let pollTimer;
 let pollDue;
 let noticeTimer;
@@ -48,8 +52,9 @@ let desktopStream;
 let desktopClosing;
 let desktopStatus = '';
 const updates = appUpdates(() => !desktopStream && !desktopClosing && !updateHolds && !inFlight.size &&
-  !pairing && !scanner && !invitation && !newMapping && !newDisplay && !document.querySelector('dialog[open]') &&
-  (route === 'clipboard' ? !document.getElementById('clipboard-text')?.value && !document.getElementById('file-transfer-panel')?.hasSelectedFiles :
+  !remoteInputSession?.desired && !pairing && !scanner && !invitation && !newMapping && !newDisplay && !document.querySelector('dialog[open]') &&
+  (route === 'clipboard' ? !document.getElementById('clipboard-text')?.value :
+    route === 'file-transfer' ? !document.getElementById('file-transfer-panel')?.hasSelectedFiles :
     !hasEditorChanges() && !(formRoutes.has(route) && view.querySelector('details[open]'))),
   () => { offlineReady = true; draw(); });
 
@@ -65,6 +70,52 @@ function closeMobileMenu() {
   menu.open = wideNavigation.matches;
 }
 
+function updateRemoteInputUI(inputState,message='') {
+  const badge=document.getElementById('remote-input-status');
+  if (!badge) return;
+  badge.textContent=inputState;
+  badge.classList.toggle('online',inputState==='Connected');
+  badge.classList.toggle('warn',inputState!=='Connected');
+  const detail=document.getElementById('remote-input-detail');
+  if (detail) detail.textContent=message;
+  const connected=inputState==='Connected';
+  const connect=document.getElementById('remote-input-connect');
+  const disconnect=document.getElementById('remote-input-disconnect');
+  if (connect) connect.disabled=connected||inputState==='Connecting'||inputState==='Reconnecting'||state().connection!=='Online'||state().remoteInputReady!==true;
+  if (disconnect) disconnect.disabled=!remoteInputSession?.desired;
+  document.querySelector('.remote-input-page')?.dispatchEvent(
+    new CustomEvent('inputconnection',{detail:connected}));
+  document.getElementById('remote-touchpad')?.classList.toggle('connected',connected);
+  if (inputState==='Disconnected') {
+    if (!remoteInputSession?.desired) updates.changed();
+  }
+}
+
+function stopRemoteInput() {
+  const session=remoteInputSession;
+  remoteInputSession=null;
+  if (session) session.disconnect();
+  if (state().inputState!=='Disconnected') state().inputState='Disconnected';
+  updateRemoteInputUI('Disconnected','Input stopped.');
+}
+
+function startRemoteInput() {
+  const pc=current();
+  if (!pc||route!=='remote-input') return;
+  if (remoteInputSession?.desired && remoteInputSession.pc.id===pc.id) {
+    void remoteInputSession.resume().catch(()=>{});
+    return;
+  }
+  stopRemoteInput();
+  const session=new RemoteInputSession(pc,(inputState,message)=>{
+    if (remoteInputSession!==session||pc.id!==selected) return;
+    state(pc.id).inputState=inputState;
+    updateRemoteInputUI(inputState,message);
+  });
+  remoteInputSession=session;
+  void session.connect().catch(()=>{});
+}
+
 function hasDesktop(pc) {
   return !!pc && pc.endpoint === location.origin && state(pc.id).desktop === true;
 }
@@ -78,6 +129,9 @@ function learnHost(pc, data) {
   }
   if (Array.isArray(data.scopes)) pc.scopes = data.scopes;
   if (data.components && typeof data.components === 'object') runtime.components = data.components;
+  if (data.componentEnabled && typeof data.componentEnabled === 'object') runtime.componentEnabled = data.componentEnabled;
+  if (runtime.componentEnabled?.['remote-input'] === false && remoteInputSession?.pc?.id === pc.id)
+    stopRemoteInput();
   if (typeof data.clipboard === 'boolean') runtime.clipboard = data.clipboard;
   if (Array.isArray(data.catalog?.groups)) {
     runtime.actionGroups = data.catalog.groups;
@@ -85,6 +139,7 @@ function learnHost(pc, data) {
     runtime.actionCatalogKey = catalogKey(pc,data);
   }
   if (typeof data.fileTransfer === 'boolean') runtime.fileTransfer = data.fileTransfer;
+  if (typeof data.remoteInputReady === 'boolean') runtime.remoteInputReady = data.remoteInputReady;
   if (typeof data.incomingCount === 'number') runtime.incomingCount = data.incomingCount;
   if (data.session !== undefined) runtime.session = data.session;
   if (data.cursor !== undefined) runtime.cursor = data.cursor;
@@ -509,10 +564,11 @@ function go(target) {
 }
 
 function readRoute() {
+  const previous=route;
   pageRevision++;
   show('');
   closeMobileMenu();
-  const hash = location.hash.slice(1);
+  let hash = location.hash.slice(1);
   if (hash !== 'desktop') stopDesktop();
   viewChanged = true;
   editingForm = false;
@@ -524,6 +580,7 @@ function readRoute() {
     history.replaceState(null, '', '#settings');
     route = 'settings';
   } else route = Object.hasOwn(SECTIONS, hash) || hash === 'conflict' ? hash : 'dashboard';
+  if (previous==='remote-input'&&route!=='remote-input') stopRemoteInput();
   if (route !== 'settings') {
     scanner?.abort();
     invitation = null;
@@ -593,13 +650,15 @@ function draw(force = false) {
         show('The selected feature is unavailable on the PC. Unsaved changes in this view were closed.',true);
       if (route === 'clipboard' && pc) {
         status.clipboardDraft = view.querySelector('#clipboard-text')?.value || status.clipboardDraft;
-        void refreshFiles(pc);
       }
+      if (route === 'file-transfer' && pc) void refreshFiles(pc);
+      if (route === 'remote-input') stopRemoteInput();
       route = 'dashboard';
       history.replaceState(null,'','#dashboard');
       viewChanged = true;
     }
   }
+  if (route==='remote-input'&&!permittedSection('remote-input',pc,status,hasDesktop(pc))) stopRemoteInput();
   chrome(route, hasDesktop(pc),pc,status);
   document.getElementById('search-actions').hidden = !permittedSection('actions',pc,status,false);
   if (route === 'desktop') {
@@ -623,31 +682,16 @@ function draw(force = false) {
     updateDesktop();
     return;
   }
-  if (!force && !viewChanged && ((route === 'clipboard' && renderedClipboardPC === selected) ||
+  const remoteInputKey = route === 'remote-input' && JSON.stringify([
+    selected,status.connection,status.remoteInputReady,
+    status.components?.['remote-input'],status.componentEnabled?.['remote-input'],
+  ]);
+  if (!force && !viewChanged && ((route==='remote-input'&&renderedRemoteInputPC===selected&&
+      renderedRemoteInputKey===remoteInputKey) ||
+      (route === 'file-transfer' && renderedFileTransferPC === selected) ||
       (formRoutes.has(route) && (hasEditorChanges() || view.contains(document.activeElement) ||
         view.querySelector('details[open]') || (route === 'settings' && invitation))))) {
-    if (route === 'clipboard') {
-      const label = exchangeLabel(pc,local);
-      if (view.querySelector('h1')?.textContent !== label) {
-        const page = clipboardPage(pc,local,handlers);
-        const previous = view.querySelector('#clipboard-panel');
-        const next = page.querySelector('#clipboard-panel');
-        if (previous && next) {
-          previous.querySelector('h2')?.remove();
-          const heading = next.querySelector('h2');
-          if (heading) previous.prepend(heading);
-          next.replaceWith(previous);
-        } else if (previous) {
-          status.clipboardDraft = previous.querySelector('textarea').value;
-        }
-        if (next) delete status.clipboardDraft;
-        const files = view.querySelector('#file-transfer-panel');
-        if (status.fileTransfer && files) page.querySelector('#file-transfer-panel').replaceWith(files);
-        else if (!status.fileTransfer) void refreshFiles(pc);
-        view.replaceChildren(page);
-      }
-      void refreshFiles(pc);
-    }
+    if (route === 'file-transfer') void refreshFiles(pc);
     if (route === 'settings') refreshSettingsHost(pc,local,handlers);
     if (route === 'displays') {
       updateConnectedPanel();
@@ -661,16 +705,24 @@ function draw(force = false) {
     dashboard: () => dashboard(pc, local, {...handlers,desktop:hasDesktop(pc)}),
     controllers: () => mappings(pc, local, handlers, currentController),
     keyboard: () => mappings(pc, local, handlers, 'keyboard'),
-    clipboard: () => clipboardPage(pc, local, handlers),
+    'file-transfer': () => fileTransferPage(pc, local, handlers),
+    clipboard: () => clipboardPage(pc,{...local,...status},handlers),
+  'remote-input': () => remoteInputPage(pc,{...local,...status,inputState:status.inputState},handlers),
     displays: () => displaysPage(pc, local, handlers),
     settings: () => settingsPage(pc, local, handlers, paired),
     conflict: () => status.conflict ? conflictPage(status.conflict.items, handlers) :
       dashboard(pc,local,{...handlers,desktop:hasDesktop(pc)}),
   };
   view.replaceChildren((screens[route] || (() => actionPage(pc,local,handlers,route)))());
-  renderedClipboardPC = route === 'clipboard' ? selected : undefined;
+  renderedFileTransferPC = route === 'file-transfer' ? selected : undefined;
+  renderedRemoteInputPC = route === 'remote-input' ? selected : undefined;
+  renderedRemoteInputKey = route === 'remote-input' ? remoteInputKey : undefined;
+  if (route === 'remote-input' && remoteInputSession)
+    updateRemoteInputUI(remoteInputSession.state,remoteInputSession.message);
   if (route === 'clipboard') {
     if (view.querySelector('#clipboard-text')) delete status.clipboardDraft;
+  }
+  if (route === 'file-transfer') {
     void refreshFiles(pc);
   }
   if (route === 'settings') refreshSettingsHost(pc,local,handlers);
@@ -702,8 +754,8 @@ async function refreshFiles(pc, force = false) {
 }
 
 function openFiles() {
-  if (route !== 'clipboard') {
-    history.pushState(null,'','#clipboard');
+  if (route !== 'file-transfer') {
+    history.pushState(null,'','#file-transfer');
     readRoute();
     draw();
   }
@@ -772,6 +824,7 @@ async function choose(id) {
   if (!id) return;
   if (id !== selected) {
     stopDesktop();
+    stopRemoteInput();
     pageRevision++;
     stopChangeMonitor();
     clearRefresh();
@@ -951,7 +1004,7 @@ function stopChangeMonitor() {
 
 function watchChanges(id, cursor) {
   const pc = current();
-  const canWatch = pc?.scopes.some(scope => ['configuration','clipboard','control'].includes(scope)) || state(id).fileTransfer;
+  const canWatch = pc?.scopes.some(scope => ['configuration','clipboard','control','remote-input','streaming','file-transfer'].includes(scope));
   if (id !== selected || !canWatch || !cursor || !navigator.onLine || document.visibilityState === 'hidden') return false;
   if (changeMonitor) return true;
   const controller = new AbortController();
@@ -1234,6 +1287,13 @@ const handlers = {
   clipboard: (pc, operation, text) => request(pc, 'clipboard', {
     operation, ...(text === undefined ? {} : {text})
   }),
+  connect: startRemoteInput,
+  disconnect: stopRemoteInput,
+  send: event => remoteInputSession?.state==='Connected'&&remoteInputSession.send(event),
+  pointerSensitivity: (pc, value, commit) => {
+    state(pc.id).pointerSensitivity = value;
+    if (commit) return attempt(() => putSetting('pointer-sensitivity:'+pc.id,value));
+  },
   choose: id => attempt(() => choose(id)),
   action: safe(async action => {
     if (!action) return;
@@ -1382,9 +1442,10 @@ async function load() {
   readRoute();
   [paired,selected,theme] = await Promise.all([pcs(),getSetting('selected'),getSetting('theme')]);
   await Promise.all(paired.map(async pc => {
-    [state(pc.id).desktop,state(pc.id).layoutPreference,state(pc.id).qualityPreference,state(pc.id).mode] = await Promise.all([
+    [state(pc.id).desktop,state(pc.id).layoutPreference,state(pc.id).qualityPreference,state(pc.id).mode,
+      state(pc.id).pointerSensitivity] = await Promise.all([
       getSetting('desktop:'+pc.id),getSetting('desktop-layout:'+pc.id),getSetting('desktop-quality:'+pc.id),
-      getSetting('connection-mode:'+pc.id)]);
+      getSetting('connection-mode:'+pc.id),getSetting('pointer-sensitivity:'+pc.id)]);
   }));
   selected = current()?.id ?? paired[0]?.id ?? '';
   currentController = current()?.draft?.preferred ?? 'steam';
@@ -1413,26 +1474,32 @@ async function load() {
   const refreshOnReturn = () => {
     if (foregroundPending !== selected) scheduleRefresh(selected,80);
   };
-  window.addEventListener('online',() => scheduleRefresh());
+  window.addEventListener('online',() => {
+    scheduleRefresh();
+    if (route==='remote-input') remoteInputSession?.resume().catch(()=>{});
+  });
   window.addEventListener('offline',() => {
     clearRefresh();
     stopChangeMonitor();
+    remoteInputSession?.suspend('Network unavailable. Reconnecting when this device is online…');
     state().connection = 'Unreachable';
     if (desktopStream) desktopStatus = 'Reconnecting to the PC…';
     draw();
   });
   window.addEventListener('pagehide',() => {
-    stopDesktop(); scanner?.abort(); stopChangeMonitor(); clearRefresh();
+    stopDesktop(); remoteInputSession?.suspend('Paused while BCM Remote is in the background.'); scanner?.abort(); stopChangeMonitor(); clearRefresh();
   });
-  window.addEventListener('pageshow',refreshOnReturn);
-  window.addEventListener('focus',refreshOnReturn);
+  window.addEventListener('pageshow',() => { refreshOnReturn(); if (route==='remote-input') remoteInputSession?.resume().catch(()=>{}); });
+  window.addEventListener('focus',() => { refreshOnReturn(); if (route==='remote-input') remoteInputSession?.resume().catch(()=>{}); });
   document.addEventListener('visibilitychange',() => {
     if (document.visibilityState === 'hidden') {
       clearRefresh();
       stopChangeMonitor();
+      remoteInputSession?.suspend('Paused while BCM Remote is in the background.');
       clearTimeout(desktopStream?.timer);
       return;
     }
+    if (route==='remote-input') remoteInputSession?.resume().catch(()=>{});
     if (desktopStream && !desktopStream.refreshing) {
       clearTimeout(desktopStream.timer);
       void keepDesktop(desktopStream);

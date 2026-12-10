@@ -22,7 +22,7 @@ RELEASE_DOCS = (
     "GAMEMODE", "action_aliases", "android_ssh", "bcm_remote", "configuration_files",
     "controllers", "custom_actions", "decky_loader", "dependencies", "desktop",
     "displays_and_audio", "installation_and_updates", "ios_ssh", "maintenance",
-    "readme", "remote_desktop",
+    "readme", "remote_desktop", "remote_input",
 )
 
 def bump_version(new_version: str) -> None:

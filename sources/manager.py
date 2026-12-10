@@ -18,7 +18,8 @@ import os
 from pathlib import Path
 
 import bcm_paths
-from components import COMPONENTS, CONTROLLER_RUNTIME, SCRIPTS, has_scripts
+from components import (COMPONENTS, CONTROLLER_RUNTIME, SCRIPTS, FEATURES, FEATURE_FOR_COMPONENT,
+                        PACKAGE_CHOICES, PACKAGE_REQUIREMENTS, SYSTEM_FEATURES, has_scripts, required_modules)
 import re
 import secrets
 import shlex
@@ -190,7 +191,7 @@ def connections_backend_ready():
 def require_connections_backend():
     import remote_access as access
     if not access.addon_installed():
-        raise ValueError('Install BCM Remote under Optional interfaces first.')
+        raise ValueError('Install BCM Remote under Additional Interfaces first.')
     if not connections_backend_ready():
         raise ValueError('Update the installed Manager from Install & updates to manage connections.')
 
@@ -220,13 +221,15 @@ def file_transfer_state():
     names = {key:device['name'] for key,device in devices.items()}
     recipients = [{'id':key,'name':device['name'],'realm':device.get('realm','https')}
                   for key,device in devices.items() if files.SCOPE in device['scopes']]
-    return {'available': file_transfer_ready(), 'folder': str(folder), 'warning': warning,
+    return {'available': file_transfer_ready() and component_enabled('file-transfer'), 'folder': str(folder), 'warning': warning,
             'recipients': recipients, 'names': names, 'retention': transfers.retention(), **transfers.activity()}
 
 
 def manage_file_transfer(server, data):
     import file_transfer as files
     transfers = files.Transfers()
+    if not component_enabled('file-transfer'):
+        raise ValueError('File Transfer is disabled in Manager Settings.')
     operation = data.get('operation')
     if operation == 'retention':
         transfers.set_retention(data.get('seconds'))
@@ -626,18 +629,164 @@ def installed_components():
     }
 
 
+def component_enabled(component, states=None, disabled=None):
+    """Effective activation state, distinct from whether module files exist."""
+    import component_state
+    states = states if states is not None else installed_components()
+    key = component if component in FEATURES else FEATURE_FOR_COMPONENT.get(component)
+    if component in FEATURES:
+        present = all((installed_universal() if provider == CONTROLLER_RUNTIME else states.get(provider, False))
+                      for provider in FEATURES[component])
+        if component == 'file-transfer':
+            present = present and file_transfer_ready()
+    elif component == CONTROLLER_RUNTIME:
+        present = installed_universal()
+    else:
+        present = bool(states.get(component, False))
+    if key is None:
+        return component in (None, 'other', 'custom') or present
+    if not present:
+        return present
+    if disabled is None:
+        disabled = set(component_state.read(HOME)['disabled'])
+    if key == 'bcm-remote':
+        from service_maintenance import remote_paused
+        return key not in disabled and not remote_paused(HOME)
+    if key in disabled:
+        return False
+    for provider in FEATURES.get(key,()):
+        provider_key=FEATURE_FOR_COMPONENT.get(provider)
+        if provider == 'bcm-remote':
+            from service_maintenance import remote_paused
+            if remote_paused(HOME) or provider_key in disabled:
+                return False
+        elif provider_key and provider_key != key and provider_key in disabled:
+            return False
+    return True
+
+
+def require_component_enabled(component):
+    """Reject an operation at its execution boundary if its feature is paused."""
+    if not component_enabled(component):
+        raise ValueError('This feature is disabled in Manager Settings.')
+
+
+def component_health(states=None):
+    import component_state
+    from host_dependencies import COMMANDS
+    from service_maintenance import remote_paused
+    states = states if states is not None else installed_components()
+    entries = {}
+    disabled = set(component_state.read(HOME)['disabled'])
+    for key, providers in FEATURES.items():
+        installed = all((installed_universal() if provider == CONTROLLER_RUNTIME else states.get(provider, False))
+                        for provider in providers)
+        if key == 'file-transfer':
+            installed = installed and file_transfer_ready()
+        enabled = installed and component_enabled(key,states,disabled)
+        desired = key not in disabled and (key != 'bcm-remote' or not remote_paused(HOME))
+        missing = sorted({command for provider in providers for command in COMMANDS.get(provider, {})
+                          if not shutil.which(command) and not (command == 'sshd' and Path('/usr/sbin/sshd').is_file())})
+        entries[key] = {'installed': installed, 'enabled': enabled, 'desired': desired,
+                        'health': 'missing-dependencies' if installed and missing else 'healthy' if installed else 'not-installed',
+                        'missing': missing}
+    return entries
+
+
 def visible_category(category, states=None):
     """Central module visibility shared by desktop, LAN and Decky APIs."""
     states=states if states is not None else installed_components()
-    category={'sessions':'session','display':'displays','screen':'displays'}.get(category,category)
-    return category in ('custom','other',None) or bool(states.get(category,False))
+    category={'sessions':'session','display':'displays','screen':'displays','controllers':CONTROLLER_RUNTIME}.get(category,category)
+    if category in ('custom','other',None): return True
+    present = installed_universal() if category == CONTROLLER_RUNTIME else bool(states.get(category,False))
+    if not present:return False
+    key = FEATURE_FOR_COMPONENT.get(category)
+    if key is None:return True
+    import component_state
+    return component_state.enabled(key, HOME)
+
+
+_COMPONENT_ACTIVATION_LOCK = threading.RLock()
+
+
+def set_component_activation(feature, enabled):
+    """Change a feature's desired state after verifying its installed owner."""
+    with _COMPONENT_ACTIVATION_LOCK:
+        return _set_component_activation(feature,enabled)
+
+
+def _set_component_activation(feature, enabled):
+    import component_state
+    import service_maintenance
+    if type(enabled) is not bool:
+        raise ValueError('Choose an enabled or disabled state.')
+    current = component_health().get(feature)
+    if current is None or not current['installed']:
+        raise ValueError('This feature is not installed or its dependencies are unavailable.')
+    if enabled and current['health'] == 'missing-dependencies':
+        raise ValueError('Install or restore the missing dependencies before enabling this feature.')
+    if feature in ('decky', 'bcm-remote'):
+        if feature == 'decky':
+            raise ValueError('Decky Loader is shared with other plugins and cannot be paused by BCM.')
+        return service_maintenance.set_enabled(bcm_paths.REMOTE_UNIT, enabled, HOME)
+    if feature == 'keyboard-shortcuts':
+        prior = component_state.enabled(feature, HOME)
+        if not enabled:
+            component_state.set_enabled(feature, False, HOME)
+        def finish(result):
+            try:component_state.set_enabled(feature, enabled if result.get('success') else prior, HOME)
+            except (OSError,ValueError):pass
+        return terminal_action([sys.executable, str(SERVICE_MAINTENANCE),
+                                '--enable' if enabled else '--disable', KEYBOARD_UNITS[0]],
+                               'Change keyboard shortcut service', track_completion=True,
+                               on_completion=finish)
+    if feature == 'controller-input':
+        units=(bcm_paths.STEAM_UNIT,bcm_paths.GAMEPAD_UNIT)
+        before={unit:service_maintenance.unit_info(unit,HOME) for unit in units}
+        before={unit:info for unit,info in before.items() if info['installed']}
+        if not before:
+            raise ValueError('Controller input services are not installed.')
+        desired_before={unit:info['enablement']=='enabled' for unit,info in before.items()}
+        prior = component_state.enabled(feature,HOME)
+        if not enabled:
+            component_state.set_enabled(feature,False,HOME)
+        changed=[]
+        try:
+            for unit in before:
+                service_maintenance.set_enabled(unit,enabled,HOME)
+                changed.append(unit)
+        except (OSError,ValueError,RuntimeError):
+            for unit in reversed(changed):
+                try:service_maintenance.set_enabled(unit,desired_before[unit],HOME)
+                except (OSError,ValueError,RuntimeError):pass
+            if not enabled:component_state.set_enabled(feature,prior,HOME)
+            raise
+        component_state.set_enabled(feature,enabled,HOME)
+        return {'feature':feature,'enabled':enabled,'services':list(before)}
+    previous = component_state.enabled(feature, HOME)
+    if feature == 'remote-desktop' and not enabled:
+        import remote_desktop
+        with release_manager.installation_lock():
+            component_state.set_enabled(feature,False,HOME)
+            try:
+                remote_desktop.stop_and_restore()
+            except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+                component_state.set_enabled(feature,previous,HOME)
+                raise
+    elif feature == 'file-transfer':
+        import file_transfer
+        with file_transfer.maintenance_gate(exclusive=True):
+            component_state.set_enabled(feature,enabled,HOME)
+    else:
+        component_state.set_enabled(feature,enabled,HOME)
+    return {'feature':feature,'enabled':enabled}
 
 
 def visible_target(target,category,states=None):
     states=states if states is not None else installed_components()
     # These actions depend on their provider even when grouped under System.
-    if target=='builtin:DisplayManagerRestart':return bool(states.get('display-manager'))
-    if target=='builtin:SteamScreenLock':return bool(states.get('steam'))
+    if target=='builtin:DisplayManagerRestart':return component_enabled('display-manager',states)
+    if target=='builtin:SteamScreenLock':return component_enabled('steam',states)
     return visible_category(category,states)
 
 
@@ -649,7 +798,7 @@ def selectable_actions():
                   if t.get('aliases') and visible_target(t['target'],t.get('category'),available))
 
 def response_state():
-    from host_dependencies import COMMANDS
+    from host_dependencies import COMMANDS, references
     path=Path('/usr/local/libexec/bazzite-companion-manager/keyboard_hotkeys.py')
     hotkey_ready = path.exists() and 'CONFIGURABLE_HOTKEYS' in path.read_text(errors='replace')
     app_state=release_manager.launcher_state()
@@ -660,6 +809,7 @@ def response_state():
     needs_self_update=bool(can_self_update and has_install and (
         app_state.get('version')!=APP_VERSION or (installed_core() and core_ver!=APP_VERSION)))
     components = installed_components()
+    feature_states = component_health(components)
     commands = {command for group in COMMANDS.values() for command in group}
     commands.update(('python3','systemctl','systemd-run','loginctl','konsole','sudo','visudo','xprop','rpm-ostree'))
     available = {command:bool(shutil.which(command) or command == 'sshd' and Path('/usr/sbin/sshd').is_file())
@@ -668,19 +818,38 @@ def response_state():
         custom = bool(available_custom_commands())
     except (OSError,ValueError):
         custom = False
+    package_states = {}
+    controller_installed = installed_universal()
+    for package, requirements in PACKAGE_REQUIREMENTS.items():
+        detected = [module for module in requirements
+                    if (controller_installed if module == CONTROLLER_RUNTIME else components.get(module,False))]
+        present = len(detected) == len(requirements)
+        missing = sorted({command for module in requirements if module != CONTROLLER_RUNTIME
+                          for command in feature_states.get(FEATURE_FOR_COMPONENT.get(module,''),{}).get('missing',[])})
+        package_states[package] = {
+            'installed': present,
+            'partial': bool(set(detected).intersection(PACKAGE_CHOICES[package])) and not present,
+            'enabled': present and all(feature_states[FEATURE_FOR_COMPONENT[module]]['enabled']
+                                       for module in PACKAGE_CHOICES[package]),
+            'health': 'not-installed' if not present else 'missing-dependencies' if missing else 'healthy',
+            'missing': missing,
+        }
     return {'version':APP_VERSION,'versionLabel':APP_VERSION_LABEL,'application':app_state,
             'installedCoreVersion':core_ver,
             'canSelfUpdate':can_self_update,
             'needsSelfUpdate':needs_self_update,
-            'installed':{'core':installed_core(), 'controllers':installed_universal()},
+            'installed':{'core':installed_core(), 'controllers':controller_installed},
             'components':components,
-            'fileTransfer':file_transfer_ready(),
+            'componentState':feature_states,
+            'packages':package_states,
+            'fileTransfer':file_transfer_ready() and component_enabled('file-transfer',components),
             'customActions':custom,
             'preferredController':preferred_controller(),
             'controllerOrder':controller_order(),
             'services':visible_services(),
             'interfaces':interface_states(),
             'dependencies':available,
+            'dependencyReferences':references([key for key, present in components.items() if present]),
             'missingDependencies':{component:[command for command in group if not available[command]]
                                    for component,group in COMMANDS.items() if components[component]},
             'hotkeysReady':hotkey_ready,
@@ -1940,9 +2109,14 @@ def plan_install(components,choice):
         raise ValueError('Invalid controller selection')
     if not isinstance(components,list) or not all(isinstance(x,str) for x in components):
         raise ValueError('Component selections must be a list')
-    if len(components)!=len(set(components)) or not set(components)<=set(COMPONENTS):
+    known=set(COMPONENTS)|set(PACKAGE_CHOICES)
+    if len(components)!=len(set(components)) or not set(components)<=known:
         raise ValueError('Unknown or repeated component')
-    selected=set(components)
+    selected=set()
+    for component in components:
+        selected.update(PACKAGE_CHOICES.get(component,(component,)))
+    if CONTROLLER_RUNTIME in selected:
+        choice='universal'
     if 'decky' in selected:
         choice='universal'  # Decky requires the current backend and both controller readers.
     if choice!='none':selected.add('controller-runtime')
@@ -2108,19 +2282,26 @@ def install_all(confirmed=False):
     import decky_installer
     import remote_desktop
     current = installed_components()
-    components = [part for part in COMPONENTS if not current.get(part)]
+    controller_installed=installed_universal()
+    components=[]
+    for choice,modules in PACKAGE_CHOICES.items():
+        if choice=='decky' and not decky_installer.installed_loader():
+            continue
+        required=PACKAGE_REQUIREMENTS.get(choice,modules)
+        missing=any(not (controller_installed if module==CONTROLLER_RUNTIME else current.get(module,False))
+                    for module in required)
+        if missing: components.append(choice)
     skipped = []
-    if 'decky' in components and not decky_installer.installed_loader():
-        components.remove('decky')
-        skipped.append('Decky Loader Plugin requires an existing Decky Loader installation.')
-    if 'remote-desktop' in components:
+    if 'decky' not in components and not decky_installer.installed_loader() and not current.get('decky'):
+        skipped.append('Decky Plugin requires an existing Decky Loader installation.')
+    if 'bcm-remote' in components:
         try:
             remote_desktop.preflight()
         except (OSError,ValueError,subprocess.SubprocessError) as error:
-            components.remove('remote-desktop')
-            skipped.append('Remote Desktop Streaming: '+str(error))
-    controller = 'none' if installed_universal() and 'decky' not in components else 'universal'
-    if not components and controller == 'none':
+            components.remove('bcm-remote')
+            skipped.append('BCM Remote could not be installed: '+str(error))
+    controller = 'none'
+    if not components:
         return {'components':[],'controller':controller,'output':'\n'.join([
             'All compatible components are installed.',*skipped])}
     if confirmed:
@@ -2239,16 +2420,34 @@ def restart_all_managed_services():
 
 
 def selective_remove_preview(components,choice):
-    ids=list(components)+(['controllers'] if choice=='universal' else [])
     if choice not in ('none','universal'):
         raise ValueError('Invalid controller selection')
-    if not ids:raise ValueError('Select at least one installed component to uninstall')
-    if len(ids)!=len(set(ids)) or not set(ids)<=set(COMPONENTS)|{'controllers'}:
+    if not isinstance(components,list) or not all(isinstance(item,str) for item in components):
+        raise ValueError('Choose valid installed components to uninstall')
+    known=set(COMPONENTS)|set(PACKAGE_CHOICES)
+    if len(components)!=len(set(components)) or not set(components)<=known:
         raise ValueError('Invalid component selection')
+    selected=set()
+    current=installed_components()
+    for item in components:
+        if item in PACKAGE_CHOICES:
+            for module in PACKAGE_CHOICES[item]:
+                if module == CONTROLLER_RUNTIME:
+                    if installed_universal(): selected.add('controllers')
+                elif current.get(module): selected.add(module)
+        elif item == CONTROLLER_RUNTIME:
+            if installed_universal(): selected.add('controllers')
+        elif current.get(item): selected.add(item)
+    if choice=='universal' and installed_universal(): selected.add('controllers')
+    if 'system-features' in components:
+        remaining = {module for module, present in current.items() if present and module not in selected}
+        selected.difference_update(required_modules(remaining) & set(SYSTEM_FEATURES))
+    ids=sorted(selected)
+    if not ids:raise ValueError('Select at least one installed package')
     result=script_check([sys.executable,str(SELECTIVE_UNINSTALLER),'--preview',
-                         '--components',','.join(sorted(ids))],20)
+                         '--components',','.join(ids)],20)
     if result['code']:raise ValueError(result['output'] or 'Removal preview failed')
-    return {'output':result['output'], 'components':sorted(ids)}
+    return {'output':result['output'], 'components':ids, 'selection':sorted(components), 'choice':choice}
 
 
 def stage_cleanup_modules(directory):
@@ -2467,9 +2666,9 @@ def test_controller(which,sec):
     return terminal_action(['bash',str(path),str(sec)],'Controller dry-run test')
 
 
-def terminal_action(args, title, track_completion=False):
+def terminal_action(args, title, track_completion=False, on_completion=None):
     """Run verified argv in Konsole; optionally observe its exit status."""
-    if track_completion:
+    if track_completion or on_completion is not None:
         # No shell interpolation of user-provided arguments.
         tmp=Path(tempfile.mkdtemp(prefix='bcm-action-launch-'))
         tmp.chmod(0o700)
@@ -2481,7 +2680,7 @@ def terminal_action(args, title, track_completion=False):
         # Cleanup the short-lived script after Konsole has finished.
         # Keep it separate from the completion marker used by the UI.
         try:
-            return terminal(runner,title,track_completion=True)
+            return terminal(runner,title,track_completion=True,on_completion=on_completion)
         except Exception:
             shutil.rmtree(tmp,ignore_errors=True)
             raise
@@ -2826,6 +3025,9 @@ def run_test_action(action_id,text_value,confirmed=None,confirmation=None):
     # browser prompt. Enforce the authenticated allowlist and safe argv below.
     item,args,high,is_text=resolve_test_action(action_id,text_value)
     is_dm_restart=is_display_manager_action(item)
+    require_component_enabled(item['component'])
+    if is_dm_restart:
+        require_component_enabled('display-manager')
     if not Path(args[0]).is_file() or not os.access(args[0],os.X_OK):
         raise ValueError('Install the '+item['component']+' module first')
     if is_text:
@@ -3358,18 +3560,19 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data,dict):raise ValueError('Invalid request data')
             path=urlparse(self.path).path
             if path=='/api/file-transfer':out=manage_file_transfer(self.server,data)
+            elif path=='/api/components/activation':
+                if data.get('confirmed') is not True:
+                    raise ValueError('Confirm the component state change.')
+                out=set_component_activation(data.get('feature'),data.get('enabled'))
             elif path=='/api/manager/settings':out=manager_preferences.save(data)
             elif path=='/api/manager/services':
                 import service_maintenance
                 unit,enabled = data.get('unit'),data.get('enabled')
                 if unit not in service_maintenance.TOGGLE_UNITS or type(enabled) is not bool or data.get('confirmed') is not True:
                     raise ValueError('Confirm the change to a managed BCM service.')
-                if unit in MANAGED_SYSTEM_UNITS:
-                    out=terminal_action([sys.executable,str(SERVICE_MAINTENANCE),
-                                         '--enable' if enabled else '--disable',unit],
-                                        'Change BCM service state',track_completion=True)
-                else:
-                    out=service_maintenance.set_enabled(unit,enabled,HOME)
+                feature = ('bcm-remote' if unit == bcm_paths.REMOTE_UNIT else
+                           'keyboard-shortcuts' if unit in KEYBOARD_UNITS else 'controller-input')
+                out=set_component_activation(feature,enabled)
             elif path=='/api/lan/remote':
                 import remote_access
                 operation=data.get('operation')
@@ -3413,6 +3616,8 @@ class Handler(BaseHTTPRequestHandler):
                             data.pop('file-transfer',None)
                         if not has_scripts(BIN,'clipboard'):
                             data['clipboard']=False
+                        if not has_scripts(BIN,'remote-input'):
+                            data['remote-input']=False
                         out=remote_access.invite(data,owner=self.server.secret,config=config)
                         self.server.created_invite=True
                 elif operation=='cancel-invite':
@@ -3429,6 +3634,11 @@ class Handler(BaseHTTPRequestHandler):
                     remote_access.set_device_permission(data.get('id'),data.get('enabled'),'file-transfer')
                     import file_transfer
                     file_transfer.Transfers().cleanup()
+                    out={}
+                elif operation=='remote-input-permission':
+                    if data.get('enabled') is True and not has_scripts(BIN,'remote-input'):
+                        raise ValueError('Install the Remote Input component to enable this permission.')
+                    remote_access.set_device_permission(data.get('id'),data.get('enabled'),'remote-input')
                     out={}
                 elif operation=='streaming-permission':
                     remote_access.streaming_permission(data.get('id'),data.get('enabled'))
@@ -3448,9 +3658,15 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/lan/wake':out=lan_wake_change(data.get('id'),data.get('action'))
             elif path=='/api/profile/import':out=import_portable_profile(data.get('section'),data.get('document'))
             elif path=='/api/screens/save':out=save_screens(data['doc'], data.get('baseline'))
-            elif path=='/api/screens/preview':out=screen_preview(data['name'],data.get('doc'))
-            elif path=='/api/screens/audio/test':out=screen_test_audio(data['name'],data.get('doc'))
-            elif path=='/api/screens/apply':out=apply_screen(data['name'],data.get('confirmed'))
+            elif path=='/api/screens/preview':
+                require_component_enabled('display-hdr')
+                out=screen_preview(data['name'],data.get('doc'))
+            elif path=='/api/screens/audio/test':
+                require_component_enabled('system-audio')
+                out=screen_test_audio(data['name'],data.get('doc'))
+            elif path=='/api/screens/apply':
+                require_component_enabled('display-hdr')
+                out=apply_screen(data['name'],data.get('confirmed'))
             elif path=='/api/screens/status':out={'output':script_check([str(BIN/'display-ssh'),'-o'],15)['output']} if (BIN/'display-ssh').exists() else {'output':'Toolkit is not installed'}
             elif path=='/api/controller/save':
                 sync = data.get('sync',controller_sync_preference()) is True
@@ -3483,7 +3699,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/install/uninstall/preview':
                 out=selective_remove_preview(data.get('components'),data.get('choice'))
                 self.server.selected_removal_token=secrets.token_urlsafe(24)
-                self.server.selected_removal_components=out['components']
+                self.server.selected_removal_components=out['selection']
+                self.server.selected_removal_choice=out['choice']
                 self.server.selected_removal_created=time.monotonic()
                 out['removalToken']=self.server.selected_removal_token
             elif path=='/api/install/uninstall/start':
@@ -3494,7 +3711,8 @@ class Handler(BaseHTTPRequestHandler):
                 token=data.get('removalToken')
                 if token is not None and (not getattr(self.server,'selected_removal_token',None) or
                     token!=self.server.selected_removal_token or
-                    sorted(selection)!=self.server.selected_removal_components or
+                    sorted(data.get('components') or [])!=self.server.selected_removal_components or
+                    data.get('choice')!=self.server.selected_removal_choice or
                     time.monotonic()-self.server.selected_removal_created>600):
                     raise ValueError('Selection changed since the removal preview. Preview again or remove without a preview.')
                 out=selective_remove_start(data.get('components'),data.get('choice'),data.get('confirmed'))

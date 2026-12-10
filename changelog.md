@@ -1,5 +1,24 @@
 # Release notes
 
+## 1.0.8
+
+- Refine **Manager Settings** and **Install & updates** with compact activation controls, clearer package states and one place for repair and removal.
+- Save pointer sensitivity per paired PC in BCM Remote. Give the slider a full-width track and a live multiplier. Keep Super and generic PC and KDE controls in the integrated keyboard.
+- Group installation under **System Features**, **Additional Interfaces** and **Input Methods**. A complete BCM Remote install includes streaming, Remote Input, File Transfer and remote Clipboard.
+- Add activation controls in **Manager Settings → Installed Components**. Preserve shared dependencies, pairings and preferences when deactivating features or removing a Remote installation.
+- Give **Clipboard**, **Remote Input** and **File Transfer** their own Remote navigation entries. Remote Input retains both the redesigned **BCM System Keyboard** and the native **Device Keyboard**.
+- Keep Remote Input connected through idle periods using heartbeat messages and reconnect with the saved pairing after brief network interruptions. Input events are never replayed after reconnecting.
+- Validate previous launchers according to their own release requirements when updating the Manager.
+- Apply Clipboard permission and activation checks to Remote action requests. Keep dependencies when cleanup cannot stop an owned service.
+
+## 1.0.7
+
+- Add **Remote Input** for authenticated, session-scoped pointer and keyboard control from BCM Remote, independent of desktop streaming.
+- Combine Clipboard and Remote Input in one BCM Remote destination when both are installed and authorized; keep File Transfer separate and preserve independent permission checks.
+- Reuse ydotool/uinput, install its shared input daemon only when needed, and keep the feature behind a separate per-device pairing permission.
+- Add bounded WebSocket event validation, touchpad gestures, a virtual keyboard and disconnect-driven worker cleanup.
+- Keep the 1.0.7 updater compatible with valid 1.0.6 launchers by applying required-payload checks according to each package's release version.
+
 ## 1.0.6
 
 - Add contextual offline guides with wider tables and scrollable command blocks. Refine the light theme and the native window minimum.

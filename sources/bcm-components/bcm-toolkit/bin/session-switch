@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Session switching without restarting the display manager or SDDM.
 set -euo pipefail
+
+# Standalone commands are also used by SSH and saved BCM mappings.
+feature_gate="${BASH_SOURCE[0]%/*}/../backend/component_state.py"
+if [[ -f "$feature_gate" ]]; then
+  python3 "$feature_gate" system-session
+fi
 mode="${1:-plasma}"
 wake_switch=false
 if [[ "$mode" == wake-game ]];then wake_switch=true; mode=game;fi

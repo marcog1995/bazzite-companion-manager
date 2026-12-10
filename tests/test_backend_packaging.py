@@ -23,15 +23,50 @@ class BackendPackagingTests(unittest.TestCase):
         planner = runpy.run_path(str(SRC_DIR/'bcm-components/bcm-toolkit/install-components.py'))
         with patch.dict(planner['plan'].__globals__,{'command_available':lambda _: False}):
             selected, scripts, packages = planner['plan'](['bcm-remote'])
-            self.assertEqual(selected,['bcm-remote'])
-            self.assertNotIn('clipboard-ssh',scripts)
-            self.assertFalse({'wl-clipboard','xclip','ydotool'}.intersection(packages))
+            self.assertEqual(selected,['bcm-remote','clipboard'])
+            self.assertIn('clipboard-ssh',scripts)
+            self.assertTrue({'wl-clipboard','xclip','ydotool'}.issubset(packages))
             selected, scripts, packages = planner['plan'](['clipboard'])
             self.assertEqual(selected,['clipboard'])
             self.assertIn('clipboard-ssh',scripts)
             self.assertIn('wl-clipboard',packages)
+            selected, scripts, packages = planner['plan'](['remote-input'])
+            self.assertEqual(selected,['bcm-remote','clipboard','remote-input'])
+            self.assertIn('remote-input',scripts)
+            self.assertIn('clipboard-ssh',scripts)
+            self.assertIn('wl-clipboard',packages)
+            self.assertIn('ydotool',packages)
         self.assertEqual(planner['expand'](['display-manager']),['display-manager','system'])
         self.assertEqual(planner['expand'](['decky']),['controller-runtime','decky'])
+
+    def test_remote_input_staged_package_enables_socket_for_next_boot(self):
+        installer=runpy.run_path(str(SRC_DIR/'bcm-components/bcm-toolkit/install-components.py'))
+        setup=installer['setup_ydotool']
+        calls=[]
+        class NoSocketPath:
+            def __init__(self,value):self.value=value
+            def is_socket(self):return False
+            def exists(self):return False
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with patch.dict(setup.__globals__,{'Path':NoSocketPath,'SYSTEM_UNITS':directory,
+                                         'command_available':lambda _:False,
+                                         'sudo':lambda *args,**kwargs:calls.append(args)}):
+            setup()
+        self.assertIn(('systemctl','daemon-reload'),calls)
+        self.assertIn(('systemctl','enable','bcm-ydotoold.service'),calls)
+        self.assertNotIn(('systemctl','enable','--now','bcm-ydotoold.service'),calls)
+
+    def test_ydotool_setup_never_enables_a_replacement_unit(self):
+        installer = runpy.run_path(str(SRC_DIR/'bcm-components/bcm-toolkit/install-components.py'))
+        setup = installer['setup_ydotool']
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (directory/'bcm-ydotoold.service').write_text('[Service]\nExecStart=/usr/bin/false\n')
+        with (patch.dict(setup.__globals__,{'SYSTEM_UNITS':directory}),
+              patch.object(Path,'is_socket',return_value=False),
+              patch.object(subprocess,'run',return_value=subprocess.CompletedProcess([],1)),
+              patch.dict(setup.__globals__,{'sudo':lambda *args,**kwargs:self.fail('Unexpected privilege use')})):
+            with self.assertRaisesRegex(ValueError,'unverified BCM input service'):
+                setup()
 
     def test_keyboard_service_reads_only_bounded_regular_user_configuration(self):
         source = SRC_DIR/'bcm-components/bcm-toolkit/root/keyboard_hotkeys.py'
@@ -264,8 +299,11 @@ with patch.object(Path,'home',return_value=home):
         if argv == ['systemctl','--user','is-active','--quiet',update_install.bcm_paths.REMOTE_DESKTOP_UNIT]:
             return subprocess.CompletedProcess(argv,0 if active else 3)
         name = Path(argv[1]).name
-        if name in ('install-components.py','decky_installer.py'):
+        if name in ('install-components.py','decky_installer.py','install.sh'):
             applied.append(name)
+            if name == 'install-components.py':
+                parts = set(argv[argv.index('--components')+1].split(','))
+                assert {'remote-input','remote-desktop','clipboard','bcm-remote'} <= parts
             if name == 'install-components.py' and fail:
                 # An independent backend write during maintenance must survive rollback.
                 access.revoke('2'*32)
@@ -296,7 +334,8 @@ with patch.object(Path,'home',return_value=home):
                 assert update_install.apply_locked(package,'manager') == 0
             except subprocess.CalledProcessError:
                 assert fail
-            assert applied == (['install-components.py'] if fail else ['install-components.py','decky_installer.py'])
+            assert applied == (['install-components.py'] if fail else
+                ['install-components.py','install.sh','decky_installer.py'])
             assert install.called is not fail
             header = 'Bearer ' + '1'*32 + '.' + credentials['1'*32]
             assert access.authorize(header) == ('1'*32,['control'])

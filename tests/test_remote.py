@@ -87,14 +87,198 @@ class RemoteTests(unittest.TestCase):
         access.save_connections({'https':self.config})
 
     def start_https(self):
+        app = self.access.app_directory()
+        app.mkdir(parents=True,exist_ok=True)
+        for name in ('index.html','sw.js','file-transfer.js'):
+            (app/name).touch()
+        self.backend_metadata.with_name('file_transfer.py').touch()
         # Exercise TLS and HTTP parsing without opening a listening socket.
         self.server = SimpleNamespace(config=self.config, attempts={'pair':deque(),'auth':deque()},
                                       session_lock=threading.RLock(), action_gate=threading.BoundedSemaphore(1))
         self.server.rate = lambda *args: self.backend.RemoteServer.rate(self.server, *args)
         self.server.application = SimpleNamespace(transfers=self.backend.transfers.Transfers(),
-            transfer_slots=threading.BoundedSemaphore(3), download_tickets={}, session_lock=self.server.session_lock)
+            transfer_slots=threading.BoundedSemaphore(3), input_slot=threading.BoundedSemaphore(1),
+            download_tickets={}, session_lock=self.server.session_lock)
         self.server.finished = threading.Event()
         return 8766
+
+    def run_input_websocket(self, auth, *, event=None, revoke=False, abrupt=False, idle=False):
+        import base64
+        import socket
+        import remote_input
+        helper=self.manager.BIN/'remote-input'
+        helper.write_text('#!/bin/sh\n',encoding='utf-8')
+        created=[]
+        class Worker:
+            def __init__(worker,_directory):
+                worker.events=[]; worker.closed=False; created.append(worker)
+            def send(worker,value):worker.events.append(value)
+            def close(worker):worker.closed=True
+        device,token=auth.removeprefix('Bearer ').split('.')
+        key=base64.b64encode(b'0123456789abcdef').decode()
+        request=(f'GET /bcm/v1/remote-input-socket HTTP/1.1\r\n'
+                 f'Host: pc.example.test:8766\r\nOrigin: https://app.example.test\r\n'
+                 'Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n'
+                 f'Sec-WebSocket-Key: {key}\r\n'
+                 f'Sec-WebSocket-Protocol: bcm-remote-input-v1, bcm-auth.{device}.{token}\r\n\r\n').encode()
+        client,server=socket.socketpair()
+        client.settimeout(3)
+        failure=[]
+        def serve():
+            try:self.backend.RemoteHandler(server,('127.0.0.1',12345),self.server)
+            except BaseException as error:failure.append(error)
+        from unittest.mock import patch
+        with patch.object(remote_input,'socket_available',return_value=True), \
+             patch.object(remote_input,'AUTHORIZATION_INTERVAL',0), \
+             patch.object(remote_input,'IDLE_TIMEOUT',0.15 if idle else remote_input.IDLE_TIMEOUT), \
+             patch.object(remote_input,'InputWorker',Worker):
+            thread=threading.Thread(target=serve,daemon=True);thread.start()
+            client.sendall(request)
+            incoming=client.makefile('rb')
+            headers=[]
+            while line:=incoming.readline():
+                headers.append(line)
+                if line==b'\r\n':break
+            if headers and b'101 Switching Protocols' in headers[0]:
+                # The worker announces readiness before it accepts input.
+                first=incoming.read(2)
+                self.assertEqual(first[0]&0x0f,1)
+                length=first[1]&0x7f
+                ready=json.loads(incoming.read(length))
+                self.assertEqual(ready,{'type':'ready'})
+                if idle:
+                    def send_frame(opcode, payload):
+                        mask = b'abcd'
+                        client.sendall(bytes((0x80|opcode,0x80|len(payload)))+mask+
+                                       bytes(value^mask[index%4] for index,value in enumerate(payload)))
+                    for _ in range(4):
+                        self.assertEqual(incoming.read(2),b'\x89\x08')
+                        send_frame(10,incoming.read(8))
+                        send_frame(1,b'{"type":"keepalive"}')
+                        header = incoming.read(2)
+                        self.assertEqual(header[0],0x81)
+                        self.assertEqual(json.loads(incoming.read(header[1])),{'type':'heartbeat'})
+                incoming.close()
+                if revoke:
+                    self.access.revoke(device)
+                if event is not None:
+                    payload=json.dumps(event,separators=(',',':')).encode()
+                    mask=b'abcd'
+                    client.sendall(bytes((0x81,0x80|len(payload)))+mask+
+                                   bytes(value^mask[index%4] for index,value in enumerate(payload)))
+                if abrupt:
+                    client.shutdown(socket.SHUT_RDWR)
+                    client.close()
+                else:
+                    client.sendall(bytes((0x88,0x80))+b'efgh')
+            else:
+                incoming.close()
+                client.close()
+            thread.join(3)
+            client.close()
+            self.assertFalse(thread.is_alive(),'Remote Input handler did not close')
+            server.close()
+        if failure:raise failure[0]
+        return b''.join(headers),created
+
+    def test_remote_input_idle_ping_leaves_the_socket_usable(self):
+        port = self.start_https()
+        auth,_ = self.pair(port,**{'remote-input':True})
+        event = {'type':'click','button':'left'}
+        response,workers = self.run_input_websocket(auth,event=event,idle=True)
+        self.assertIn(b'101 Switching Protocols',response)
+        self.assertEqual(workers[0].events,[event])
+        self.assertTrue(workers[0].closed)
+
+    def test_disabled_remote_features_reject_stale_requests_and_keep_pairing(self):
+        import component_state
+        port = self.start_https()
+        auth,_ = self.pair(port,**{'file-transfer':True,'remote-input':True})
+        component_state.set_enabled('file-transfer',False,self.manager.HOME)
+        self.assertEqual(self.send(port,'files',auth=auth)[0],409)
+        self.assertFalse(self.send(port,'status',auth=auth)[1]['fileTransfer'])
+        component_state.set_enabled('file-transfer',True,self.manager.HOME)
+        self.assertEqual(self.send(port,'files',auth=auth)[0],200)
+        component_state.set_enabled('remote-input',False,self.manager.HOME)
+        response,workers = self.run_input_websocket(auth,event={'type':'click','button':'left'})
+        self.assertIn(b'409 Conflict',response)
+        self.assertEqual(workers,[])
+
+    def test_clipboard_activation_and_remote_permission_are_independent(self):
+        import component_state
+        port = self.start_https()
+        for name in ('clipboard-ssh','clipboard_bridge.py'):
+            (self.manager.BIN/name).touch()
+        auth,_ = self.pair(port,clipboard=True)
+        home = self.manager.HOME
+        component_state.set_enabled('remote-clipboard',False,home)
+        self.assertTrue(self.manager.component_enabled('clipboard'))
+        self.assertEqual(self.send(port,'clipboard',{'operation':'read'},auth=auth)[0],409)
+        component_state.set_enabled('remote-clipboard',True,home)
+        component_state.set_enabled('clipboard',False,home)
+        self.assertEqual(self.send(port,'clipboard',{'operation':'read'},auth=auth)[0],409)
+        component_state.set_enabled('clipboard',True,home)
+        with patch.object(self.backend,'clipboard',return_value={'text':'fixture'}):
+            self.assertEqual(self.send(port,'clipboard',{'operation':'read'},auth=auth)[0],200)
+
+    def test_action_route_enforces_remote_clipboard_scope_and_activation(self):
+        import component_state
+        port = self.start_https()
+        for name in ('clipboard-ssh','clipboard_bridge.py'):
+            (self.manager.BIN/name).touch()
+        control,_ = self.pair(port,control=True)
+        allowed,_ = self.pair(port,control=True,clipboard=True)
+        action = {'id':'clipboard-fixture','component':'clipboard','runnable':True,'custom':False,'confirm':''}
+        with (patch.object(self.sync,'catalog',return_value={'groups':[{'entries':[action]}]}),
+              patch.object(self.manager,'run_test_action',return_value={'message':'simulated'}) as runner):
+            payload = {'action':action['id']}
+            self.assertEqual(self.send(port,'action',payload,auth=control)[0],403)
+            component_state.set_enabled('remote-clipboard',False,self.manager.HOME)
+            self.assertEqual(self.send(port,'action',payload,auth=allowed)[0],403)
+            runner.assert_not_called()
+            component_state.set_enabled('remote-clipboard',True,self.manager.HOME)
+            self.assertEqual(self.send(port,'action',payload,auth=allowed)[0],200)
+            runner.assert_called_once()
+
+    def test_remote_input_websocket_scope_events_and_revocation(self):
+        port=self.start_https()
+        allowed,_=self.pair(port,**{'remote-input':True,'configuration':False})
+        response,workers=self.run_input_websocket(allowed,event={'type':'move','dx':12,'dy':-4})
+        self.assertIn(b'101 Switching Protocols',response)
+        self.assertEqual(workers[0].events,[{'type':'move','dx':12,'dy':-4}])
+        self.assertTrue(workers[0].closed)
+
+        disconnected,_=self.pair(port,**{'remote-input':True,'configuration':False})
+        response,workers=self.run_input_websocket(disconnected,event={'type':'click','button':'left'},abrupt=True)
+        self.assertIn(b'101 Switching Protocols',response)
+        self.assertEqual(workers[0].events,[{'type':'click','button':'left'}])
+        self.assertTrue(workers[0].closed)
+
+        no_scope,_=self.pair(port,configuration=False)
+        response,workers=self.run_input_websocket(no_scope,event={'type':'click','button':'left'})
+        self.assertIn(b'403 Forbidden',response)
+        self.assertEqual(workers,[])
+
+        authorized,_=self.pair(port,**{'remote-input':True,'configuration':False})
+        self.server.application.input_slot.acquire()
+        try:
+            response,workers=self.run_input_websocket(authorized,event={'type':'click','button':'left'})
+        finally:
+            self.server.application.input_slot.release()
+        self.assertIn(b'409 Conflict',response)
+        self.assertEqual(workers,[])
+
+        malformed,_=self.pair(port,**{'remote-input':True,'configuration':False})
+        response,workers=self.run_input_websocket(malformed,event={'type':'move','dx':999999,'dy':0})
+        self.assertIn(b'101 Switching Protocols',response)
+        self.assertEqual(workers[0].events,[])
+        self.assertTrue(workers[0].closed)
+
+        revoked,_=self.pair(port,**{'remote-input':True,'configuration':False})
+        response,workers=self.run_input_websocket(revoked,event={'type':'key','keys':['LEFTCTRL','C']},revoke=True)
+        self.assertIn(b'101 Switching Protocols',response)
+        self.assertEqual(workers[0].events,[])
+        self.assertTrue(workers[0].closed)
 
     def send(self, port, route, body=None, *, auth='', origin='https://app.example.test', raw_body=None, raw_response=False, **headers):
         values = {'Host': f'pc.example.test:{port}', 'X-BCM-Remote':'1'}
@@ -451,6 +635,9 @@ class RemoteTests(unittest.TestCase):
                 self.assertEqual(check(server,'GET','/api/state',auth=auth)[0],404)
                 self.assertEqual(check(server,'GET','/bcm-desktop/stream.html',auth=auth)[0],403)
                 lease = 'a'*43
+                # The test supplies a simulated installed streaming provider.
+                self.enterContext(patch.object(access,'addon_installed',return_value=True))
+                self.enterContext(patch.object(self.backend.desktop,'installed',return_value=True))
                 with patch.object(server.desktop,'begin',return_value=({'lease':'id'},lease)) as begin:
                     route = '/bcm/v1/desktop-start'
                     self.assertEqual(check(server,'POST',route,{},secure_device)[0],401)
@@ -886,10 +1073,7 @@ class RemoteTests(unittest.TestCase):
               patch.object(manager,'install_start',return_value={'jobToken':'test'}) as install):
             self.assertEqual(manager.install_all(True),{'jobToken':'test'})
         parts,choice,confirmed = install.call_args.args
-        self.assertIn('keyboard',parts)
-        self.assertNotIn('decky',parts)
-        self.assertNotIn('bcm-remote',parts)
-        self.assertNotIn('ssh',parts)
+        self.assertEqual(parts,['system-features','bcm-remote','input-keyboard'])
         self.assertEqual((choice,confirmed),('none',True))
 
     def test_clipboard_reads_and_sends_through_active_session(self):
@@ -1234,8 +1418,9 @@ class RemoteTests(unittest.TestCase):
         original_key.chmod(0o600)
         bundled = self.payload/'BCM-Remote'
         core = runpy.run_path(str(self.manager.CORE_INSTALLER))
-        self.assertEqual(self.manager.plan_install(['bcm-remote'],'none'), (['bcm-remote'],'none'))
-        self.assertEqual(core['expand']({'bcm-remote'}), ['bcm-remote'])
+        steps, choice = self.manager.plan_install(['bcm-remote'],'none')
+        self.assertEqual(choice, 'none')
+        self.assertEqual(core['expand'](steps), ['bcm-remote','clipboard','remote-desktop','remote-input'])
         with patch.object(access, 'LETS_ENCRYPT_LIVE', live):
             self.assertTrue(access.install_addon(bundled))
         self.assertTrue(access.addon_installed())
@@ -1677,12 +1862,14 @@ class RemoteTests(unittest.TestCase):
 
     def test_clipboard_and_operational_scope_uses_fixed_interfaces(self):
         port = self.start_https()
+        for name in ('clipboard-ssh','clipboard_bridge.py','power-ssh'):
+            (self.manager.BIN/name).touch()
         auth, _ = self.pair(port,clipboard=True,control=True)
         with patch.object(self.backend,'clipboard',return_value={'text':'Über\nhttps://example.test'}) as bridge:
             reply = self.send(port,'clipboard',{'operation':'read'},auth=auth)
             self.assertEqual(reply[:2],(200,{'text':'Über\nhttps://example.test'}))
             bridge.assert_called_once_with({'operation':'read'})
-        action = {'id':'power-fixture','runnable':True,'custom':False,'confirm':'EXECUTE'}
+        action = {'id':'power-fixture','component':'power','runnable':True,'custom':False,'confirm':'EXECUTE'}
         with patch.object(self.sync,'catalog',return_value={'groups':[{'entries':[action]}]}), \
              patch.object(self.manager,'run_test_action',return_value={'message':'simulated'}) as runner:
             self.assertEqual(self.send(port,'action',{'action':action['id']},auth=auth)[0],422)

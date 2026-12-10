@@ -58,7 +58,18 @@ export function putPC(pc) {
   });
 }
 
-export function removePC(id) { return use('pcs', 'readwrite', store => store.delete(id)); }
+export async function removePC(id) {
+  const database = await db();
+  return new Promise((resolve,reject) => {
+    const transaction = database.transaction(['pcs','settings'],'readwrite');
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error || Error('Could not remove the stored PC.'));
+    transaction.objectStore('pcs').delete(id);
+    const settings = transaction.objectStore('settings');
+    for (const key of ['desktop','desktop-layout','desktop-quality','connection-mode','pointer-sensitivity'])
+      settings.delete(key+':'+id);
+  });
+}
 export function getSetting(key) {
   return use('settings', 'readonly', (store, done) => {
     const request = store.get(key);

@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 HOME = Path.home()
@@ -321,6 +322,7 @@ def sync_aliases(profiles=None,actions=None,preferences=None):
 
 def resolve_target(target):
     desc=target_descriptor(target)
+    _require_target_enabled(target,desc)
     if desc[0]=='builtin':return [str(BIN/desc[1]),*desc[2:]]
     if desc[0]=='profile':return [str(BIN/'display-profiles'),'apply',desc[1]]
     if desc[0]=='profile-preview':return [str(BIN/'display-profiles'),'preview',desc[1]]
@@ -332,6 +334,37 @@ def resolve_target(target):
             raise ValueError('Custom action target unavailable: '+desc[1])
         return [str(path),*desc[2:]]
     raise ValueError('Unknown action target')
+
+
+def _require_target_enabled(target,desc):
+    """Apply the saved feature gate to every dispatcher-based input method."""
+    backend = BIN.parent/'backend'
+    if backend.is_dir() and str(backend) not in sys.path:
+        sys.path.insert(0,str(backend))
+    from components import FEATURE_FOR_COMPONENT
+    import component_state
+    module = None
+    if desc[0] == 'builtin':
+        name = target.split(':',1)[1] if target.startswith('builtin:') else ''
+        if name == 'DisplayManagerRestart':
+            module = 'display-manager'
+        elif name == 'SteamScreenLock':
+            module = 'steam'
+        else:
+            module = MODULE.get(Path(desc[1]).name)
+    elif desc[0] in ('profile','profile-preview','profile-show','hdr'):
+        module = 'displays'
+    elif desc[0] == 'custom' and target.startswith('custom:'):
+        _,actions = _profiles_actions()
+        entry = actions.get(target.split(':',1)[1])
+        category = entry.get('category','custom') if isinstance(entry,dict) else 'custom'
+        module = {'audio':'audio','clipboard':'clipboard','displays':'displays',
+                  'power':'power','session':'session','steam':'steam','system':'system'}.get(category)
+    feature = FEATURE_FOR_COMPONENT.get(module)
+    if os.environ.get('SSH_CONNECTION') and not component_state.enabled('ssh-commands',HOME):
+        raise ValueError('BCM SSH commands are disabled in Manager Settings.')
+    if feature and not component_state.enabled(feature,HOME):
+        raise ValueError('This BCM feature is disabled in Manager Settings.')
 
 
 def canonical_alias(name):

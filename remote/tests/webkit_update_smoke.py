@@ -194,6 +194,7 @@ def run(legacy=None):
                 await storage.putPC({...pc,id:'fixture',endpoint:location.origin});
                 await storage.putSetting('theme','dark');
                 await storage.putSetting('selected','fixture');
+                await storage.putSetting('pointer-sensitivity:fixture',2.75);
                 localStorage.setItem('bcm-stream-tools-position','fixture');
                 await caches.open('another-application');
                 return true;
@@ -261,11 +262,13 @@ def run(legacy=None):
                 const [pc] = await storage.pcs();
                 const response = await fetch('/bcm/v1/status',{headers:{Authorization:'Bearer '+pc.device+'.'+pc.token}});
                 return JSON.stringify({authenticated:response.ok, pc, selected:await storage.getSetting('selected'),
-                    theme:await storage.getSetting('theme'), dock:localStorage.getItem('bcm-stream-tools-position'),
+                    theme:await storage.getSetting('theme'), sensitivity:await storage.getSetting('pointer-sensitivity:fixture'),
+                    dock:localStorage.getItem('bcm-stream-tools-position'),
                     caches:await caches.keys()});"""))
             assert state['authenticated'], state
             assert {key:state['pc'][key] for key in settings} == settings
             assert (state['selected'],state['theme'],state['dock']) == ('fixture','dark','fixture')
+            assert state['sensitivity'] == 2.75
             assert len(state['caches']) == 2 and 'another-application' in state['caches'], state['caches']
             assert any(cache.startswith(f'bcm-remote:/:{VERSION}-') for cache in state['caches'])
             assert fixture.counts['bcm/v1/pair'] == 0

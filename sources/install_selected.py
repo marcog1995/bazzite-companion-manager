@@ -69,7 +69,7 @@ def firewall_state(options):
     return True
 
 
-def snapshot_paths(parts, directory, system_backups, extra_paths=()):
+def snapshot_paths(parts, directory, system_backups, extra_paths=(), *, installing=False):
     username = pwd.getpwuid(os.getuid()).pw_name
     user = [APP/'bin', APP/'backend', HOME/'.bashrc', *extra_paths]
     user.extend(CONF/name for name in ('components.json', 'version', 'ssh-aliases.json'))
@@ -90,7 +90,7 @@ def snapshot_paths(parts, directory, system_backups, extra_paths=()):
         user.append(CONF/'hotkeys.json')
         privileged.append(Path('/usr/local/libexec/bazzite-companion-manager/keyboard_hotkeys.py'))
         privileged.extend(SYSTEM_UNITS/unit for unit in KEYBOARD_UNITS)
-    if 'clipboard' in parts:
+    if installing and {'clipboard','remote-input'} & set(parts):
         privileged.append(SYSTEM_UNITS/YDO_UNIT)
     if 'power' in parts:
         privileged.append(Path('/etc/sudoers.d')/('bcm-power-'+username))
@@ -140,7 +140,7 @@ def snapshot_services(parts, *, installing):
         user.extend(CONTROLLER_UNITS)
     if installing and 'ssh' in parts:
         system.append('sshd.service')
-    if installing and 'clipboard' in parts:
+    if installing and {'clipboard','remote-input'} & set(parts):
         system.extend(['ydotool.service', YDO_UNIT])
     if 'keyboard' in parts:
         system.extend(KEYBOARD_UNITS)
@@ -208,7 +208,7 @@ def component_transaction(parts, *, changes_firewall=False, extra_paths=()):
     system_backups = []
     attempted = set()
     try:
-        snapshot = snapshot_paths(parts, directory, system_backups, extra_paths)
+        snapshot = snapshot_paths(parts, directory, system_backups, extra_paths, installing=changes_firewall)
         services = snapshot_services(parts, installing=changes_firewall)
         firewall = []
         if (changes_firewall and 'ssh' in parts and shutil.which('firewall-cmd') and
@@ -253,18 +253,31 @@ def install(steps, preferred):
     print(manager.install_preview(selected, choice)['output'], flush=True)
     if packages and not shutil.which('rpm-ostree'):
         raise ValueError('rpm-ostree required for missing system packages')
+    if 'bcm-remote' in parts:
+        import remote_desktop
+        if remote_desktop.active(remote_desktop.BRIDGE_UNIT):
+            raise ValueError('Stop Remote Desktop Streaming before repairing or updating BCM Remote.')
 
     import host_dependencies
     with component_transaction(parts, changes_firewall=True, extra_paths=(host_dependencies.ledger_path(HOME),)) as attempted:
         run([sys.executable, manager.CORE_INSTALLER, '--components',
              ','.join(expanded), '--defer-packages'])
         if choice == 'universal':
-            run(['bash', manager.selected_installer(choice)])
+            import component_state
+            preserve = any((USER_UNITS/unit).is_file() for unit in CONTROLLER_UNITS)
+            restore_disabled = not component_state.enabled('controller-input',HOME)
+            run(['bash', manager.selected_installer(choice),
+                 *(['--upgrade'] if preserve or restore_disabled else [])])
         if 'decky' in parts:
             attempted.add('decky')
             run([sys.executable, manager.DECKY_INSTALLER, '--strict'])
         if preferred is not None:
             manager.set_preferred_controller(preferred)
+        if parts & {'clipboard','remote-input'}:
+            import component_state
+            if any(component_state.enabled(feature,HOME)
+                   for feature in parts & {'clipboard','remote-input'}):
+                core.setup_ydotool()
         # Package layering is the final step. No later installer can fail
         # after rpm-ostree has staged a deployment.
         if packages:
