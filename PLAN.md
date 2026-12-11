@@ -11,6 +11,9 @@
 - [x] Read an actual Italian keymap from an isolated headless Gamescope seat. Verify XKB mapping for Italian and US keys, unsupported characters, repeated characters, press and release order, and the unchanged KDE paste path in fixtures.
 - [x] Verify staged dependency, installation, update, rollback and removal behavior. Check Python, JSON and shell syntax, and scan the additions for private keys and common credential patterns.
 - [x] Verify category order, independent panels, live component filtering, profile ordering and application from a closed row in WebKitGTK. Verify the same-version PWA update from the preceding 1.0.10 package with its distinct build identifier.
+- [x] Remove the alias-only Actions panel while retaining aliases in Search and Favorites. Give each visible category a distinct icon and open the Settings alias editor through **Check aliases**, with editing and an explicit **Close** control.
+- [x] Fetch the detailed Host status report only when requested. Display installation, activation, service runtime and controller wake support separately. Use the live Controller Input installation marker and effective activation flag.
+- [x] Pass 227 Python tests and 17 JavaScriptCore tests. Verify the explicit Host status check, alias editor with draft protection, alias search and Actions category icons in WebKitGTK. Check the report in phone portrait and landscape viewports. Pass the Manager and same-version PWA update smoke suites.
 - [ ] Verify a physical Bazzite shutdown and reboot mid-stream, transition from Game Mode to KDE, real signal stability and live Game Mode keyboard input. Verify foregrounding and offline reopening on iOS Home Screen and Android PWA installations.
 
 ## 1.0.9 display recovery, automatic synchronization and offline Remote

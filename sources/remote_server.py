@@ -78,6 +78,14 @@ def action_entry(action, scopes):
     return entry
 
 
+def component_enablement(components):
+    import component_state
+
+    disabled = set(component_state.read(bcm.HOME)['disabled'])
+    return {key:bcm.component_enabled(key, components, disabled)
+            for key in (*bcm.FEATURES, *bcm.FEATURE_FOR_COMPONENT)}
+
+
 def scoped_groups(scopes, groups):
     """Expose commands only to devices authorized to use their kind of action."""
     import component_state
@@ -877,10 +885,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
         files = transfers.SCOPE in scopes
         if components is None:
             components = {**bcm.installed_components(),'controllers':bcm.installed_universal()}
-        import component_state
-        disabled = set(component_state.read(bcm.HOME)['disabled'])
-        enabled={key:bcm.component_enabled(key,components,disabled) for key in
-                 (*bcm.FEATURES.keys(),*bcm.FEATURE_FOR_COMPONENT.keys())}
+        enabled = component_enablement(components)
         files=files and enabled['file-transfer']
         session = desktop.session_kind()
         streaming = 'streaming' in scopes and enabled['remote-desktop']
@@ -940,8 +945,11 @@ class RemoteHandler(BaseHTTPRequestHandler):
         if route == 'host-info':
             if 'configuration' not in scopes:
                 raise PermissionError
-            return {'components':bcm.installed_components(), 'controllers':bcm.installed_universal(),
-                    'services':bcm.visible_services(), 'controllerWake':bcm.wake_inventory() if bcm.installed_universal() else {}}
+            components = bcm.installed_components()
+            controllers = bcm.installed_universal()
+            return {'components':components, 'controllers':controllers,
+                    'componentEnabled':component_enablement(components), 'services':bcm.visible_services(),
+                    'controllerWake':bcm.wake_inventory() if controllers else {}}
         if route == 'audio-outputs':
             return bcm.screen_audio_outputs()
         if 'control' not in scopes:

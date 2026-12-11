@@ -460,7 +460,8 @@ def main():
             {id:'steam',title:'Steam management',entries:[steam]},
             {id:'system',title:'System actions',entries:[{id:'system-fixture',name:'Screen Lock',component:'steam'}]},
             {id:'power',title:'Power management',entries:[power]},
-            {id:'clipboard',title:'Clipboard / mobile text',entries:[clipboard]}]};
+            {id:'clipboard',title:'Clipboard / mobile text',entries:[clipboard]},
+            {id:'aliases',title:'Action aliases',entries:[{...power,id:'alias-fixture',name:'FixtureLegacyAlias',shortCommand:'FixtureLegacyAlias'}]}]};
           const original = window.fetch;
           window.fetch = (url, opts) => {
             if (!url.startsWith(pc.endpoint + '/bcm/v1/')) return original(url, opts);
@@ -478,6 +479,13 @@ def main():
             ]}));
             if (route === 'aliases') return Promise.resolve(Response.json({revision:'fixture',
               targets:[{id:'builtin:AudioCycle',label:'Fixture alias',aliases:['Cycle'],defaultAlias:'AudioCycle'}]}));
+            if (route === 'host-info') {
+              window.hostChecks = (window.hostChecks || 0) + 1;
+              return Promise.resolve(Response.json({controllers:true,components,componentEnabled:{'controller-input':true},
+                services:{managed:[{unit:'bcm-controller-gamepads.service',scope:'user',state:'active'}],
+                  dependencies:[{unit:'pipewire.service',scope:'user',state:'inactive'}]},
+                controllerWake:{devices:[{name:'Fixture controller',state:'Unsupported'}]}}));
+            }
             window.syncRequests.push(route);
             if (route === 'connected-displays') return Promise.resolve(Response.json({canSelect:true,connected:outputs}));
             if (route === 'select-display') {
@@ -560,7 +568,33 @@ def main():
         requests = json.loads(run('return JSON.stringify(window.syncRequests)'))
         assert requests.index('status') < requests.index('snapshot') < requests.index('sync'), requests
         wait_for(lambda: '02:00:00:00:00:07' in run('return document.querySelector("#wake-on-lan-info").textContent'))
-        run("[...document.querySelectorAll('button')].find(button => button.textContent === 'Load aliases').click();return true;")
+        assert run("""const card = [...document.querySelectorAll('main h2')].find(h => h.textContent === 'Host status').parentElement;
+          return !window.hostChecks && !document.querySelector('#host-status-report') &&
+            !card.textContent.includes('Controller Input') && !card.querySelector('dl,pre');
+        """) == 'true'
+        run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Check components and services').click();return true;")
+        wait_for(lambda: run("return !!document.querySelector('#host-status-report[open]')") == 'true')
+        assert run("""const report = document.querySelector('#host-status-report');
+          const rows = [...report.querySelectorAll('dl > div')];
+          return window.hostChecks === 1 &&
+            [...report.querySelectorAll('h3')].map(h => h.textContent).join(',') === 'Components,BCM services,System dependencies,Wake on Controller' &&
+            rows.find(r => r.querySelector('dt').textContent === 'Controller Input').querySelector('dd').textContent === 'Installed · Enabled' &&
+            rows.find(r => r.querySelector('dt').textContent.startsWith('bcm-controller-gamepads.service')).querySelector('dd').textContent === 'Running' &&
+            rows.find(r => r.querySelector('dt').textContent.startsWith('pipewire.service')).querySelector('dd').textContent === 'Stopped' &&
+            rows.find(r => r.querySelector('dt').textContent === 'Fixture controller').querySelector('dd').textContent === 'Unsupported';
+        """) == 'true'
+        page.set_default_size(760,390)
+        wait_for(lambda: run("return innerWidth > innerHeight") == 'true')
+        assert run("""const report = document.querySelector('#host-status-report');
+          const detail = report.querySelector('.host-status-details');
+          return report.getBoundingClientRect().height <= innerHeight && detail.scrollHeight > detail.clientHeight &&
+            detail.scrollWidth === detail.clientWidth;
+        """) == 'true'
+        page.set_default_size(390,760)
+        wait_for(lambda: run("return innerWidth < innerHeight") == 'true')
+        run("document.querySelector('#host-status-report button').click();return true;")
+        wait_for(lambda: run("return !document.querySelector('#host-status-report')") == 'true')
+        run("[...document.querySelectorAll('button')].find(button => button.textContent === 'Check aliases').click();return true;")
         wait_for(lambda: run("return document.querySelector('.alias-fields input')?.value") == 'Cycle')
         run("""
           const alias = document.querySelector('.alias-fields input');
@@ -571,6 +605,15 @@ def main():
         """)
         wait_for(lambda: run("return document.querySelector('#banner').textContent") == 'PC settings saved.')
         assert run("return document.querySelector('.alias-fields input')?.value") == 'Draft alias'
+        assert run("""const editor = document.querySelector('#alias-editor');
+          const close = [...editor.querySelectorAll('button')].find(b => b.textContent === 'Close');
+          window.confirm = () => false;
+          close.click();
+          const preserved = !editor.hidden && editor.querySelector('input').value === 'Draft alias';
+          window.confirm = () => true;
+          close.click();
+          return preserved && editor.hidden && !editor.firstChild && !document.querySelector('#host-status-report');
+        """) == 'true'
         run("location.hash='#audio'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Actions')
         assert run("""const sections = [...document.querySelectorAll('details[data-action-category]')];
@@ -578,8 +621,18 @@ def main():
               sections.find(section=>section.dataset.actionCategory==='system').textContent.includes('Screen Lock') &&
               sections.find(section=>section.dataset.actionCategory==='displays').querySelector('summary').textContent === 'Display profiles and HDR' &&
               sections.every(section=>!section.open) &&
+              new Set(sections.map(section=>section.querySelector('summary svg path').getAttribute('d'))).size === sections.length &&
               !document.querySelector('#navigation a[href="#audio"],#navigation a[href="#system"],#navigation a[href="#steam"]');
         """) == 'true'
+        run("""document.querySelector('#search-actions').click();
+          const search = document.querySelector('#action-search-dialog input');
+          search.value = 'FixtureLegacyAlias';
+          search.dispatchEvent(new Event('input'));
+          return true;
+        """)
+        wait_for(lambda: run("return document.querySelector('#action-search-dialog .search-alias')?.textContent") == 'FixtureLegacyAlias')
+        run("document.querySelector('#action-search-dialog .search-close').click();return true;")
+        wait_for(lambda: run("return !document.querySelector('#action-search-dialog')") == 'true')
         run("""document.querySelector('[data-action-category=audio] summary').click();
             document.querySelector('[data-action-category=steam] summary').click();
             [...document.querySelectorAll('button')].find(b=>b.textContent === 'Scan audio outputs').click();

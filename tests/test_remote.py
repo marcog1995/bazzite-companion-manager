@@ -483,6 +483,32 @@ class RemoteTests(unittest.TestCase):
         self.assertTrue(target.startswith('~/.local/'))
         self.assertEqual(shlex.split(target)[1:],['apply','Living Room'])
 
+    def test_host_info_distinguishes_controller_installation_and_activation(self):
+        import component_state
+
+        port = self.start_https()
+        authorized, _ = self.pair(port, configuration=True)
+        denied, _ = self.pair(port, control=True, configuration=False)
+        self.assertEqual(self.send(port,'host-info',auth=denied)[0],403)
+        absent = self.send(port,'host-info',auth=authorized)[1]
+        self.assertFalse(absent['controllers'])
+        self.assertFalse(absent['componentEnabled']['controller-input'])
+        bcm = self.manager
+        bcm.UNIVERSAL_CONF.mkdir(exist_ok=True)
+        (bcm.UNIVERSAL_CONF/'generic.json').touch()
+        for name in ('steam_hid.py','bcm-controller-gamepads.py'):
+            (bcm.BIN/name).touch()
+        services = {'managed':[{'unit':'bcm-controller-gamepads.service','scope':'user','state':'inactive'}]}
+        with patch.object(bcm,'visible_services',return_value=services), patch.object(bcm,'wake_inventory',return_value={}):
+            for enabled in (True, False):
+                component_state.set_enabled('controller-input',enabled,bcm.HOME)
+                status, info, headers = self.send(port,'host-info',auth=authorized)
+                self.assertEqual(status,200,info)
+                self.assertTrue(info['controllers'])
+                self.assertEqual(info['componentEnabled']['controller-input'],enabled)
+                self.assertEqual(info['services'],services)
+                self.assertEqual(headers['Cache-Control'],'no-store')
+
     def test_https_origin_auth_replay_revocation_and_cache_headers(self):
         port = self.start_https()
         auth, code = self.pair(port)

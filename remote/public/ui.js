@@ -19,8 +19,11 @@ const paths = {
   desktop:'M4 4h16a1 1 0 0 1 1 1v11H3V5a1 1 0 0 1 1-1Z M8 20h8m-4-4v4 M8 9l2 2-2 2m4 0h4',
   'remote-input':'M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z M8 8h.01m4 0h.01m4 0h.01M8 12h.01m4 0h.01m4 0h.01',
   fullscreen:'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6',
-  steam:'M12 2a10 10 0 1 1-9 14l4 2m4-4 3-4m-7 8a3 3 0 1 0 4-4l-3-1m6-3a4 4 0 1 1 4 2l-5 3',
-  system:'M12 2v9m-5.3-6a8 8 0 1 0 10.6 0',
+  steam:'M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3 M3 9V5a2 2 0 0 1 2-2h3 M18 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z M11 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z M10 14l3-3M7 15l-4-2',
+  system:'M9 4H4v16h16V4h-5 M9 2h6v4H9z M7 11h10M7 15h10m-7-6v4m4 0v4',
+  power:'M12 2v9m-5.3-6a8 8 0 1 0 10.6 0',
+  sessions:'M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4',
+  custom:'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z M7 9l3 3-3 3m6 0h4',
   actions:'m13 2-9 12h7l-1 8 10-12h-7z',
   settings:'M4 5h16M4 12h16M4 19h16 M8 3v4m8 3v4m-6 3v4',
   clear:'M6 6l12 12M18 6 6 18',
@@ -111,7 +114,7 @@ export function permittedSection(id,pc,state,desktop) {
   if (id === 'clipboard') return clipboardAvailable(pc,state);
   if (id === 'remote-input') return remoteInputAvailable(pc,state);
   if (id === 'file-transfer') return state.fileTransfer === true;
-  if (id === 'actions') return actionGroups(pc,state).length > 0;
+  if (id === 'actions') return actionGroups(pc,state).some(group => group.id !== 'aliases');
   return scopes.includes('configuration') && (!components||components[id]||id==='controllers');
 }
 
@@ -137,6 +140,10 @@ function actionGroups(pc,state) {
       (action.clipboard || action.component === 'clipboard' ? clipboardAvailable(pc,state) :
         pc.scopes.includes('control') && components?.[action.component] !== false)),
   })).filter(group => group.entries.length);
+}
+
+export function hasSearchableActions(pc,state) {
+  return actionGroups(pc,state).length > 0;
 }
 
 export function chrome(route, desktop, pc, state) {
@@ -452,8 +459,10 @@ export function mappings(pc, state, h, kind) {
 }
 
 function actionIcon(action) {
-  return action?.component === 'audio' ? 'audio' : action?.component === 'displays' ? 'displays' :
-    ['power','system','steam','session'].includes(action?.component) ? 'system' : 'actions';
+  const component = action?.component;
+  if (component === 'session') return 'sessions';
+  if (component === 'display-manager') return 'system';
+  return Object.hasOwn(paths,component) ? component : 'actions';
 }
 function canRun(pc, state, action) {
   return state.connection === 'Online' && pc.scopes.includes('control') && action?.runnable &&
@@ -468,7 +477,7 @@ function audioControlsAvailable(pc,state) {
 }
 
 export function actionPage(pc,state,h,expanded) {
-  const groups = actionGroups(pc,state);
+  const groups = actionGroups(pc,state).filter(group => group.id !== 'aliases');
   const audio = pc && audioControlsAvailable(pc,state);
   const online = state.connection === 'Online';
   const liveOutputs = online ? state.audio?.inventory?.outputs?.filter(output => output.available) ?? [] : [];
@@ -1245,29 +1254,55 @@ export function refreshSettingsHost(pc,state,h) {
       node('div',{},node('dt',{},target.label),node('dd',{},target.aliases.join(', '))))) :
       notice('No synchronized aliases are available.'));
   }
-  const installed = host.querySelector('#saved-components');
-  const componentKey = JSON.stringify([pc.snapshot?.components,pc.snapshot?.componentEnabled]);
-  if (!installed.hidden && installed.dataset.revision !== componentKey) {
-    installed.dataset.revision = componentKey;
-    const names = [['displays','Display & HDR','display-hdr'],['audio','System Audio','system-audio'],
-      ['clipboard','Clipboard'],['power','Power','system-power'],['system','System Controls','system-controls'],
-      ['session','Session Control','system-session'],['bcm-remote','BCM Remote'],['decky','Decky Plugin'],
-      ['controller-runtime','Controller Input','controller-input'],
-      ['keyboard','Keyboard Shortcuts','keyboard-shortcuts'],['ssh','SSH Commands','ssh-commands']];
-    installed.replaceChildren(pc.snapshot?.components ? node('dl',{},names.map(([key,label,feature]) =>
-      node('div',{},node('dt',{},label),node('dd',{},!pc.snapshot.components[key] ? 'Not installed' :
-        pc.snapshot.componentEnabled?.[feature || key] === false ? 'Disabled' : 'Installed')))) :
-      notice('No synchronized component information is available.'));
-  }
   for (const control of host.querySelectorAll('[data-host-command]')) {
     control.disabled = state.connection !== 'Online' ||
       (control.dataset.hostCommand === 'diagnostics' && !pc.scopes.includes('control'));
   }
 }
 
+function showHostStatus(info) {
+  const componentNames = {
+    displays:'Display & HDR', audio:'System Audio', clipboard:'Clipboard', power:'Power',
+    system:'System Controls', session:'Session Control', steam:'Steam Controls',
+    'display-manager':'Display Manager Control', 'bcm-remote':'BCM Remote', 'remote-desktop':'Remote Desktop',
+    'remote-input':'Remote Input', decky:'Decky Plugin', 'controller-input':'Controller Input',
+    keyboard:'Keyboard Shortcuts', ssh:'SSH Commands',
+  };
+  const components = {...info.components, 'controller-input':info.controllers};
+  const serviceStates = {
+    active:'Running', inactive:'Stopped', failed:'Failed', activating:'Starting', deactivating:'Stopping',
+    reloading:'Reloading', maintenance:'Maintenance', refreshing:'Refreshing',
+  };
+  const services = (key,title) => {
+    const records = info.services?.[key] || [];
+    return records.length ? section(title,records.map(item => [
+      node('span',{},item.unit, node('small',{class:'muted'},item.scope === 'user' ? 'User service' : 'System service')),
+      serviceStates[item.state] || 'Unknown',
+    ])) : null;
+  };
+  const wake = info.controllerWake?.devices || [];
+  const dialog = node('dialog',{id:'host-status-report',class:'card','aria-label':'Host status'},
+    row(node('h2',{},'Host status'),button('Close',() => dialog.close())),
+    node('div',{class:'host-status-details'},
+      section('Components',Object.entries(componentNames).map(([key,label]) => [
+        label, components[key] === false ? 'Not installed' : components[key] !== true ? 'Unknown' :
+          info.componentEnabled?.[key] === false ? 'Installed · Disabled' :
+          info.componentEnabled?.[key] === true ? 'Installed · Enabled' : 'Installed',
+      ])),
+      services('managed','BCM services'),
+      services('dependencies','System dependencies'),
+      wake.length ? section('Wake on Controller',wake.map(item => [item.name,item.state])) : null));
+  showDialog(dialog);
+
+  function section(title,values) {
+    return node('section',{},node('h3',{},title),node('dl',{},values.map(([label,value]) =>
+      node('div',{},node('dt',{},label),node('dd',{},value)))));
+  }
+}
+
 function hostSettings(h) {
-  const aliasList = node('div',{class:'stack'});
-  const hostStatus = node('pre',{hidden:''});
+  const aliasList = node('div',{id:'alias-editor',class:'stack',hidden:''});
+  const aliasCheck = hostButton('Check aliases',checkAliases);
   const section = select([['controllers','Controllers'],['keyboard','Keyboard'],['displays','Display profiles']],
     'controllers',{id:'profile-section'});
   const profile = settingsDraft(input('',{type:'file',accept:'application/json,.json'}));
@@ -1278,20 +1313,12 @@ function hostSettings(h) {
   }
   return [
     card(node('h2',{},'Host status'),
-      row(hostButton('Check components and services',async () => {
-        const info = await h.hostInfo();
-        if (!info) return;
-        const services = Object.values(info.services).flat();
-        hostStatus.textContent = [
-          ...Object.entries(info.components).map(([name,value]) => name + ' · ' + (value ? 'Installed' : 'Not installed')),
-          ...services.map(item => item.unit + ' · ' + item.state),
-          ...(info.controllerWake.devices||[]).map(item => item.name + ' · ' + item.state),
-        ].join('\n');
-        hostStatus.hidden = false;
-      }), hostButton('Run diagnostics', h.diagnostics,'diagnostics')),
-      node('div',{id:'saved-components'}),hostStatus),
+      row(hostButton('Check components and services',async event => {
+        const info = await checkHost(event.currentTarget,h.hostInfo);
+        if (info) showHostStatus(info);
+      }), hostButton('Run diagnostics', h.diagnostics,'diagnostics'))),
     card(node('h2',{},'Action aliases'),
-      row(hostButton('Load aliases',loadAliases)), node('div',{id:'saved-aliases',hidden:''}),aliasList),
+      row(aliasCheck), node('div',{id:'saved-aliases',hidden:''}),aliasList),
     card(node('h2',{},'Individual profiles'), field('Section',section),
       row(hostButton('Export from PC',() => h.profile(section.value)),
         field('Profile file',profile),hostButton('Import to PC',async () => {
@@ -1304,10 +1331,24 @@ function hostSettings(h) {
         }))),
   ];
 
-  async function loadAliases() {
-    let data = await h.aliases();
+  async function checkHost(control,request) {
+    if (control.hasAttribute('aria-busy')) return;
+    control.setAttribute('aria-busy','true');
+    try {
+      const result = await request();
+      if (control.isConnected) return result;
+    } finally { control.removeAttribute('aria-busy'); }
+  }
+
+  async function checkAliases() {
+    if (!aliasList.hidden) {
+      aliasList.querySelector('input,button')?.focus();
+      return;
+    }
+    let data = await checkHost(aliasCheck,h.aliases);
     if (!data) return;
     const entries = new Map(data.targets.map(target => [target.id,settingsDraft(input(target.aliases[0]||'',{maxlength:64}))]));
+    aliasList.hidden = false;
     aliasList.replaceChildren(node('div',{class:'grid alias-fields'},
       data.targets.map(target => field(target.label,entries.get(target.id)))),
       row(button('Save aliases',async () => {
@@ -1327,7 +1368,16 @@ function hostSettings(h) {
         }
         h.editorChanged();
       },{kind:'primary'}),button('Fill default aliases',() => {
-        for (const target of data.targets) entries.get(target.id).value = target.defaultAlias || '';
+        for (const target of data.targets) {
+          const field = entries.get(target.id);
+          if (field) field.value = target.defaultAlias || '';
+        }
+        h.editorChanged();
+      }),button('Close',() => {
+        if (settingsHaveDrafts(aliasList) && !confirm('Discard unsaved alias edits?')) return;
+        aliasList.hidden = true;
+        aliasList.replaceChildren();
+        aliasCheck.focus();
         h.editorChanged();
       })));
   }

@@ -7,6 +7,8 @@
 - Restore saved display layouts automatically when KDE becomes ready after an interrupted stream or reboot. Wait for a compatible monitor topology, verify the result and maintain a bounded correction budget.
 - Show the Manager's synchronized action categories as separate collapsible panels under **Actions**. Keep existing commands, Favorites and Search.
 - Put **Display Profiles** first on the Remote Displays page and add **Apply** beside each saved profile name.
+- Give **Actions** distinct category icons and keep alias editing in **Settings** under **Check aliases**. Search and Favorites still use the full authorized catalog.
+- Show **Host status** only on request, with separate sections for component activation, services and controller wake. Read Controller Input installation and activation from the host.
 
 ## 1.0.9
 

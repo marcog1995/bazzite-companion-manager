@@ -3,7 +3,7 @@ import {KINDS, equal, merge, request, connectionAddress, localId, validateConfig
 import {pcs, putPC, removePC, getSetting, putSetting} from './storage.js';
 import {node, SECTIONS, chrome, dashboard, mappings, actionPage, fileTransferPage, displaysPage, connectedDisplays, canApplyDisplay,
   settingsPage, settingsHaveDrafts, refreshSettingsHost, actionSearch, conflictPage, desktopPage, wakeInfo, permittedSection,
-  clipboardPage, remoteInputPage} from './ui.js';
+  clipboardPage, remoteInputPage, hasSearchableActions} from './ui.js';
 import {referencePDF} from './pdf.js';
 import {attachDesktopViewer, desktopPan, exitDesktopFullscreen, toggleDesktopFullscreen,
   trackDesktopControls, trackDesktopViewport} from './desktop-viewer.js';
@@ -710,7 +710,7 @@ function draw(force = false) {
   }
   if (route==='remote-input'&&!permittedSection('remote-input',pc,status,hasDesktop(pc))) stopRemoteInput();
   chrome(route, hasDesktop(pc),pc,status);
-  document.getElementById('search-actions').hidden = !permittedSection('actions',pc,status,false);
+  document.getElementById('search-actions').hidden = !hasSearchableActions(pc,status);
   if (route === 'desktop') {
     if (viewChanged || !document.getElementById('desktop-screen')) {
       view.replaceChildren(desktopPage({start:startDesktop,stop:() => stopDesktop(),audio:updateDesktopAudio,
@@ -742,7 +742,8 @@ function draw(force = false) {
       renderedRemoteInputKey===remoteInputKey) ||
       (route === 'file-transfer' && renderedFileTransferPC === selected) ||
       (formRoutes.has(route) && (hasEditorChanges() || view.contains(document.activeElement) ||
-        view.querySelector('details[open]') || (route === 'settings' && invitation))))) {
+        view.querySelector('details[open]') || (route === 'settings' &&
+          (invitation || view.querySelector('#alias-editor:not([hidden]),[data-host-command][aria-busy=true]'))))))) {
     if (route === 'file-transfer') void refreshFiles(pc);
     if (route === 'clipboard') document.getElementById('clipboard-panel')?.dispatchEvent(
       new CustomEvent('clipboardchange',{detail:status}));
