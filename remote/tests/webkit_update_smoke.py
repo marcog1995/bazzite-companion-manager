@@ -37,6 +37,8 @@ class Fixture:
         self.stopped = threading.Event()
         self.replacing = threading.Event()
         self.replaced = threading.Event()
+        self.offline = False
+        self.recovery = 'clear'
         self.device = '1'*32
         self.token = 'a'*43
         self.scopes = ['control','streaming','clipboard']
@@ -65,6 +67,8 @@ class Fixture:
                 self.wfile.write(body)
 
             def do_GET(self):
+                if fixture.offline:
+                    return self.reply({'error':'Fixture host unavailable'}, code=503)
                 path = urlsplit(self.path).path.removeprefix('/') or 'index.html'
                 fixture.counts[path] += 1
                 if path in fixture.bundle and path in REMOTE_ASSETS:
@@ -85,9 +89,18 @@ class Fixture:
                     return self.reply({'error':'Denied'}, code=401)
                 if path == 'bcm/v1/status':
                     return self.reply({'protocol':1,'manager':fixture.manager,'desktop':True,
-                                       'scopes':fixture.scopes,'session':'wayland','mode':'https'})
+                                       'scopes':fixture.scopes,'session':'wayland','mode':'https',
+                                       'displayRecovery':fixture.recovery})
                 if path == 'bcm/v1/desktop-displays':
-                    return self.reply({'displays':[],'layouts':[]})
+                    return self.reply({'displays':[],'layouts':{'adaptive':True,'profiles':['Fixture']},
+                                       'displayRecovery':fixture.recovery,'recoveryPending':fixture.recovery!='clear'})
+                if path == 'bcm/v1/desktop-recover':
+                    return self.reply({'error':'Fixture could not verify the display layout'},code=422)
+                if path == 'bcm/v1/desktop-keep-layout':
+                    if body.get('confirmed') is not True:
+                        return self.reply({'error':'Expected confirmation'},code=422)
+                    fixture.recovery = 'clear'
+                    return self.reply({'displayRecovery':'clear','recoveryPending':False})
                 if path == 'bcm/v1/desktop-start':
                     if body.get('replaceLease'):
                         fixture.replacing.set()
@@ -269,10 +282,44 @@ def run(legacy=None):
             assert {key:state['pc'][key] for key in settings} == settings
             assert (state['selected'],state['theme'],state['dock']) == ('fixture','dark','fixture')
             assert state['sensitivity'] == 2.75
-            assert len(state['caches']) == 2 and 'another-application' in state['caches'], state['caches']
+            assert len(state['caches']) == 3 and 'another-application' in state['caches'], state['caches']
             assert any(cache.startswith(f'bcm-remote:/:{VERSION}-') for cache in state['caches'])
             assert fixture.counts['bcm/v1/pair'] == 0
             assert fixture.counts['sw.js'] < 14, fixture.counts
+            web.page('#desktop','Remote Desktop')
+            fixture.recovery = 'pending'
+            web.js("for (const event of ['focus','pageshow','online']) window.dispatchEvent(new Event(event)); return true;")
+            wait_for(lambda: web.js('return !document.getElementById("desktop-recovery").hidden') == 'true')
+            web.js('document.getElementById("desktop-recover").click(); return true;')
+            wait_for(lambda: 'could not verify' in web.js('return document.getElementById("desktop-recovery-message").textContent'))
+            assert web.js('return !document.getElementById("desktop-recover").disabled') == 'true'
+            fixture.recovery = 'clear'
+            web.js("window.dispatchEvent(new Event('focus')); return true;")
+            wait_for(lambda: web.js('return document.getElementById("desktop-recovery").hidden') == 'true')
+            fixture.recovery = 'pending'
+            web.js("window.dispatchEvent(new Event('pageshow')); return true;")
+            wait_for(lambda: web.js('return !document.getElementById("desktop-recovery").hidden') == 'true')
+            web.js('window.confirm=()=>true; document.getElementById("desktop-keep-layout").click(); return true;')
+            wait_for(lambda: web.js('return document.getElementById("desktop-recovery").hidden') == 'true')
+
+            def reopen():
+                web.view.load_uri('about:blank')
+                wait_for(lambda: not web.view.is_loading() and web.view.get_uri() == 'about:blank')
+                web.window.close()
+                fresh = Browser(session,url)
+                fresh.loaded()
+                return fresh
+
+            fixture.offline = True
+            web = reopen()
+            wait_for(lambda: 'unreachable' in web.js('return document.getElementById("connection-note").textContent').lower())
+            assert web.js("""const build = document.querySelector('meta[name="bcm-remote-build"]').content;
+                const name = (await caches.keys()).find(key => key.endsWith(build));
+                const cache = await caches.open(name);
+                return await cache.delete(new URL('./app.js?b='+build,location.href));""") == 'true'
+            web = reopen()
+            assert web.version() == PREVIOUS
+            assert web.js('return document.getElementById("view").innerText.includes("Paired fixture")') == 'true'
             web.window.close()
 
 

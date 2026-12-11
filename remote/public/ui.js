@@ -180,8 +180,10 @@ export function desktopPage(h) {
     'aria-label':label,title:label,...(action ? {onclick:action} : {})},icon(symbol));
   return node('div', {id:'desktop-screen'}, title('Remote Desktop'),
     node('div', {id:'desktop-setup'}, card(node('p', {id:'desktop-status', class:'small muted', role:'status'}),
-      node('div',{id:'desktop-recovery',hidden:''},notice('The original display layout is saved. Retry its verified restoration here.'),
-        row(button('Restore Saved Display Layout',h.recover,{id:'desktop-recover'}))),
+      node('section',{id:'desktop-recovery',class:'notice',hidden:'','aria-label':'Display Recovery'},
+        node('p',{id:'desktop-recovery-message',role:'status'}),
+        row(button('Retry Display Recovery',h.recover,{id:'desktop-recover'}),
+          button('Keep Current Display Layout',h.keepLayout,{id:'desktop-keep-layout'}))),
       location.protocol === 'http:' && notice('Local HTTP leaves the page, pairing credentials and stream setup unencrypted. Use a trusted local network. The browser may limit physical gamepads or capture of keyboard shortcuts.'),
       node('label',{class:'field'},'Display Configuration',
         select([['adaptive','Adaptive Streaming'],['current','Current Configuration'],['profile','Display Profile']],
@@ -208,7 +210,7 @@ export function desktopPage(h) {
 }
 
 export function dashboard(pc, state, h) {
-  const syncing = ['Connecting','Synchronizing'].includes(state.connection);
+  const syncing = state.syncing || ['Connecting','Synchronizing'].includes(state.connection);
   const pending = pc?.base && !equal(pc.base, pc.draft);
   const online = state.connection === 'Online';
   const method = {http:'Local HTTP',https:'Local HTTPS',tailscale:'Tailscale'}[state.mode];
@@ -219,15 +221,18 @@ export function dashboard(pc, state, h) {
       node('div',{class:'pc-identity'},node('span',{class:'pc-emblem'},icon('displays')),
         node('div',{},node('h2',{},pc?.name || 'Connect your Bazzite PC'),
           node('p',{},pc ? new URL(pc.endpoint).host : 'Pair a PC to use its shortcuts, profiles and actions.'))),
-      pc ? status(online ? 'Online' : syncing ? state.connection : 'Offline',online ? 'online' : '') :
+      pc ? status(online ? 'Connected' : state.connection === 'Authentication required' ? state.connection :
+        syncing ? 'Reconnecting' : navigator.onLine ? 'PC unreachable' : 'Offline',online ? 'online' : '') :
         link('Pair a PC','settings')),
     pc && node('dl',{class:'pc-summary-details'},
       meta('Connection', method || (new URL(pc.endpoint).protocol === 'http:' ? 'Local HTTP' : 'HTTPS')),
       online && session && meta('Session',session),
-      meta('Last sync',stamp(pc.lastSync)),
-      meta('Configuration',state.conflict ? 'Sync conflict' : pending ? 'Pending changes' :
-        pc.lastSync ? 'Up to date locally' : 'Awaiting first sync')),
-    pc && row(state.incomingCount > 0 && button(state.incomingCount === 1 ? '1 file ready to download' :
+      pc.scopes.includes('configuration') && meta('Last sync',stamp(Math.max(pc.lastSync || 0,state.checkedAt || 0))),
+      pc.scopes.includes('configuration') && meta('Configuration',state.conflict ? 'Sync conflict' :
+        syncing ? 'Synchronizing' : state.syncError && online ? 'Synchronization failed' :
+        pending ? 'Pending changes' : !online && pc.lastSync ? 'Saved on this device' :
+        online && state.checkedAt ? 'Synchronized' : 'Awaiting first sync')),
+    pc && row(online && state.incomingCount > 0 && button(state.incomingCount === 1 ? '1 file ready to download' :
       state.incomingCount+' files ready to download', h.openFiles, {symbol:'clipboard'}),
       state.conflict && button('Review sync conflict',h.review,{kind:'primary'}),
       button('Sync now',h.sync,{disabled:syncing,symbol:'sync'})));
@@ -493,16 +498,18 @@ export function actionPage(pc, state, h, type) {
 export function clipboardPanel(pc, state, h) {
   const allowed = clipboardAvailable(pc,state);
   if (!allowed) return null;
-  const active = state.componentEnabled?.['remote-clipboard'] !== false &&
-    state.componentEnabled?.clipboard !== false && state.clipboard !== false;
+  const enabled = payload => payload.componentEnabled?.['remote-clipboard'] !== false &&
+    payload.componentEnabled?.clipboard !== false && payload.clipboard !== false;
+  let active = enabled(state);
+  let online = state.connection === 'Online';
   const box = node('textarea', {id:'clipboard-text', rows:6, spellcheck:'false', autocomplete:'off',
     autocapitalize:'off', maxlength:32768, placeholder:'Type or paste text here',value:state.clipboardDraft || ''});
   const access = node('output', {'aria-live':'polite', class:'small'});
   let busy = false;
   let noticeTimer;
   const update = () => {
-    read.disabled = phone.disabled = !active || busy;
-    send.disabled = !active || busy || !box.value;
+    read.disabled = phone.disabled = !online || !active || busy;
+    send.disabled = !online || !active || busy || !box.value;
     copy.disabled = busy || !box.value;
     clear.disabled = busy || !box.value;
     box.readOnly = busy;
@@ -527,6 +534,7 @@ export function clipboardPanel(pc, state, h) {
   async function transfer(operation, source, fromPhone = false) {
     if (busy) return;
     if (!active) { report('Clipboard is disabled in Manager Settings.',true); return; }
+    if (!online) { report('Connect to the PC to exchange clipboard text.',true); return; }
     busy = true;
     const release = h.holdUpdate?.();
     try {
@@ -568,12 +576,18 @@ export function clipboardPanel(pc, state, h) {
     onclick:() => { box.value = ''; update(); h.editorChanged?.(); }},icon('clear'));
   box.addEventListener('input', update);
   update();
-  return node('section',{id:'clipboard-panel',class:'card stack remote-clipboard-panel'},
+  const panel = node('section',{id:'clipboard-panel',class:'card stack remote-clipboard-panel'},
     node('h2',{},'Clipboard'), row(read, globalThis.isSecureContext && phone), field('Text', box),
     row(send, copy, clear), access,
     notice(!active ? 'Clipboard is installed but disabled in Manager Settings. Enable it there to exchange text with the PC.' :
       globalThis.isSecureContext ? 'Select a text field on the PC. Send Phone Clipboard transfers the phone’s copied text directly.' :
       'Paste or type text in the box. Direct access to this device’s clipboard requires HTTPS.'));
+  panel.addEventListener('clipboardchange',event => {
+    active = enabled(event.detail);
+    online = event.detail.connection === 'Online';
+    if (!phone.hasAttribute('aria-busy') || !online || !active) update();
+  });
+  return panel;
 }
 
 export function fileTransferPage(pc,state,h) {
@@ -593,10 +607,9 @@ export function remoteInputPage(pc,state,h) {
   const enabled = state.componentEnabled?.['remote-input'] !== false;
   const ready = state.connection === 'Online' && available && enabled && state.remoteInputReady === true;
   const status = node('span',{id:'remote-input-status',class:'pill warn'},!enabled?'Disabled':state.inputState || 'Disconnected');
-  const detail = node('p',{id:'remote-input-detail',class:'small muted','aria-live':'polite'},
+  const detail = node('p',{id:'remote-input-detail',class:'small muted','aria-live':'polite',hidden:ready},
     !enabled ? 'Remote Input is installed but disabled in Manager Settings.' :
-      ready ? 'Connect to start controlling the PC. It reconnects after brief network interruptions.' :
-        'Remote Input needs its permission and the PC’s active input service.');
+      ready ? '' : 'Connect to the PC to use Remote Input.');
   const connect = available && button('Connect to PC',() => h.connect(),{kind:'primary',disabled:!ready,id:'remote-input-connect'});
   const disconnect = button('Stop input',() => h.disconnect(),{disabled:true,id:'remote-input-disconnect'});
   const savedSensitivity = typeof state.pointerSensitivity === 'number' && Number.isFinite(state.pointerSensitivity)
@@ -639,7 +652,7 @@ export function remoteInputPage(pc,state,h) {
   pad.addEventListener('pointerdown',event => {
     if (!enabled || event.button !== 0) return;
     event.preventDefault();
-    pad.focus({preventScroll:true});
+    if (document.activeElement !== deviceText) pad.focus({preventScroll:true});
     pad.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
     if (pointers.size === 1) {
@@ -710,22 +723,18 @@ export function remoteInputPage(pc,state,h) {
   const left = button('Left click',() => send({type:'click',button:'left'}),{disabled:!ready});
   const right = button('Right click',() => send({type:'click',button:'right'}),{disabled:!ready});
   const controls = node('div',{class:'remote-input-bar'},
-    node('div',{class:'toolbar spread'},status,row(connect,disconnect)),detail);
-  const touch = node('section',{class:'card stack remote-touchpad-card','aria-label':'Touchpad'},
-    controls,pad,node('div',{class:'remote-input-tools'},row(left,right),
-      node('div',{class:'remote-input-sensitivity'},
-        node('label',{for:sensitivity.id},'Pointer sensitivity'),sensitivityValue,sensitivity)));
+    node('div',{class:'toolbar spread'},node('h1',{},'Remote Input'),row(status,connect,disconnect)),detail);
+  const pointerSettings = node('details',{class:'remote-pointer-settings'},
+    node('summary',{},'Pointer'),node('div',{class:'card remote-input-sensitivity'},
+      node('label',{for:sensitivity.id},'Pointer sensitivity'),sensitivityValue,sensitivity));
   const clearModifiers = () => keyboard.querySelectorAll('.remote-key[aria-pressed=true]')
     .forEach(control => control.setAttribute('aria-pressed','false'));
-  const keyboardToggle = button('Show keyboard',() => {
-    keyboard.hidden = !keyboard.hidden;
-    if (keyboard.hidden) deviceText.blur();
+  const closeKeyboard = () => {
+    keyboard.hidden = true;
+    deviceText.blur();
     clearModifiers();
-    keyboardToggle.textContent = keyboard.hidden ? 'Show keyboard' : 'Hide keyboard';
-    keyboardToggle.setAttribute('aria-expanded',String(!keyboard.hidden));
-  },{id:'remote-input-keyboard-toggle',symbol:'keyboard',disabled:!enabled});
-  keyboardToggle.setAttribute('aria-controls','remote-input-keyboard');
-  keyboardToggle.setAttribute('aria-expanded','false');
+    modeButtons.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed','false'));
+  };
   const keyboard = node('section',{class:'card stack remote-virtual-keyboard',id:'remote-input-keyboard',hidden:true,
     'aria-label':'Remote Input keyboard'});
   const deviceText = node('textarea',{id:'remote-device-keyboard',class:'remote-device-keyboard',rows:'2',maxlength:'4096',
@@ -859,6 +868,12 @@ export function remoteInputPage(pc,state,h) {
       key('Shift','LEFTSHIFT',{modifier:true}),key('Super','LEFTMETA',{modifier:true})));
   const switchMode = mode => {
     if (!enabled) return;
+    if (!keyboard.hidden && mode === 'system' &&
+        modeButtons.querySelector('[data-mode=system]').getAttribute('aria-pressed') === 'true') {
+      closeKeyboard();
+      return;
+    }
+    keyboard.hidden = false;
     modeButtons.querySelectorAll('button').forEach(control=>control.setAttribute('aria-pressed',String(control.dataset.mode===mode)));
     keyboardBody.hidden = mode !== 'system';
     groupButtons.hidden = mode !== 'system';
@@ -869,14 +884,17 @@ export function remoteInputPage(pc,state,h) {
     clearModifiers();
   };
   for (const [mode,label] of [['system','BCM System Keyboard'],['device','Device Keyboard']]) {
-    const control = button(label,()=>switchMode(mode),{kind:'tiny',disabled:!enabled});
-    control.dataset.mode=mode; control.setAttribute('aria-pressed',String(mode==='system')); modeButtons.append(control);
+    const control = button(label,()=>switchMode(mode),{
+      id:mode==='system' ? 'remote-input-keyboard-toggle' : 'remote-input-device-toggle',disabled:!enabled});
+    control.dataset.mode=mode;
+    control.setAttribute('aria-controls',keyboard.id);
+    control.setAttribute('aria-pressed','false');
+    modeButtons.append(control);
   }
-  keyboard.append(modeButtons,groupButtons,modifiers,keyboardBody,deviceText);
-  const input = available && node('div',{class:'remote-input-controls'},touch,
-    card(node('div',{class:'toolbar spread'},node('h2',{},'Keyboard'),keyboardToggle),keyboard));
-  const page = node('div',{class:'stack remote-input-page'},
-    title('Remote Input','Use this device as a touchpad and keyboard.'),input);
+  keyboard.append(node('div',{class:'toolbar spread'},node('h2',{},'Keyboard'),
+    button('Close keyboard',closeKeyboard,{kind:'tiny'})),groupButtons,modifiers,keyboardBody,deviceText);
+  const page = node('div',{class:'remote-input-page'},controls,available && node('div',{class:'remote-input-controls'},
+    pad,node('div',{class:'remote-input-tools'},row(left,right,pointerSettings),modeButtons),keyboard));
   page.addEventListener('inputconnection',event => {
     left.disabled = right.disabled = !event.detail;
     if (event.detail) return;
@@ -1136,7 +1154,7 @@ export function settingsPage(pc, state, h, pcs) {
 
   function pcSettings(pc) {
     const name = settingsDraft(input(pc.name, {maxlength:64}));
-    const [autoLabel, auto] = check('Sync automatically when the app is open', pc.autoSync);
+    const [autoLabel, auto] = check('Send saved edits automatically while the app is open', pc.autoSync);
     settingsDraft(auto);
     const file = settingsDraft(input('', {type:'file', accept:'application/json,.json'}));
     const sections = [...KINDS,'keyboard','ssh'].map(k => check(LABELS[k], true));
@@ -1197,6 +1215,31 @@ export function refreshSettingsHost(pc,state,h) {
   if (profileSection.selectedOptions[0]?.disabled)
     profileSection.value = [...profileSection.options].find(option=>!option.disabled)?.value || '';
   profileSection.closest('.card').hidden = !profileSection.value;
+  const savedAliases = host.querySelector('#saved-aliases');
+  savedAliases.hidden = state.connection === 'Online';
+  const aliases = (pc.snapshot?.catalog?.targets || []).filter(target =>
+    target.aliases?.length && (pc.scopes.includes('custom') || !target.target.startsWith('custom:')));
+  const aliasKey = JSON.stringify(aliases);
+  if (!savedAliases.hidden && savedAliases.dataset.revision !== aliasKey) {
+    savedAliases.dataset.revision = aliasKey;
+    savedAliases.replaceChildren(aliases.length ? node('dl',{},aliases.map(target =>
+      node('div',{},node('dt',{},target.label),node('dd',{},target.aliases.join(', '))))) :
+      notice('No synchronized aliases are available.'));
+  }
+  const installed = host.querySelector('#saved-components');
+  const componentKey = JSON.stringify([pc.snapshot?.components,pc.snapshot?.componentEnabled]);
+  if (!installed.hidden && installed.dataset.revision !== componentKey) {
+    installed.dataset.revision = componentKey;
+    const names = [['displays','Display & HDR','display-hdr'],['audio','System Audio','system-audio'],
+      ['clipboard','Clipboard'],['power','Power','system-power'],['system','System Controls','system-controls'],
+      ['session','Session Control','system-session'],['bcm-remote','BCM Remote'],['decky','Decky Plugin'],
+      ['controller-runtime','Controller Input','controller-input'],
+      ['keyboard','Keyboard Shortcuts','keyboard-shortcuts'],['ssh','SSH Commands','ssh-commands']];
+    installed.replaceChildren(pc.snapshot?.components ? node('dl',{},names.map(([key,label,feature]) =>
+      node('div',{},node('dt',{},label),node('dd',{},!pc.snapshot.components[key] ? 'Not installed' :
+        pc.snapshot.componentEnabled?.[feature || key] === false ? 'Disabled' : 'Installed')))) :
+      notice('No synchronized component information is available.'));
+  }
   for (const control of host.querySelectorAll('[data-host-command]')) {
     control.disabled = state.connection !== 'Online' ||
       (control.dataset.hostCommand === 'diagnostics' && !pc.scopes.includes('control'));
@@ -1226,9 +1269,10 @@ function hostSettings(h) {
           ...(info.controllerWake.devices||[]).map(item => item.name + ' · ' + item.state),
         ].join('\n');
         hostStatus.hidden = false;
-      }), hostButton('Run diagnostics', h.diagnostics,'diagnostics')), hostStatus),
+      }), hostButton('Run diagnostics', h.diagnostics,'diagnostics')),
+      node('div',{id:'saved-components'}),hostStatus),
     card(node('h2',{},'Action aliases'),
-      row(hostButton('Load aliases',loadAliases)), aliasList),
+      row(hostButton('Load aliases',loadAliases)), node('div',{id:'saved-aliases',hidden:''}),aliasList),
     card(node('h2',{},'Individual profiles'), field('Section',section),
       row(hostButton('Export from PC',() => h.profile(section.value)),
         field('Profile file',profile),hostButton('Import to PC',async () => {

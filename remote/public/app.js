@@ -51,12 +51,13 @@ const hasEditorChanges = () => route === 'settings' ? settingsHaveDrafts(view) :
 let desktopStream;
 let desktopClosing;
 let desktopStatus = '';
+let renderedRecovery;
 const updates = appUpdates(() => !desktopStream && !desktopClosing && !updateHolds && !inFlight.size &&
   !remoteInputSession?.desired && !pairing && !scanner && !invitation && !newMapping && !newDisplay && !document.querySelector('dialog[open]') &&
   (route === 'clipboard' ? !document.getElementById('clipboard-text')?.value :
     route === 'file-transfer' ? !document.getElementById('file-transfer-panel')?.hasSelectedFiles :
     !hasEditorChanges() && !(formRoutes.has(route) && view.querySelector('details[open]'))),
-  () => { offlineReady = true; draw(); });
+  () => { if (!offlineReady) { offlineReady = true; draw(); } });
 
 function holdUpdate() {
   updateHolds++;
@@ -64,7 +65,12 @@ function holdUpdate() {
   return () => { updateHolds--; updates.changed(); };
 }
 
-const displayRecoveryNotice = 'Display recovery is pending. Reconnect the original displays and try again.';
+const recoveryMessages = {
+  pending:'BCM saved a layout from a previous stream. Retry it or keep the layout you use now.',
+  unavailable:'Open a KDE Wayland desktop to check or restore the saved layout.',
+  restoring:'Checking the saved display layout…',
+  failed:'KDE could not verify the saved layout. Retry when the original displays are available, or keep the current layout.',
+};
 
 function closeMobileMenu() {
   menu.open = wideNavigation.matches;
@@ -77,15 +83,21 @@ function updateRemoteInputUI(inputState,message='') {
   badge.classList.toggle('online',inputState==='Connected');
   badge.classList.toggle('warn',inputState!=='Connected');
   const detail=document.getElementById('remote-input-detail');
-  if (detail) detail.textContent=message;
+  if (detail) {
+    detail.textContent=message;
+    detail.hidden=!message || inputState==='Connected' || message==='Input stopped.';
+  }
   const connected=inputState==='Connected';
   const connect=document.getElementById('remote-input-connect');
   const disconnect=document.getElementById('remote-input-disconnect');
   if (connect) connect.disabled=connected||inputState==='Connecting'||inputState==='Reconnecting'||state().connection!=='Online'||state().remoteInputReady!==true;
   if (disconnect) disconnect.disabled=!remoteInputSession?.desired;
-  document.querySelector('.remote-input-page')?.dispatchEvent(
-    new CustomEvent('inputconnection',{detail:connected}));
-  document.getElementById('remote-touchpad')?.classList.toggle('connected',connected);
+  const pad = document.getElementById('remote-touchpad');
+  if (pad && pad.classList.contains('connected') !== connected) {
+    pad.classList.toggle('connected',connected);
+    document.querySelector('.remote-input-page')?.dispatchEvent(
+      new CustomEvent('inputconnection',{detail:connected}));
+  }
   if (inputState==='Disconnected') {
     if (!remoteInputSession?.desired) updates.changed();
   }
@@ -120,14 +132,18 @@ function hasDesktop(pc) {
   return !!pc && pc.endpoint === location.origin && state(pc.id).desktop === true;
 }
 
-function learnHost(pc, data) {
+function learnHost(pc, data, recoveryGeneration) {
   updates.backend(pc.endpoint,data.manager);
   const runtime = state(pc.id);
+  if (typeof data.displayRecovery === 'string' && recoveryGeneration === runtime.recoveryGeneration) {
+    runtime.displayRecovery = data.displayRecovery;
+    runtime.recoveryGeneration = (runtime.recoveryGeneration || 0)+1;
+    if (data.displayRecovery === 'clear') runtime.recoveryError = '';
+  }
   if (['http','https','tailscale'].includes(data.mode) && data.mode !== runtime.mode) {
     runtime.mode = data.mode;
     void putSetting('connection-mode:' + pc.id,data.mode).catch(() => {});
   }
-  if (Array.isArray(data.scopes)) pc.scopes = data.scopes;
   if (data.components && typeof data.components === 'object') runtime.components = data.components;
   if (data.componentEnabled && typeof data.componentEnabled === 'object') runtime.componentEnabled = data.componentEnabled;
   if (runtime.componentEnabled?.['remote-input'] === false && remoteInputSession?.pc?.id === pc.id)
@@ -170,14 +186,15 @@ function showDisplayConfiguration() {
   if (!selector) return;
   const preference = state().layoutPreference || {configuration:'adaptive',profile:''};
   const layouts = state().streamLayouts;
-  const profiles = layouts?.profiles || [];
+  const recovering = !!recoveryMessages[state().displayRecovery];
+  const profiles = recovering ? [] : layouts?.profiles || [];
   const profile = document.getElementById('desktop-profile');
   selector.value = preference.configuration === 'profile' && !profiles.length && layouts ? 'adaptive' : preference.configuration;
   selector.querySelector('option[value=profile]').disabled = !profiles.length;
   profile.replaceChildren(node('option',{value:''},'Select a profile'),...profiles.map(name =>
     node('option',{value:name,selected:name===preference.profile},name)));
   document.getElementById('desktop-profile-label').hidden = selector.value !== 'profile';
-  document.getElementById('desktop-layout-note').textContent = selector.value === 'adaptive' && layouts && !layouts.adaptive
+  document.getElementById('desktop-layout-note').textContent = selector.value === 'adaptive' && (recovering || (layouts && !layouts.adaptive))
     ? 'Temporary display changes are unavailable. Adaptive Streaming will use the current layout.'
     : '';
 }
@@ -196,12 +213,14 @@ async function loadCaptureDisplays(pc) {
   const runtime = state(pc.id);
   if (runtime.capturePending) return;
   runtime.capturePending = true;
+  const generation = runtime.recoveryGeneration;
   try {
     const data = await request(pc,'desktop-displays');
     if (route !== 'desktop' || pc.id !== selected || !Array.isArray(data.displays)) return;
     if (!desktopStream && data.layouts) {
       state(pc.id).streamLayouts = data.layouts;
-      state(pc.id).displayRecovery = data.recoveryPending === true;
+      if (runtime.recoveryGeneration === generation && !runtime.recoveryBusy)
+        runtime.displayRecovery = data.displayRecovery || (data.recoveryPending ? 'pending' : 'clear');
       showDisplayConfiguration();
       updateDesktop();
     }
@@ -224,19 +243,27 @@ function updateDesktop() {
   const stream = desktopStream;
   const active = !!stream;
   const pending = active && !stream.ready;
-  const recoveryPending = !!state().displayRecovery;
+  const runtime = state();
+  const recoveryPending = !!recoveryMessages[runtime.displayRecovery];
   const description = desktopClosing ? 'Stopping the stream and checking the display layout…' :
-    desktopStatus || (state().displayRecovery ? displayRecoveryNotice : '') || (!available ? 'Remote Desktop is unavailable for this PC or device.' :
+    desktopStatus || (!available ? 'Remote Desktop is unavailable for this PC or device.' :
     !online ? 'The PC is unreachable.' : webRTC ? 'Ready to stream.' : 'This browser cannot open the WebRTC viewer.');
   page.querySelector('#desktop-status').textContent = description;
   page.querySelector('#desktop-setup').hidden = active;
-  page.querySelector('#desktop-recovery').hidden = active || !recoveryPending;
-  page.querySelector('#desktop-recover').disabled = !!desktopClosing || !online || !available;
+  page.querySelector('#desktop-recovery').hidden = active || !online || !available || (!recoveryPending && !runtime.recoveryBusy);
+  page.querySelector('#desktop-recovery-message').textContent = runtime.recoveryBusy ? 'Checking the display layout…' :
+    runtime.recoveryError || recoveryMessages[runtime.displayRecovery] || '';
+  const recoveryDisabled = !!desktopClosing || !!runtime.recoveryBusy ||
+    ['unavailable','restoring'].includes(runtime.displayRecovery);
+  page.querySelector('#desktop-recover').disabled = recoveryDisabled;
+  page.querySelector('#desktop-keep-layout').disabled = recoveryDisabled;
   page.querySelector('#desktop-stage').hidden = !active;
   document.documentElement.classList.toggle('desktop-active',active);
   const needsProfile = page.querySelector('#desktop-configuration').value === 'profile' &&
     !page.querySelector('#desktop-profile').value;
-  page.querySelector('#desktop-start').disabled = active || !!desktopClosing || !online || !available || !webRTC || needsProfile;
+  page.querySelector('#desktop-start').disabled = active || !!desktopClosing || !!runtime.recoveryBusy ||
+    !online || !available || !webRTC || needsProfile ||
+    (recoveryPending && page.querySelector('#desktop-configuration').value === 'profile');
   const quality = page.querySelector('#desktop-quality');
   const qualityParent = page.querySelector(active ? '#desktop-active-quality' : '#desktop-setup-quality');
   if (qualityParent !== quality.parentElement) qualityParent.append(quality);
@@ -250,26 +277,34 @@ function updateDesktop() {
     [stream?.captureNotice, stream?.inputNotice, desktopStatus === 'Streaming' ? '' : desktopStatus].filter(Boolean).join(' ');
 }
 
-async function retryDisplayRecovery() {
+async function resolveDisplayRecovery(keep = false) {
   const pc = current();
-  if (!pc || !state(pc.id).displayRecovery || desktopClosing) return;
-  if (!window.confirm('Restore the saved display layout now? BCM will keep the recovery snapshot if KDE cannot verify the result.')) return;
-  const button = document.getElementById('desktop-recover');
-  button.disabled = true;
-  button.textContent = 'Restoring saved layout…';
+  const runtime = state();
+  if (!pc || !recoveryMessages[runtime.displayRecovery] || desktopClosing || runtime.recoveryBusy) return;
+  if (keep && !window.confirm('Keep the current display layout? BCM will stop trying to restore the previous saved layout.')) return;
+  const release = holdUpdate();
+  runtime.recoveryBusy = true;
+  runtime.recoveryGeneration = (runtime.recoveryGeneration || 0)+1;
+  runtime.recoveryError = '';
   desktopStatus = '';
+  updateDesktop();
   try {
-    const result = await request(pc,'desktop-recover',{});
-    state(pc.id).displayRecovery = result.recoveryPending === true;
-    desktopStatus = state(pc.id).displayRecovery
-      ? 'KDE has not confirmed the saved display layout. The recovery data is still available.'
-      : 'The saved display layout was restored and verified.';
+    const result = await request(pc,keep ? 'desktop-keep-layout' : 'desktop-recover',keep ? {confirmed:true} : {});
+    runtime.recoveryGeneration++;
+    runtime.displayRecovery = result.displayRecovery || (result.recoveryPending ? 'pending' : 'clear');
+    runtime.streamLayouts = null;
+    if (pc.id === selected && runtime.displayRecovery === 'clear')
+      desktopStatus = keep ? 'Current display layout kept.' : 'Display recovery complete.';
   } catch (error) {
-    desktopStatus = error.message;
+    runtime.recoveryError = message(error);
   } finally {
-    await loadCaptureDisplays(pc);
-    updateDesktop();
-    updates.changed();
+    runtime.recoveryBusy = false;
+    release();
+    if (pc.id === selected) {
+      showDisplayConfiguration();
+      updateDesktop();
+      scheduleRefresh(pc.id);
+    }
   }
 }
 
@@ -310,14 +345,18 @@ function stopDesktop(message = '') {
     if (stopping) {
       desktopClosing = stream;
       void stopping.then(result => {
-        state(stream.pc.id).displayRecovery = result?.recoveryPending === true;
+        if (result) {
+          const runtime = state(stream.pc.id);
+          runtime.recoveryGeneration = (runtime.recoveryGeneration || 0)+1;
+          runtime.displayRecovery = result.displayRecovery || (result.recoveryPending ? 'pending' : 'clear');
+        }
       }).catch(() => {
         if (route === 'desktop' && stream.pc.id === selected && !desktopStatus) {
           desktopStatus = 'Could not confirm the stop. The PC will recover the display layout when the session expires.';
         }
       }).finally(() => {
         if (desktopClosing === stream) desktopClosing = null;
-        if (route === 'desktop' && stream.pc.id === selected) void loadCaptureDisplays(stream.pc);
+        scheduleRefresh(stream.pc.id);
         updateDesktop();
         updates.changed();
       });
@@ -638,6 +677,13 @@ function draw(force = false) {
   updates.changed();
   const pc = current();
   const status = state();
+  const offline = pc && !['Online','Connecting','Synchronizing'].includes(status.connection);
+  const connectionNote = document.getElementById('connection-note');
+  connectionNote.hidden = !offline;
+  connectionNote.textContent = offline ? (status.connection === 'Authentication required'
+    ? 'Authentication required. Check this pairing in Settings.'
+    : !navigator.onLine ? 'This device is offline. Showing synchronized information where available.'
+    : 'PC unreachable. Showing synchronized information while BCM reconnects.') : '';
   document.getElementById('action-search-dialog')?.dispatchEvent(new Event('actions-update'));
   if (route === 'settings') void refreshWakeInfo(pc);
   const local = {...status, invitation, pairing, theme, newMapping, newDisplay, offlineReady,
@@ -664,7 +710,7 @@ function draw(force = false) {
   if (route === 'desktop') {
     if (viewChanged || !document.getElementById('desktop-screen')) {
       view.replaceChildren(desktopPage({start:startDesktop,stop:() => stopDesktop(),audio:updateDesktopAudio,
-        recover:retryDisplayRecovery,
+        recover:() => resolveDisplayRecovery(),keepLayout:() => resolveDisplayRecovery(true),
         closeControls:event => desktopStream?.controls.close(event.detail === 0),
         fullscreen:desktopFullscreen,configuration:selectDisplayConfiguration,display:() => void changeDesktop('display'),
         quality:() => void changeDesktop('quality'),qualityChanged:() => { if (!desktopStream) rememberDesktopQuality(); },
@@ -679,11 +725,13 @@ function draw(force = false) {
       if (hasDesktop(pc)) void loadCaptureDisplays(pc);
     }
     viewChanged = false;
+    if (renderedRecovery !== status.displayRecovery) showDisplayConfiguration();
+    renderedRecovery = status.displayRecovery;
     updateDesktop();
     return;
   }
   const remoteInputKey = route === 'remote-input' && JSON.stringify([
-    selected,status.connection,status.remoteInputReady,
+    selected,
     status.components?.['remote-input'],status.componentEnabled?.['remote-input'],
   ]);
   if (!force && !viewChanged && ((route==='remote-input'&&renderedRemoteInputPC===selected&&
@@ -692,6 +740,10 @@ function draw(force = false) {
       (formRoutes.has(route) && (hasEditorChanges() || view.contains(document.activeElement) ||
         view.querySelector('details[open]') || (route === 'settings' && invitation))))) {
     if (route === 'file-transfer') void refreshFiles(pc);
+    if (route === 'clipboard') document.getElementById('clipboard-panel')?.dispatchEvent(
+      new CustomEvent('clipboardchange',{detail:status}));
+    if (route === 'remote-input') updateRemoteInputUI(remoteInputSession?.state || 'Disconnected',
+      remoteInputSession?.message || (status.remoteInputReady || status.connection !== 'Online' ? '' : 'PC input service unavailable.'));
     if (route === 'settings') refreshSettingsHost(pc,local,handlers);
     if (route === 'displays') {
       updateConnectedPanel();
@@ -707,7 +759,7 @@ function draw(force = false) {
     keyboard: () => mappings(pc, local, handlers, 'keyboard'),
     'file-transfer': () => fileTransferPage(pc, local, handlers),
     clipboard: () => clipboardPage(pc,{...local,...status},handlers),
-  'remote-input': () => remoteInputPage(pc,{...local,...status,inputState:status.inputState},handlers),
+    'remote-input': () => remoteInputPage(pc,local,handlers),
     displays: () => displaysPage(pc, local, handlers),
     settings: () => settingsPage(pc, local, handlers, paired),
     conflict: () => status.conflict ? conflictPage(status.conflict.items, handlers) :
@@ -719,6 +771,7 @@ function draw(force = false) {
   renderedRemoteInputKey = route === 'remote-input' ? remoteInputKey : undefined;
   if (route === 'remote-input' && remoteInputSession)
     updateRemoteInputUI(remoteInputSession.state,remoteInputSession.message);
+  sizeInputSurface();
   if (route === 'clipboard') {
     if (view.querySelector('#clipboard-text')) delete status.clipboardDraft;
   }
@@ -731,9 +784,9 @@ function draw(force = false) {
 async function refreshFiles(pc, force = false) {
   if (!pc) return;
   const runtime = state(pc.id);
+  document.getElementById('file-transfer-panel')?.dispatchEvent(new CustomEvent('filechange',{detail:runtime}));
   if (!runtime.fileTransfer) {
     runtime.incomingFiles = [];
-    document.getElementById('file-transfer-panel')?.dispatchEvent(new CustomEvent('filechange',{detail:runtime}));
     return;
   }
   if (runtime.connection !== 'Online' || runtime.fileRequest) return;
@@ -879,7 +932,9 @@ async function pair(fields) {
     }
     const saved = await save({...old, id:old?.id ?? localId(), name:fields.name, endpoint,
       device:reply.device, token:reply.token, scopes:reply.scopes,
-      autoSync:old?.autoSync ?? true});
+      autoSync:old?.autoSync ?? true,
+      ...(!reply.scopes.includes('configuration') ? {snapshot:undefined,base:undefined,draft:undefined,
+        pendingPush:undefined,wakeOnLan:undefined,lastSync:undefined} : {})});
     invitation = null;
     selected = saved.id;
     await putSetting('selected', saved.id);
@@ -891,19 +946,45 @@ async function pair(fields) {
   } finally { pairing = false; }
 }
 
-function accept(pc, snapshot, draft = snapshot.configuration, pendingPush = null) {
-  if (draft.favorites) {
+function cacheSnapshot(snapshot) {
+  const {protocol,manager,configuration,revision,catalogStamp,catalog,defaults,components,
+    componentEnabled,controllers,glyphs} = snapshot;
+  if (typeof revision !== 'string' || !revision || !Array.isArray(catalog?.groups) ||
+      !Array.isArray(catalog.targets) || !Array.isArray(catalog.selectable) ||
+      !glyphs || !KINDS.every(kind => Array.isArray(controllers?.[kind]?.buttons)))
+    throw Error('Manager sent an incomplete snapshot. The previous information is still available.');
+  validateConfig(configuration,snapshot,configuration);
+  return {protocol,manager,configuration,revision,catalogStamp,catalog,defaults,components,
+    componentEnabled,controllers,glyphs};
+}
+
+async function updateScopes(pc, scopes) {
+  if (!Array.isArray(scopes) || scopes.some(scope => typeof scope !== 'string') || equal(pc.scopes,scopes)) return pc;
+  const updated = {...pc,scopes};
+  if (!scopes.includes('configuration')) {
+    for (const field of ['snapshot','base','draft','pendingPush','restoreAll','wakeOnLan','lastSync'])
+      delete updated[field];
+  }
+  const runtime = state(pc.id);
+  runtime.actionCatalogKey = runtime.actionCatalog = runtime.actionGroups = undefined;
+  if (!scopes.includes('remote-input') && remoteInputSession?.pc.id === pc.id) stopRemoteInput();
+  return save(updated);
+}
+
+function accept(pc, snapshot, draft = snapshot.configuration) {
+  const {configuration} = snapshot;
+  if (configuration.favorites) {
     const {favorites, ...preferences} = pc;
     pc = preferences;
   }
-  return save({...pc, snapshot, base:snapshot.configuration, draft, pendingPush, lastSync:Date.now()});
+  return save({...pc, snapshot:{...snapshot,scopes:pc.scopes},base:configuration,
+    draft,pendingPush:null,lastSync:Date.now()});
 }
 
 async function synchronize(id, choices, expectedRevision, automatic = false) {
   const done = completionNotice({returnToTop:true});
   let pc = paired.find(item => item.id === id);
   if (!pc) return;
-  if (!pc.scopes.includes('configuration')) return;
   if (inFlight.has(id)) {
     if (automatic) followupSync.add(id);
     return;
@@ -911,52 +992,72 @@ async function synchronize(id, choices, expectedRevision, automatic = false) {
   inFlight.add(id);
   const runtime = state(id);
   const device = pc.device;
+  runtime.syncError = false;
+  runtime.syncing = true;
   if (runtime.connection !== 'Online') runtime.connection = 'Connecting';
   let connected = false;
   if (id === selected && !automatic) { show(''); draw(); }
   try {
-    if (automatic && pc.snapshot && !pc.pendingPush && (runtime.conflict || equal(pc.base, pc.draft))) {
+    if (automatic || !pc.scopes.includes('configuration')) {
+      const generation = runtime.recoveryGeneration;
       const latest = await request(pc, 'status');
-      if (paired.find(item => item.id === id)?.device !== device) return;
-      learnHost(pc, latest);
+      pc = paired.find(item => item.id === id);
+      if (pc?.device !== device) return;
+      pc = await updateScopes(pc,latest.scopes);
+      learnHost(pc, latest,generation);
       connected = true;
-      if (!pc.scopes.includes('configuration')) return;
-      if (runtime.conflict && latest.revision === runtime.conflict.revision) return;
-      if (!runtime.conflict && latest.revision && latest.revision === pc.snapshot.revision &&
-          latest.catalogStamp === pc.snapshot.catalogStamp) {
+      runtime.connection = 'Online';
+      if (!pc.scopes.includes('configuration')) {
         await refreshActionCatalog(pc,latest);
-        runtime.conflict = null;
+        runtime.checkedAt = Date.now();
+        return;
+      }
+      if (pc.autoSync && runtime.conflict && latest.revision === runtime.conflict.revision) return;
+      const needsPush = pc.autoSync && (pc.pendingPush || !equal(pc.base,pc.draft));
+      if (!runtime.conflict && !needsPush && latest.revision && latest.revision === pc.snapshot?.revision &&
+          latest.catalogStamp === pc.snapshot.catalogStamp && equal(pc.scopes,pc.snapshot.scopes)) {
+        await refreshActionCatalog(pc,latest);
+        runtime.checkedAt = Date.now();
         return;
       }
     }
     for (let tries = 0; tries < 3; tries++) {
+      const generation = runtime.recoveryGeneration;
       const current = await request(pc,'snapshot');
       pc = paired.find(item => item.id === id);
       if (pc?.device !== device) return;
-      learnHost(pc, current);
+      const cached = cacheSnapshot(current);
+      pc = await updateScopes(pc,current.scopes);
+      if (!pc.scopes.includes('configuration')) return;
+      learnHost(pc, current,generation);
       connected = true;
       if (!automatic) {
         runtime.connection = 'Synchronizing';
         if (id === selected) draw();
       }
-      if (!current.configuration || !current.revision || !current.catalog) throw Error('Manager sent an incomplete snapshot.');
       const remote = current.configuration;
       const migrating = remote.favorites && !pc.draft?.favorites && pc.favorites?.length;
       const local = migrating ? {...(pc.draft ?? remote),favorites:favoriteMap(pc.favorites)} : pc.draft;
       const acknowledged = pc.pendingPush && pc.pendingPush.id === current.receipt ? pc.pendingPush : null;
       if ((!migrating && !pc.base) || (acknowledged && equal(acknowledged.submitted,local))) {
-        await accept(pc, current);
+        await accept(pc,cached);
         break;
       }
       const base = acknowledged ? acknowledged.submitted : pc.base ?? {...remote,favorites:{}};
       const result = merge(base, local, remote, current.revision === expectedRevision ? choices : {});
+      if (automatic && !pc.autoSync) {
+        if (result.conflicts.length || (pc.pendingPush && !acknowledged))
+          await save({...pc,snapshot:{...cached,scopes:pc.scopes},lastSync:Date.now()});
+        else await accept(pc,cached,result.config);
+        break;
+      }
       if (result.conflicts.length) {
         runtime.conflict = {revision:current.revision, items:result.conflicts};
         if (id === selected) show('Resolve the conflicting changes before synchronizing.', true);
         return;
       }
       runtime.conflict = null;
-      if (equal(result.config, remote)) { await accept(pc, current); break; }
+      if (equal(result.config, remote)) { await accept(pc,cached); break; }
       validateConfig(result.config, current, local);
       const kinds = KINDS.filter(kind => !equal(result.config.controllers[kind],remote.controllers[kind]));
       const syncSource = result.config.controllerSync && kinds.length === 1 && !pc.restoreAll &&
@@ -964,11 +1065,12 @@ async function synchronize(id, choices, expectedRevision, automatic = false) {
       const transaction = localId().replaceAll('-','');
       pc = await save({...pc, pendingPush:{id:transaction, submitted:local}});
       try {
+        const generation = runtime.recoveryGeneration;
         const updated = await request(pc,'sync',{transaction, revision:current.revision,
           configuration:result.config, ...(syncSource ? {syncSource} : {})});
         if (paired.find(item => item.id === id)?.device !== device) return;
-        learnHost(pc,updated);
-        await accept({...pc, restoreAll:false},updated);
+        learnHost(pc,updated,generation);
+        await accept({...pc,restoreAll:false},cacheSnapshot(updated));
         break;
       } catch (error) {
         if (error.status === 409 && tries < 2) continue;
@@ -976,23 +1078,33 @@ async function synchronize(id, choices, expectedRevision, automatic = false) {
       }
     }
     runtime.conflict = null;
+    runtime.checkedAt = Date.now();
     if (id === selected && !automatic) done('Synchronization complete.');
   } catch (error) {
     if (error.name === 'StalePCError') {
       followupSync.add(id);
       return;
     }
-    if (!connected || !error.status || [401,403,426,503].includes(error.status)) runtime.connection = 'Unreachable';
+    runtime.syncError = true;
+    if (error.status === 401) {
+      runtime.connection = 'Authentication required';
+      const saved = paired.find(item => item.id === id);
+      if (saved?.device === device) await updateScopes(saved,[]).catch(() => {});
+    }
+    else if (!connected || error instanceof TypeError || error.name === 'AbortError' ||
+        [403,426,503].includes(error.status)) runtime.connection = 'Unreachable';
     throw error;
   } finally {
     inFlight.delete(id);
+    runtime.syncing = false;
     updates.changed();
     const again = followupSync.delete(id);
     if (paired.find(item => item.id === id)?.device === device) {
-      if (runtime.connection !== 'Unreachable') runtime.connection = navigator.onLine ? 'Online' : 'Unreachable';
+      if (['Synchronizing','Connecting','Online'].includes(runtime.connection))
+        runtime.connection = navigator.onLine && connected ? 'Online' : 'Unreachable';
       if (id === selected) draw();
       if (again) queueAutoSync(id,0);
-      if (!foregroundPending && !watchChanges(id,runtime.cursor)) scheduleRefresh(id,45_000);
+      if (!foregroundPending) scheduleRefresh(id,runtime.syncError ? 4_000 : 45_000);
     }
   }
 }
@@ -1008,6 +1120,7 @@ function watchChanges(id, cursor) {
   if (id !== selected || !canWatch || !cursor || !navigator.onLine || document.visibilityState === 'hidden') return false;
   if (changeMonitor) return true;
   const controller = new AbortController();
+  const opened = performance.now();
   changeMonitor = controller;
   request(pc,'changes?since='+encodeURIComponent(cursor),undefined,fetch,controller.signal).then(reply => {
     if (changeMonitor !== controller) return;
@@ -1015,7 +1128,9 @@ function watchChanges(id, cursor) {
     if (reply.cursor !== cursor && route === 'settings') state(id).wakeAttempt = 0;
     // An unchanged cursor is the long poll's heartbeat. Check reachability
     // and revisions before opening the next notification request.
-    scheduleRefresh(id,reply.cursor === cursor ? 0 : 180);
+    if (reply.cursor !== cursor) scheduleRefresh(id,180);
+    else if (performance.now()-opened >= 1000) watchChanges(id,cursor);
+    else scheduleRefresh(id,45_000);
   }).catch(error => {
     if (changeMonitor !== controller) return;
     changeMonitor = null;
@@ -1040,7 +1155,7 @@ function scheduleRefresh(id = selected, delay = 0) {
 }
 
 function queueAutoSync(id = selected, delay = 180) {
-  if (paired.find(pc => pc.id === id)?.autoSync) scheduleRefresh(id,delay);
+  scheduleRefresh(id,delay);
 }
 
 async function foreground() {
@@ -1054,20 +1169,10 @@ async function foreground() {
   foregroundPending = pc.id;
   const runtime = state(pc.id);
   try {
-    await attempt(async () => {
-      if (pc.autoSync && pc.scopes.includes('configuration')) return synchronize(pc.id,undefined,undefined,true);
-      if (inFlight.has(pc.id)) return;
-      try {
-        const status = await request(pc,'status');
-        if (paired.find(item => item.id === pc.id)?.device !== pc.device) return;
-        learnHost(pc,status);
-        await refreshActionCatalog(pc,status);
-        runtime.connection = navigator.onLine ? 'Online' : 'Unreachable';
-      } catch (error) {
-        runtime.connection = 'Unreachable';
-        throw error;
-      } finally { if (pc.id === selected) draw(); }
-    },pc.id);
+    try { await synchronize(pc.id,undefined,undefined,true); }
+    catch (error) {
+      if (error.status === 426) updates.backend(pc.endpoint,undefined,true);
+    }
     if (pc.id === selected && runtime.connection === 'Online') {
       if (route === 'desktop' && hasDesktop(pc)) void loadCaptureDisplays(pc);
       else if (route === 'displays') void refreshConnected(pc);
@@ -1078,11 +1183,10 @@ async function foreground() {
     foregroundAgain = undefined;
     if (next) scheduleRefresh(next);
     if (pc.id === selected) {
-      if (runtime.connection === 'Online' && watchChanges(pc.id,runtime.cursor)) runtime.failures = 0;
-      else {
-        runtime.failures = runtime.connection === 'Unreachable' ? (runtime.failures || 0)+1 : 0;
-        scheduleRefresh(pc.id,runtime.failures ? Math.min(60_000,4_000*2**Math.min(runtime.failures-1,4)) : 45_000);
-      }
+      if (runtime.connection === 'Online') watchChanges(pc.id,runtime.cursor);
+      runtime.failures = runtime.syncError ? (runtime.failures || 0)+1 : 0;
+      scheduleRefresh(pc.id,runtime.failures
+        ? Math.min(60_000,4_000*2**Math.min(runtime.failures-1,4)) : 45_000);
     }
   }
 }
@@ -1275,6 +1379,8 @@ const handlers = {
     try {
       const response = await online('apply-display',{name,profile:pc.draft.displays[name],confirmed:true});
       done(response.message || 'Profile applied.');
+      local.recoveryGeneration = (local.recoveryGeneration || 0)+1;
+      scheduleRefresh(pc.id);
     } finally {
       local.applyingProfile = null;
       if (pc.id === selected && route === 'displays') updateDisplayControls();
@@ -1284,9 +1390,10 @@ const handlers = {
   editorChanged,
   openFiles,
   filesChanged: async () => { await refreshFiles(current(),true); scheduleRefresh(); },
-  clipboard: (pc, operation, text) => request(pc, 'clipboard', {
-    operation, ...(text === undefined ? {} : {text})
-  }),
+  clipboard: (pc, operation, text) => {
+    if (state(pc.id).connection !== 'Online') throw Error('Connect to the PC to exchange clipboard text.');
+    return request(pc,'clipboard',{operation,...(text === undefined ? {} : {text})});
+  },
   connect: startRemoteInput,
   disconnect: stopRemoteInput,
   send: event => remoteInputSession?.state==='Connected'&&remoteInputSession.send(event),
@@ -1440,18 +1547,21 @@ const handlers = {
 
 async function load() {
   readRoute();
-  [paired,selected,theme] = await Promise.all([pcs(),getSetting('selected'),getSetting('theme')]);
+  closeMobileMenu();
+  const setting = key => getSetting(key).catch(() => undefined);
+  [paired,selected,theme] = await Promise.all([pcs(),setting('selected'),setting('theme')]);
   await Promise.all(paired.map(async pc => {
     [state(pc.id).desktop,state(pc.id).layoutPreference,state(pc.id).qualityPreference,state(pc.id).mode,
       state(pc.id).pointerSensitivity] = await Promise.all([
-      getSetting('desktop:'+pc.id),getSetting('desktop-layout:'+pc.id),getSetting('desktop-quality:'+pc.id),
-      getSetting('connection-mode:'+pc.id),getSetting('pointer-sensitivity:'+pc.id)]);
+      setting('desktop:'+pc.id),setting('desktop-layout:'+pc.id),setting('desktop-quality:'+pc.id),
+      setting('connection-mode:'+pc.id),setting('pointer-sensitivity:'+pc.id)]);
   }));
   selected = current()?.id ?? paired[0]?.id ?? '';
   currentController = current()?.draft?.preferred ?? 'steam';
   theme ??= 'auto';
   document.documentElement.dataset.theme = theme;
   draw(true);
+  window.visualViewport?.addEventListener('resize',sizeInputSurface);
   wideNavigation.addEventListener('change',closeMobileMenu);
   document.addEventListener('click', event => { if (!menu.contains(event.target)) closeMobileMenu(); });
   document.addEventListener('keydown', event => {
@@ -1472,7 +1582,7 @@ async function load() {
     window.scrollTo(0,0);
   });
   const refreshOnReturn = () => {
-    if (foregroundPending !== selected) scheduleRefresh(selected,80);
+    scheduleRefresh(selected,80);
   };
   window.addEventListener('online',() => {
     scheduleRefresh();
@@ -1511,4 +1621,16 @@ async function load() {
   await foreground();
 }
 
-attempt(load);
+function sizeInputSurface() {
+  const surface = document.querySelector('.remote-input-page');
+  if (!surface) return;
+  const viewport = window.visualViewport;
+  surface.style.setProperty('--input-height',`${Math.floor(viewport?.height || innerHeight)}px`);
+}
+
+load().catch(error => {
+  view.replaceChildren(node('h1',{},'BCM Remote'),
+    node('p',{role:'status'},'Could not open the saved information. '+message(error)),
+    node('div',{class:'toolbar'},node('button',{class:'btn',type:'button',onclick:() => location.reload()},'Try again'),
+      node('a',{class:'btn',href:'./guide.txt'},'Read the guide')));
+});

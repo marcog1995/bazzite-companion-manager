@@ -41,7 +41,7 @@ ROUTES = {
     'GET': {'status', 'snapshot', 'audio', 'audio-outputs', 'displays', 'connected-displays', 'changes',
             'desktop-displays', 'aliases', 'host-info', 'wake-on-lan', 'files', 'catalog'},
     'POST': {'pair', 'sync', 'action', 'clipboard', 'apply-display', 'custom-details', 'select-audio-output', 'select-display',
-             'desktop-start', 'desktop-refresh', 'desktop-stop', 'desktop-recover', 'desktop-text', 'aliases-update', 'profile-exchange',
+             'desktop-start', 'desktop-refresh', 'desktop-stop', 'desktop-recover', 'desktop-keep-layout', 'desktop-text', 'aliases-update', 'profile-exchange',
              'file-upload', 'file-ticket', 'file-decline', 'diagnostics', 'action-preview', 'display-preview', 'display-audio-test','keyboard-defaults'},
 }
 ROUTE_PROVIDERS = {
@@ -56,7 +56,7 @@ ROUTE_FEATURES = {
     'file-ticket':'file-transfer','file-decline':'file-transfer',
     'desktop-displays':'remote-desktop','desktop-start':'remote-desktop',
     'desktop-refresh':'remote-desktop','desktop-stop':'remote-desktop',
-    'desktop-recover':'remote-desktop','desktop-text':'remote-desktop',
+    'desktop-recover':'remote-desktop','desktop-keep-layout':'remote-desktop','desktop-text':'remote-desktop',
     'audio':'system-audio','select-audio-output':'system-audio',
     'displays':'display-hdr','connected-displays':'display-hdr','select-display':'display-hdr',
     'apply-display':'display-hdr','display-preview':'display-hdr','display-audio-test':'display-hdr',
@@ -675,20 +675,27 @@ class RemoteHandler(BaseHTTPRequestHandler):
                     if layouts and not desktop.settings().get('managed'):
                         layouts = {'adaptive':False,'profiles':[]}
                     result = {'displays':desktop.display_options(session.inventory),'layouts':layouts,'cursor':cursor,
-                              'recoveryPending':session.layout_pending()}
+                              'recoveryPending':session.layout_pending(),
+                              'displayRecovery':session.recovery_status(desktop.session_kind())}
                 return self.send(200,result)
             if route.startswith('desktop-'):
                 data = self.content()
                 if 'streaming' not in scopes or not desktop.local_app(self.server.config):
                     raise PermissionError
-                if route == 'desktop-recover':
+                if route in {'desktop-recover','desktop-keep-layout'}:
                     if not self.server.action_gate.acquire(blocking=False):
                         raise ValueError('Another action is running.')
                     try:
-                        self.server.desktop.retry_layout_recovery()
+                        if route == 'desktop-keep-layout':
+                            if data.get('confirmed') is not True:
+                                raise ValueError('Confirm that the current display layout should be kept.')
+                            self.server.desktop.keep_current_layout()
+                        else:
+                            self.server.desktop.retry_layout_recovery()
                     finally:
                         self.server.action_gate.release()
-                    return self.send(200,{'active':False,'recoveryPending':self.server.desktop.layout_pending()})
+                    return self.send(200,{'active':False,'recoveryPending':self.server.desktop.layout_pending(),
+                                          'displayRecovery':self.server.desktop.recovery_status()})
                 if route == 'desktop-start':
                     if not self.server.action_gate.acquire(blocking=False):
                         raise ValueError('Another action is running.')
@@ -737,7 +744,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
             return self.send(409, {'error': 'Configuration changed. Read the latest revision.'})
         except (ValueError, KeyError, TypeError, RecursionError, RuntimeError) as error:
             message = str(error)[:350] if route in {'sync', 'select-audio-output', 'apply-display', 'select-display',
-                'desktop-start','desktop-stop','desktop-recover','desktop-text','aliases-update','profile-exchange','action-preview','display-preview',
+                'desktop-start','desktop-stop','desktop-recover','desktop-keep-layout','desktop-text','aliases-update','profile-exchange','action-preview','display-preview',
                 'display-audio-test'} and isinstance(error, ValueError) else 'Manager rejected the request. Check the action, session and configuration.'
             return self.send(422, {'error': message})
         except (OSError, HTTPException):
@@ -873,11 +880,15 @@ class RemoteHandler(BaseHTTPRequestHandler):
         enabled={key:bcm.component_enabled(key,components,disabled) for key in
                  (*bcm.FEATURES.keys(),*bcm.FEATURE_FOR_COMPONENT.keys())}
         files=files and enabled['file-transfer']
+        session = desktop.session_kind()
+        streaming = 'streaming' in scopes and enabled['remote-desktop']
+        controller = getattr(self.server,'desktop',None)
         return {'scopes':scopes, 'fileTransfer':files, 'components':components,'componentEnabled':enabled,
                 'remoteInputReady':bool(components.get('remote-input') and enabled['remote-input'] and remote_input.available(bcm.BIN)),
                 'clipboard':'clipboard' in scopes and components['clipboard'] and enabled['remote-clipboard'],
-                'incomingCount':self.server.application.transfers.count(device) if files else 0, 'mode':access.mode(self.server.config),'session':desktop.session_kind(),
-                'desktop':'streaming' in scopes and enabled['remote-desktop'] and desktop.status(self.server.config)['available']}
+                'incomingCount':self.server.application.transfers.count(device) if files else 0, 'mode':access.mode(self.server.config),'session':session,
+                'desktop':streaming and desktop.status(self.server.config)['available'],
+                'displayRecovery':controller.recovery_status(session) if streaming and controller else 'clear'}
 
     def read_route(self, route, scopes, device):
         changes = getattr(self.server, 'changes', None)

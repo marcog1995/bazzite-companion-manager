@@ -94,6 +94,70 @@ class LayoutTests(unittest.TestCase):
                     controller.restore()
                 self.assertTrue(path.exists())
 
+    def test_new_boot_reconciles_equivalent_original_without_modeset(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/'journal.json'
+            path.touch()
+            original = deepcopy(self.current)
+            original['DP-1']['modeId'] = 'old'
+            observed = deepcopy(original)
+            observed['DP-1'].update(mode=[3840,2160,60.0004],scale=1.0001,modeId='new')
+            for row in observed.values():
+                row['priority'] += 10
+            observed = dict(reversed(list(observed.items())))
+            controller = layout.Layout(None,lambda: 'wayland')
+            record = {'version':4,'boot':'previous-boot','original':original,'attempts':{'old':['attempt']}}
+            with (patch.object(layout,'journal_path',return_value=path),
+                  patch.object(layout.access,'read',return_value=record),
+                  patch.object(controller,'snapshot',return_value=({},observed,self.modes)),
+                  patch.object(controller,'settled',return_value=({},observed,self.modes)),
+                  patch.object(controller,'invoke') as invoke):
+                self.assertTrue(controller.restore(reconcile_only=True))
+                self.assertFalse(path.exists())
+                invoke.assert_not_called()
+            observed['DP-1']['hdr'] = True
+            self.assertFalse(layout.original_is_active(observed,original))
+
+    def test_reboot_does_not_restore_over_a_different_intentional_layout(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/'journal.json'
+            path.touch()
+            observed = deepcopy(self.current)
+            observed['DP-1']['scale'] = 1.5
+            temporary = layout.adaptive_plan(self.current,self.modes,(390,844,3,True,True))
+            record = {'version':4,'boot':'previous-boot','original':self.current,'applied':temporary}
+            controller = layout.Layout(None,lambda: 'wayland')
+            with (patch.object(layout,'journal_path',return_value=path),
+                  patch.object(layout.access,'read',return_value=record),
+                  patch.object(controller,'snapshot',return_value=({},observed,self.modes)),
+                  patch.object(controller,'settled',return_value=({},observed,self.modes)),
+                  patch.object(controller,'invoke') as invoke):
+                with self.assertRaisesRegex(ValueError,'changed after the previous session'):
+                    controller.restore()
+                self.assertTrue(path.exists())
+                self.assertTrue(controller.keep_current(lambda: None))
+                self.assertFalse(path.exists())
+                invoke.assert_not_called()
+
+    def test_verified_manual_profile_retires_journal_only_after_success(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/'journal.json'
+            path.touch()
+            controller = layout.Layout(None,lambda: 'wayland')
+            before = ({},self.current,self.modes)
+            wanted = {'outputs':{'DP-1':{'enabled':True,'mode':'3840x2160@60','scale':1.5}}}
+            with (patch.object(layout,'journal_path',return_value=path),
+                  patch.object(controller,'snapshot',return_value=before),
+                  patch.object(controller,'settled',side_effect=[before,ValueError('not verified'),before]),
+                  patch.object(controller,'invoke') as invoke):
+                with self.assertRaisesRegex(ValueError,'not verified'):
+                    controller.apply_profile(wanted,lambda *_: {},lambda: None)
+                self.assertTrue(path.exists())
+                wanted['outputs']['DP-1']['scale'] = 1
+                self.assertFalse(controller.apply_profile(wanted,lambda *_: {},lambda: None))
+                self.assertFalse(path.exists())
+                invoke.assert_called_once()
+
     def test_explicit_recovery_retry_resets_attempt_budget_and_keeps_snapshot(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work)/'journal.json'

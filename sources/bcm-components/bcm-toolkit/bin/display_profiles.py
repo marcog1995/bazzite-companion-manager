@@ -168,6 +168,36 @@ def status():
     return subprocess.run([str(KSCREEN),'-o'], capture_output=True, text=True, timeout=15)
 
 
+def apply_verified_profile(profile):
+    backend = KSCREEN.parent.parent / 'backend'
+    if not (backend / 'remote_layout.py').is_file():
+        return False
+    sys.path.insert(0,str(backend))
+    try:
+        import component_state
+        import release_manager
+        import remote_desktop
+        import remote_layout
+    finally:
+        sys.path.pop(0)
+    if remote_desktop.session_kind() != 'wayland':
+        return False
+    with release_manager.installation_lock():
+        if not component_state.enabled('display-hdr') or (
+                os.environ.get('SSH_CONNECTION') and not component_state.enabled('ssh-commands')):
+            raise ValueError('This BCM operation is disabled in Manager Settings.')
+        layout = remote_layout.Layout(None,remote_desktop.session_kind)
+        changed = layout.apply_profile(profile,output_positions,remote_desktop.require_capture_idle)
+        if changed:
+            refreshed = _refresh_display_brightness(profile)
+            if refreshed:
+                print('Brightness synced: '+', '.join(refreshed)+'.',flush=True)
+        audio_mod = _display_audio()
+        if audio_mod is not None:
+            print(audio_mod.apply_profile_audio(profile)['message'],flush=True)
+    return True
+
+
 def outputs_from_status(text):
     clean = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', text)
     return re.findall(r'^\s*Output:\s*\d+\s+([A-Za-z0-9_-]+)\b', clean, re.M)
@@ -739,6 +769,9 @@ Configuration file: ~/.config/bazzite-companion-manager/displays.json
         audio_mod=_display_audio()
         if audio_mod is not None:
             print(audio_mod.preview_profile_audio(p))
+        return 0
+    if apply_verified_profile(p):
+        print('Verified display profile:',name,flush=True)
         return 0
     current=status()
     if current.returncode!=0:raise RuntimeError('Cannot query KDE Plasma: '+current.stderr[-500:])

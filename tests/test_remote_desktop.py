@@ -20,6 +20,8 @@ class RemoteDesktopTests(unittest.TestCase):
         desktop = import_module('remote_desktop')
 
     def setUp(self):
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(desktop.remote_layout,'journal_path',return_value=work/'layout.json'))
         self.preset = {'resolution':'720p', 'fps':30, 'bitrate':4000}
         self.config = {'kind':'native', 'managed':False, 'hostId':8, 'appId':30, 'sunshinePort':47989}
         self.remote = {'enabled':True, 'bind':'192.168.10.2', 'endpoint':'https://pc.example.test',
@@ -242,18 +244,37 @@ class RemoteDesktopTests(unittest.TestCase):
                 manager.restore.assert_called_once()
                 self.assertFalse(path.exists())
 
-    def test_new_session_waits_for_previous_recovery(self):
+    def test_pending_recovery_allows_streaming_without_display_changes(self):
         self.sessions.layout = Mock()
         self.sessions.layout.restore.return_value = False
+        self.sessions.layout.apply.return_value = ''
         with tempfile.TemporaryDirectory() as work:
             path = Path(work)/'journal'
             path.touch()
             with patch.object(desktop.remote_layout,'journal_path',return_value=path):
-                with self.assertRaisesRegex(ValueError,'Display recovery is pending'):
-                    self.sessions.begin('device','192.168.10.3',self.preset)
+                with self.assertRaisesRegex(ValueError,'Resolve display recovery'):
+                    self.sessions.begin('device','192.168.10.3',{**self.preset,'configuration':'profile'})
                 self.sessions.layout.apply.assert_not_called()
                 self.assertIsNone(self.sessions.current)
+                reply,_ = self.sessions.begin('device','192.168.10.3',{**self.preset,'configuration':'adaptive'})
+                self.assertEqual(self.sessions.layout.apply.call_args.args[0],'current')
+                self.assertIn('Streaming with the current layout',reply['captureNotice'])
+                self.assertEqual(self.sessions.recovery_status(),'pending')
+                self.sessions.end('device',reply['lease'])
+                self.sessions.layout.restore.assert_not_called()
                 self.assertTrue(path.is_file())
+
+    def test_exhausted_recovery_still_reconciles_a_verified_layout(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/'journal'
+            path.touch()
+            self.sessions.layout = Mock()
+            self.sessions.layout.restore.return_value = True
+            self.sessions.recovery_failures = 3
+            with patch.object(desktop.remote_layout,'journal_path',return_value=path):
+                self.assertTrue(self.sessions.recover_layout())
+                self.sessions.layout.restore.assert_called_once_with(desktop.require_capture_idle,reconcile_only=True)
+                self.stop.assert_not_called()
 
     def test_twenty_stream_cycles_recover_layout_across_connection_modes(self):
         self.config['managed'] = True

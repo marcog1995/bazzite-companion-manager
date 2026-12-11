@@ -297,7 +297,7 @@ export async function request(pc, route, body, fetcher = fetch, signal) {
   if (signal?.aborted) abort();
   else signal?.addEventListener('abort', abort, {once:true});
   const wait = route === 'desktop-start' ? 95_000 : route.startsWith('changes?') ? 60_000 :
-    route === 'sync' || route === 'desktop-stop' ? 45_000 :
+    ['sync','desktop-stop','desktop-recover','desktop-keep-layout'].includes(route) ? 45_000 :
     route === 'status' || route === 'desktop-refresh' ? 5_000 : 30_000;
   const timeout = setTimeout(abort, wait);
   try {

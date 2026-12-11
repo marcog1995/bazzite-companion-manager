@@ -10,9 +10,9 @@ Select the **Remote Input** permission when pairing a new device. Existing devic
 
 ## Connect and control
 
-Open BCM Remote and select **Remote Input**. **Clipboard**, **Remote Input** and **File Transfer** are separate destinations with independent permissions. Select **Connect to PC** to start a session. Drag with one finger to move the pointer, tap to click, move two fingers vertically to scroll, or use **Left click** and **Right click**. Use **Pointer sensitivity** to choose a multiplier from 0.5× to 3×. It applies as you move the slider. The chosen value stays with this paired PC in the current browser or installed app, including after reconnects and app updates.
+Open BCM Remote and select **Remote Input**. **Clipboard**, **Remote Input** and **File Transfer** are separate destinations with independent permissions. Select **Connect to PC** to start a session. Drag with one finger to move the pointer, tap to click, move two fingers vertically to scroll, or use **Left click** and **Right click**. Open **Pointer** and use **Pointer sensitivity** to choose a multiplier from 0.5× to 3×. It applies as you move the slider. The chosen value stays with this paired PC in the current browser or installed app, including after reconnects and app updates.
 
-Open **Show keyboard** and choose one of two modes:
+Choose either keyboard from the toolbar. **Close keyboard** returns the space to the touchpad.
 
 - **BCM System Keyboard** provides Main, Navigation, Function, Numpad, Media and Linux / KDE key groups. Select Shift, Ctrl, Alt or Super in the shared modifier row, then choose a key in any group. A combination clears the selected modifiers. The Linux / KDE group includes common editing and desktop shortcuts.
 - **Device Keyboard** focuses a normal text field so the phone or tablet can provide its native keyboard, suggestions and dictation. Committed text is sent through the same authenticated input session. Text typed while disconnected is not replayed after reconnection.

@@ -38,7 +38,9 @@ export function appUpdates(canReload, offlineReady) {
       clearTimeout(timeout);
       channel.port1.close();
       if (controller !== workers.controller) return;
-      nextBuild = /^[a-f0-9]{16}$/.test(data) && data !== build;
+      const ready = /^[a-f0-9]{16}$/.test(data);
+      if (ready) offlineReady();
+      nextBuild = ready && data !== build;
       changed();
     };
     controller.postMessage('bcm-update-build', [channel.port2]);
@@ -90,7 +92,7 @@ export function appUpdates(canReload, offlineReady) {
       controllerChanged();
       if (registration.active) check();
       await workers.ready;
-      offlineReady();
+      if (workers.controller) controllerChanged();
     } catch { /* The online app works without offline support. */ }
   }
 

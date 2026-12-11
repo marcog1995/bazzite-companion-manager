@@ -1,6 +1,19 @@
-# BCM Experimental 1.0.8
+# BCM Experimental 1.0.9
 
-## UI refinement and publication
+## 1.0.9 display recovery, automatic synchronization and offline Remote
+
+- [x] Reconcile a pending display journal against stable, normalized KScreen observations even after the correction budget is exhausted. For a different boot, permit automatic changes only when the previous temporary layout is recognized.
+- [x] Serialize verified Wayland profile application, accepting the current layout, temporary streaming layouts and restoration with the existing display lock. Preserve the journal on failure. Allow streaming without a modeset while a previous layout is pending.
+- [x] Signal journal changes through the Manager and Remote change feeds. Keep the two recovery actions within the paired streaming scope. Read operational state from the host and guard the UI from earlier in-flight responses.
+- [x] Use the existing revision and change feed on startup, return, reconnect and a visible 45-second fallback. Pull changes independently of the preference to send saved edits automatically. Timestamp only a verified revision or accepted snapshot.
+- [x] Persist a validated configuration snapshot per PC. Keep live recovery, file bodies and Clipboard text out of the offline snapshot. Use a complete matching app shell or the most recent complete predecessor. Preserve the installed PWA identity and IndexedDB preferences.
+- [x] Fit the touchpad and direct keyboard controls to the visible viewport. Keep keyboard scrolling inside its panel and put persistent sensitivity in the Pointer popover.
+- [x] Inspect the host in read-only mode. The older journal records two corrections for the same topology. All original connectors are present, and the actual screen positions differ from the saved original.
+- [x] Pass 221 Python tests and 17 JavaScriptCore tests. Run the Manager, Remote and PWA update WebKitGTK smoke suites on Xvfb. Verify a same-origin update from the packaged 1.0.8 build, reconnect and automatic recovery status refresh, cold launch on host failure, and fallback to the preceding shell after removing a current cache entry.
+- [x] Exercise the existing dependency and maintenance contracts in isolated fixtures, including shared ownership, selective removal, rollback and payload validation of the 1.0.8 launcher and archive. Check Python, JSON and shell syntax and scan the changes for private keys and common token patterns.
+- [ ] Verify physical monitor restoration through reboot, suspension and Game Mode on an isolated Bazzite installation. Verify physical mobile Home Screen resume, offline launch, file download and native keyboard behavior. Browser and simulated recovery tests cannot measure signal stability or predict storage eviction.
+
+## 1.0.8 UI refinement and publication
 
 - [x] Consolidate Manager Settings around installed feature switches, appearance and file storage. Keep detailed service information in Diagnostics. Present package selection, repair and removal together in Install & updates.
 - [x] Keep only generic PC and Linux/KDE presets in the integrated keyboard. Use a common modifier row, preserve both keyboard modes and clear local input state on disconnect.
@@ -36,7 +49,7 @@ Work on `experimental` coordinates Marco G. (`marcog1995`) and Alberto (`AlbiB97
 
 ## Current scope
 
-- [x] Keep the Manager, Decky and BCM Remote on version 1.0.8 with the shared BCM package and launcher identity.
+- [x] Keep the Manager, Decky and BCM Remote on version 1.0.9 with the shared BCM package and launcher identity.
 - [x] Preserve one Remote backend with independent Local HTTP, Local HTTPS and Tailscale HTTPS listeners. Keep provider updates and certificate renewal scoped to owned records and the configured network.
 - [x] Keep shared revisions and transaction receipts for controllers, keyboard, profiles and Favorites. Keep Quick Access local. Reuse change notifications and the existing foreground fallback.
 - [x] Preserve the PWA manifest identity, pairing and browser preferences across releases. Verify each complete offline bundle before activation and wait for open drafts, saves and stream shutdown.

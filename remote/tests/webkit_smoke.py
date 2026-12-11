@@ -282,9 +282,19 @@ def main():
         touch_x, touch_y = map(int,drag_position.split(','))
         assert abs(touch_x + 110) <= 8 and abs(touch_y) <= 8, drag_position
         run("""
+          const store = await import('./storage.js?b=' + document.querySelector('meta[name="bcm-remote-build"]').content);
+          const [pc] = await store.pcs();
           window.clipboardRequests = [];
           const original = window.fetch;
           window.fetch = (url, opts) => {
+            if (url === pc.endpoint+'/bcm/v1/status') return Promise.resolve(Response.json({
+              protocol:1,scopes:pc.scopes,clipboard:true,revision:'clipboard-fixture',catalogStamp:'clipboard-fixture',
+            }));
+            if (url === pc.endpoint+'/bcm/v1/snapshot') return Promise.resolve(Response.json({
+              ...pc.snapshot,configuration:pc.base,protocol:1,scopes:pc.scopes,clipboard:true,
+              revision:'clipboard-fixture',catalogStamp:'clipboard-fixture',
+            }));
+            if (url === pc.endpoint+'/bcm/v1/catalog') return Promise.resolve(Response.json(pc.snapshot.catalog));
             if (!url.endsWith('/bcm/v1/clipboard')) return original(url, opts);
             const body = JSON.parse(opts.body);
             window.clipboardRequests.push(body);
@@ -299,13 +309,16 @@ def main():
             writeText:async text => { window.phoneClipboard = text; },
           }});
           location.hash = '#clipboard';
+          window.dispatchEvent(new Event('online'));
           return true;
         """)
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Clipboard')
+        wait_for(lambda: run('return !document.querySelector("#clipboard-read").disabled') == 'true')
         assert run("return !document.querySelector('#file-transfer-panel')") == 'true'
         assert run("return document.querySelector('#clipboard-text').value") == ''
         assert run("return parseFloat(getComputedStyle(document.querySelector('#clipboard-text')).fontSize) >= 16") == 'true'
-        assert 'maximum-scale=1' in run("return document.querySelector('meta[name=viewport]').content")
+        assert 'viewport-fit=cover' in run("return document.querySelector('meta[name=viewport]').content")
+        assert 'user-scalable=no' not in run("return document.querySelector('meta[name=viewport]').content")
         run("""
           const phone = [...document.querySelectorAll('button')].find(b => b.textContent === 'Send Phone Clipboard');
           phone.click();
@@ -400,7 +413,7 @@ def main():
         run("location.hash='#dashboard';return true;")
         view.load_uri(url)
         loaded()
-        assert 'Pending changes' in run("return document.body.innerText")
+        wait_for(lambda: 'Pending changes' in run("return document.body.innerText"))
         rows = run("""
             const store = await import('./storage.js?b=' + document.querySelector('meta[name="bcm-remote-build"]').content);
             return JSON.stringify((await store.pcs()).map(pc => [pc.name,Object.keys(pc.draft.controllers.steam).length]));
@@ -416,9 +429,9 @@ def main():
             for (const resolve of waiters) resolve(Response.json({cursor:String(cursor)}));
             waiters.clear();
           };
-          window.publishRemoteChange = () => {
+          window.publishRemoteChange = (favorite = true) => {
             cfg = {...cfg, preferred:cfg.preferred === 'xbox' ? 'steam' : 'xbox',
-              favorites:{...cfg.favorites,'power-0123456789ab':'Fixture power action'}};
+              favorites:favorite ? {...cfg.favorites,'power-0123456789ab':'Fixture power action'} : cfg.favorites};
             rev = 'manager-' + cursor;
             publish();
           };
@@ -517,12 +530,27 @@ def main():
           return ['Paired PCs','Appearance','Backup & reference','Host status','Action aliases','Individual profiles']
             .every(title => headings.includes(title));""") == 'true'
         run("""
-          [...document.querySelectorAll('label')].find(label => label.textContent.includes('Sync automatically')).querySelector('input').checked = true;
+          window.publishRemoteChange(false);
+          for (const event of ['focus','pageshow','online']) window.dispatchEvent(new Event(event));
+          return true;
+        """)
+        wait_for(lambda: run("""
+          const store = await import('./storage.js?b=' + document.querySelector('meta[name="bcm-remote-build"]').content);
+          const [pc] = await store.pcs();
+          return pc.snapshot.revision?.startsWith('manager-') &&
+            pc.snapshot.configuration.preferred === 'xbox' && pc.draft.preferred === 'xbox' &&
+            Object.keys(pc.draft.controllers.steam).length === 1 && !pc.autoSync;
+        """) == 'true')
+        assert run("return !window.syncRequests.includes('sync')") == 'true'
+        run("""
+          [...document.querySelectorAll('label')].find(label => label.textContent.includes('Send saved edits automatically')).querySelector('input').checked = true;
           [...document.querySelectorAll('button')].find(button => button.textContent === 'Save PC settings').click();
           return true;
         """)
         wait_for(lambda: run('return window.changeSubscriptions > 0') == 'true')
-        assert json.loads(run('return JSON.stringify(window.syncRequests.slice(0,2))')) == ['snapshot','sync']
+        wait_for(lambda: run("return window.syncRequests.includes('sync')") == 'true')
+        requests = json.loads(run('return JSON.stringify(window.syncRequests)'))
+        assert requests.index('status') < requests.index('snapshot') < requests.index('sync'), requests
         wait_for(lambda: '02:00:00:00:00:07' in run('return document.querySelector("#wake-on-lan-info").textContent'))
         run("[...document.querySelectorAll('button')].find(button => button.textContent === 'Load aliases').click();return true;")
         wait_for(lambda: run("return document.querySelector('.alias-fields input')?.value") == 'Cycle')
@@ -859,10 +887,10 @@ def main():
               this.dispatchEvent(new Event('load'));
             }
           };
-          const element = fileTransferPage(pc,{fileTransfer:true,incomingFiles:[file]},{
+          const element = fileTransferPage(pc,{connection:'Online',fileTransfer:true,incomingFiles:[file]},{
             holdUpdate:()=>{holds++; return ()=>holds--;},
             filesChanged:()=>element.querySelector('#file-transfer-panel').dispatchEvent(
-              new CustomEvent('filechange',{detail:{fileTransfer:true,incomingFiles:[]}})),
+              new CustomEvent('filechange',{detail:{connection:'Online',fileTransfer:true,incomingFiles:[]}})),
           });
           document.body.append(element);
           try {
@@ -905,7 +933,7 @@ def main():
             return original(target,options);
           };
           const element = fileTransferPage({endpoint,scopes:['file-transfer'],device:'a'.repeat(32),token:'z'.repeat(43)},
-            {fileTransfer:true,incomingFiles:[{id,name:'Photo.png',size:bytes.length,created:1700000000}]},{});
+            {connection:'Online',fileTransfer:true,incomingFiles:[{id,name:'Photo.png',size:bytes.length,created:1700000000}]},{});
           document.body.append(element);
           try {
             const paired = {scopes:['clipboard','remote-input']};
@@ -1049,7 +1077,9 @@ def main():
             send(value){this.sent.push(value)}
             close(){this.readyState=3;this.dispatchEvent(new Event('close'))}
           }
-          window.fetch=async()=>Response.json({protocol:1,components:{'remote-input':true},remoteInputReady:true,scopes:['remote-input']});
+          window.fetch=(url,options)=>url===pc.endpoint+'/bcm/v1/status' ?
+            Promise.resolve(Response.json({protocol:1,components:{'remote-input':true},remoteInputReady:true,scopes:['remote-input']})) :
+            nativeFetch(url,options);
           window.WebSocket=FakeSocket;
           try {
             session=new RemoteInputSession(pc,()=>{});
@@ -1096,9 +1126,13 @@ def main():
             wait_for(lambda: run(f"return (innerWidth > innerHeight)==={'true' if width>height else 'false'}") == 'true')
             assert run(f"""
               document.documentElement.dataset.theme={json.dumps(theme)};
+              document.querySelector('.remote-pointer-settings').open=true;
               const slider=document.querySelector('#remote-input-sensitivity');
               return slider.value==='2.25' && slider.offsetWidth>150 &&
-                document.documentElement.scrollWidth <= innerWidth;
+                document.documentElement.scrollWidth <= innerWidth &&
+                document.querySelector('#remote-touchpad').getBoundingClientRect().bottom <= innerHeight &&
+                document.querySelector('#remote-input-keyboard-toggle').getBoundingClientRect().bottom <= innerHeight &&
+                document.querySelector('#remote-input-device-toggle').getBoundingClientRect().bottom <= innerHeight;
             """) == 'true'
         if os.name == 'posix' and os.environ.get('GDK_BACKEND') == 'x11' and shutil.which('xdotool'):
             gi.require_version('GdkX11','4.0')

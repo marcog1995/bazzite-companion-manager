@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+from pathlib import Path
 import re
 import subprocess
 import time
@@ -153,7 +154,7 @@ def adaptive_plan(before, modes, viewport):
     return plan
 
 
-def profile_plan(before, modes, profile, positions):
+def profile_plan(before, modes, profile, positions, *, legacy_ids=False):
     plan = deepcopy(before)
     for name,settings in profile['outputs'].items():
         if name not in plan:
@@ -165,10 +166,13 @@ def profile_plan(before, modes, profile, positions):
             continue
         if selected := settings.get('mode'):
             match = re.fullmatch(r'(\d{3,5})x(\d{3,5})@(\d+(?:\.\d+)?)',selected)
-            if not match:
+            if not match and not (legacy_ids and selected.isdecimal() and selected in modes[name]):
                 raise ValueError('Re-select the saved display mode in the Manager.')
-            width,height,hz = map(float,match.groups())
-            key = mode_id(modes[name],[int(width),int(height),hz],tolerance=.05)
+            if match:
+                width,height,hz = map(float,match.groups())
+                key = mode_id(modes[name],[int(width),int(height),hz],tolerance=.05)
+            else:
+                key = selected
             if key is None:
                 raise ValueError('A saved resolution or refresh rate is no longer available.')
             row['mode'] = modes[name][key]
@@ -209,7 +213,7 @@ def changes(before, target, modes):
         if row['mirror'] != old['mirror']:
             argv.append(prefix+'mirror.'+(row['mirror'] or 'none'))
         activating = row['enabled'] and not old['enabled']
-        if row['mode'] != old['mode'] or row.get('modeId') != old.get('modeId') or activating:
+        if not matches('mode',row['mode'],old['mode']) or row.get('modeId') != old.get('modeId') or activating:
             if key := mode_id(modes[name],row['mode'],preferred=row.get('modeId')):
                 argv.append(prefix+'mode.'+key)
             elif row['mode'] is not None:
@@ -251,9 +255,9 @@ def known_fields(row):
 
 def matches(field, actual, expected):
     if field == 'scale' and isinstance(actual,(int,float)) and isinstance(expected,(int,float)):
-        return math.isclose(actual,expected,rel_tol=0,abs_tol=.00005)
+        return math.isclose(actual,expected,rel_tol=0,abs_tol=.00055)
     if field == 'mode' and actual and expected:
-        return actual[:2] == expected[:2] and abs(actual[2]-expected[2]) <= .00005
+        return actual[:2] == expected[:2] and abs(actual[2]-expected[2]) <= .00055
     return actual == expected
 
 
@@ -314,13 +318,34 @@ def recovery_target(current, modes, original, fields):
     return target,pending
 
 
-def verified_layout(observed, target, *, restoring=False):
-    return observed.keys() == target.keys() and all(
+def verified_layout(observed, target, *, restoring=False, equivalent_modes=False):
+    if observed.keys() != target.keys():
+        return False
+    observed_priority, target_priority = deepcopy(observed), deepcopy(target)
+    order_outputs(observed_priority)
+    order_outputs(target_priority)
+    return all(
         output_matches(expected,observed[name]) and all(
-            matches(field,observed[name].get(field),expected.get(field))
+            (observed_priority[name]['priority'] == target_priority[name]['priority'] if field == 'priority'
+             else matches(field,observed[name].get(field),expected.get(field)))
             for field in (FIELDS if expected['enabled'] or restoring else ('enabled','mirror'))
-            if expected.get(field) is not None)
+            if not (field == 'modeId' and equivalent_modes) and expected.get(field) is not None)
         for name,expected in target.items())
+
+
+def original_is_active(current, original):
+    """Compare live output identities and properties, allowing absent inactive outputs."""
+    expected = {name:original.get(name,row) for name,row in current.items()}
+    return (not missing_active_outputs(current,original)
+            and all(name in original or not row['enabled'] for name,row in current.items())
+            and verified_layout(current,expected,restoring=True,equivalent_modes=True))
+
+
+def boot_identity():
+    try:
+        return Path('/proc/sys/kernel/random/boot_id').read_text(encoding='ascii').strip()
+    except OSError:
+        return ''
 
 
 def normalize_legacy(record, current, modes):
@@ -400,7 +425,8 @@ class Layout:
             if target is not None and not verified_layout(observed,target,restoring=restoring):
                 previous,stable = None,0
                 continue
-            stable = stable + 1 if observed == previous else 1
+            stable = stable + 1 if previous is not None and verified_layout(
+                observed,previous,restoring=True,equivalent_modes=True) else 1
             if stable >= required:
                 return snapshot
             previous = observed
@@ -456,7 +482,9 @@ class Layout:
             return 'Adaptive display changes are unavailable in this session. Using the current configuration.'
         path = journal_path()
         if path.exists():
-            raise ValueError('A previous display layout is waiting to be restored.')
+            if selection == 'adaptive':
+                return 'Display recovery is pending. Adaptive Streaming is using the current layout.'
+            raise ValueError('Resolve the saved display recovery before streaming with a temporary profile.')
         try:
             env,_,_ = self.snapshot()
             _,before,modes = self.settled(env)
@@ -478,7 +506,7 @@ class Layout:
         if not argv:
             return ''
         session = data.get('_layoutSession') or uuid.uuid4().hex
-        record = {'version':3,'session':session,'original':before,'planned':target}
+        record = {'version':4,'session':session,'boot':boot_identity(),'original':before,'planned':target}
         write_journal(path,record)
         if access.read(path,{}) != record:
             raise ValueError('Could not verify the saved streaming display snapshot.')
@@ -490,15 +518,49 @@ class Layout:
         write_journal(path,record)
         return ''
 
-    def restore(self, release_capture=lambda: None):
+    def restore(self, release_capture=lambda: None, *, reconcile_only=False):
         with discovery.display_operation_lock() as lock_fd:
-            return self._restore(release_capture,lock_fd)
+            return self._restore(release_capture,lock_fd,reconcile_only=reconcile_only)
 
     def retry_restore(self, release_capture=lambda: None):
         with discovery.display_operation_lock() as lock_fd:
             return self._restore(release_capture,lock_fd,reset_attempts=True)
 
-    def _restore(self, release_capture, lock_fd, *, reset_attempts=False):
+    def _retire(self, message):
+        path = journal_path()
+        if not path.exists():
+            return False
+        path.unlink()
+        sync_journal_directory(path)
+        print('BCM display recovery: '+message,flush=True)
+        return True
+
+    def keep_current(self, capture_idle):
+        with discovery.display_operation_lock():
+            capture_idle()
+            if self.session() != 'wayland':
+                raise ValueError('Open a KDE Wayland desktop to verify the current layout.')
+            env,_,_ = self.snapshot()
+            self.settled(env)
+            return self._retire('current layout accepted')
+
+    def apply_profile(self, profile, positions, capture_idle):
+        with discovery.display_operation_lock() as lock_fd:
+            capture_idle()
+            if self.session() != 'wayland':
+                raise ValueError('Open a KDE Wayland desktop to apply this profile.')
+            env,_,_ = self.snapshot()
+            _,before,modes = self.settled(env)
+            target = profile_plan(before,modes,profile,positions,legacy_ids=True)
+            legacy_ids = any(str(settings.get('mode','')).isdecimal() for settings in profile['outputs'].values())
+            changed = not verified_layout(before,target,equivalent_modes=not legacy_ids)
+            if changed:
+                self.invoke(env,changes(before,target,modes),lock_fd)
+                self.settled(env,target)
+            self._retire('user-selected display profile verified')
+            return changed
+
+    def _restore(self, release_capture, lock_fd, *, reset_attempts=False, reconcile_only=False):
         path = journal_path()
         if not path.exists():
             return True
@@ -506,17 +568,25 @@ class Layout:
         if self.session() != 'wayland':
             return False
         record = access.read(path,{})
-        if record.get('version') not in (1,2,3) or not valid_snapshot(record.get('original')):
+        if record.get('version') not in (1,2,3,4) or not valid_snapshot(record.get('original')):
             raise ValueError('The saved display recovery data is invalid.')
-        if reset_attempts:
-            record['attempts'] = {}
-            write_journal(path,record)
         session = record.get('session','previous-version')
         env,_,_ = self.snapshot()
         _,current,modes = self.settled(env)
         if record['version'] < 3:
             normalize_legacy(record,current,modes)
         original = record['original']
+        if original_is_active(current,original):
+            return self._retire('the original layout was already active')
+        if reconcile_only:
+            return False
+        if reset_attempts:
+            record['attempts'] = {}
+            write_journal(path,record)
+        if record.get('boot') != boot_identity() and not reset_attempts:
+            temporary = record.get('applied') or record.get('planned',{})
+            if not verified_layout(current,temporary,restoring=True,equivalent_modes=True):
+                raise ValueError('The layout changed after the previous session. Review the current layout or retry recovery.')
         fields = record.get('restore')
         if fields is None:
             fields = restore_fields(current,original,record.get('applied') or record.get('planned',{}),
@@ -564,7 +634,6 @@ class Layout:
                 write_journal(path,record)
                 display_log(session,'verified the available displays and kept pending properties',remaining)
             raise ValueError('A saved display or mode is unavailable. Display recovery is pending.')
-        path.unlink()
-        sync_journal_directory(path)
+        self._retire('saved display properties verified')
         display_log(session,'display configuration verified stable',observed)
         return True

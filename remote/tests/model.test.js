@@ -186,12 +186,22 @@ test('validates each shell before activation and only promotes when all app clie
   const self = {registration:{scope}, clients:{claim:async () => {claimed = true;},
     matchAll:async () => [first,second,viewer]},
     addEventListener:(event,handler) => {events[event] = handler;}, skipWaiting:async () => {update = true;}};
-  const cache = {addAll:async requests => {
-    installed = requests;
-    if (fail) throw Error('Asset integrity mismatch');
-  }, match:async key => 'cached ' + key};
-  const caches = {open:async () => cache, keys:async () => ['other-site','bcm-remote:/remote/:old',name],
-    delete:async key => {removed.push(key);}};
+  const previous = 'bcm-remote:/remote/:1.0.8-1234567890abcdef';
+  const entries = new Map([
+    [previous,new Set(['index.html','scanner.js?b=1234567890abcdef','guide.txt',
+      'vendor/jsQR-1.4.0.js?b=1234567890abcdef'].map(file => scope+file))],
+    [name,new Set()],
+  ]);
+  const caches = {open:async key => ({
+    addAll:async requests => {
+      installed = requests;
+      if (fail) throw Error('Asset integrity mismatch');
+      entries.set(key,new Set(requests.map(request => request.url)));
+    },
+    keys:async () => [...(entries.get(key) || [])].map(url => ({url})),
+    match:async url => entries.get(key)?.has(url) ? {ok:true,url,cache:key} : undefined,
+  }), keys:async () => ['other-site','bcm-remote:/remote/:old',...entries.keys()],
+  delete:async key => {entries.delete(key); removed.push(key);}};
   const LocalRequest = class { constructor(url, options) {this.url = String(url); this.options = options;} };
   const Channel = class {
     constructor() {
@@ -232,7 +242,10 @@ test('validates each shell before activation and only promotes when all app clie
     events.fetch({request:{mode,method,url},respondWith:value => {reply = value;}});
     return reply;
   }
-  assert.equal(await response('navigate','GET',scope+'?launch=1#settings'),'cached '+scope+'index.html');
+  assert.equal((await response('navigate','GET',scope+'?launch=1#settings')).cache,name);
+  entries.get(name).delete(scope+'scanner.js?b=__BUILD_ID__');
+  assert.equal((await response('navigate','GET',scope)).cache,previous);
+  assert.equal((await response('cors','GET',scope+'scanner.js?b=1234567890abcdef')).cache,previous);
   assert.equal(response('cors','GET',scope+'scanner.js?b=old'),undefined);
   assert.equal(response('cors','GET',scope+'bcm/v1/status'),undefined);
   assert.equal(response('cors','POST',scope+'bcm/v1/clipboard'),undefined);

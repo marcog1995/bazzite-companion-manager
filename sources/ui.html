@@ -1531,7 +1531,13 @@ function remoteDesktopPermission(){
 let displayRecoveryAnnounced=false;
 function renderRemoteDesktop(){
  const {streaming}=remoteConnection;
- if(!streaming.recoveryPending)displayRecoveryAnnounced=false;
+ if(!streaming.recoveryPending){
+   displayRecoveryAnnounced=false;
+   if($('operationSummary').textContent==='Display recovery pending · Operation log'){
+     $('operationSummary').textContent='Display recovery complete · Operation log';
+     $('operationLog').textContent='The saved display layout no longer needs recovery.';
+   }
+ }
  const busy=!!remoteDesktopOperation;
  $('remoteDesktopConfig').hidden=!streaming.installed;
  $('remoteDesktopSetup').disabled=busy||!streaming.installed;
@@ -1541,11 +1547,11 @@ function renderRemoteDesktop(){
  const status=$('remoteDesktopStatus');
  status.classList.toggle('error',!!remoteDesktopError||streaming.recoveryPending===true);
  if(streaming.recoveryPending&&!$('operationResult').hidden&&$('operationSummary').textContent.startsWith('Display recovery')){
-   $('operationLog').textContent='The original display snapshot is saved. Reconnect the original displays and use Desktop Mode to finish recovery.';
+   $('operationLog').textContent='Open KDE Desktop Mode to check the saved layout. Apply a display profile or use the recovery controls in BCM Remote.';
  }else if(streaming.recoveryPending&&$('operationResult').hidden&&!displayRecoveryAnnounced){
    displayRecoveryAnnounced=true;
    $('operationSummary').textContent='Display recovery pending · Operation log';
-   $('operationLog').textContent='The original display snapshot is saved. Reconnect the original displays and use Desktop Mode to finish recovery.';
+   $('operationLog').textContent='Open KDE Desktop Mode to check the saved layout. Apply a display profile or use the recovery controls in BCM Remote.';
    $('operationResult').hidden=false;
  }
  const next={
@@ -1565,7 +1571,7 @@ function renderRemoteDesktop(){
   streaming.displays?.length?streaming.displays.length+' connected displays.':'',
   streaming.audioAvailable?streaming.audioOutputs+' audio outputs detected.':'Audio output detection is unavailable.',
   streaming.captureIssue,
-  streaming.recoveryPending?'Display recovery is pending. Reconnect any original monitors and check the Operation Log.':'',
+  streaming.recoveryPending?'Display recovery pending. Current Configuration can still stream.':'',
   streaming.inputReady?'':'Host input access needs attention.',
  ].filter(Boolean).join(' ');
 }

@@ -554,18 +554,25 @@ def status(remote=None, *, diagnostics=False):
     return result
 
 
+def unit_state(unit):
+    result = command('systemctl','--user','show','--property=LoadState,ActiveState',unit,timeout=4)
+    values = dict(line.split('=',1) for line in result.stdout.splitlines() if '=' in line)
+    if values.get('LoadState') == 'not-found':
+        return 'inactive'
+    if result.returncode or 'ActiveState' not in values:
+        raise ValueError('Could not inspect the Manager streaming service.')
+    return values['ActiveState']
+
+
+def require_capture_idle():
+    if any(unit_state(unit) not in ('inactive','failed') for unit in (BRIDGE_UNIT,HOST_UNIT)):
+        raise ValueError('Stop Remote Desktop before changing or accepting the display layout.')
+
+
 def stop_unit(unit):
-    def state():
-        result = command('systemctl','--user','show','--property=LoadState,ActiveState',unit,timeout=4)
-        values = dict(line.split('=',1) for line in result.stdout.splitlines() if '=' in line)
-        if values.get('LoadState') == 'not-found':
-            return 'inactive'
-        if result.returncode or 'ActiveState' not in values:
-            raise ValueError('Could not inspect the Manager streaming service.')
-        return values['ActiveState']
-    if state() not in ('inactive','failed'):
+    if unit_state(unit) not in ('inactive','failed'):
         successful('systemctl','--user','stop',unit)
-        if state() not in ('inactive','failed'):
+        if unit_state(unit) not in ('inactive','failed'):
             raise ValueError('The streaming service has not released its resources.')
 
 
@@ -579,7 +586,7 @@ def stop_and_restore():
     if remote_layout.journal_path().exists():
         layout = remote_layout.Layout(None,session_kind)
         if not layout.restore(stop):
-            raise ValueError('Streaming stopped. Reconnect the original displays and return to KDE Wayland to finish display recovery.')
+            raise ValueError('Streaming stopped. Open a KDE Wayland desktop to finish display recovery.')
     else:
         stop()
 
@@ -789,6 +796,7 @@ class Sessions:
         self.recovery_due = 0.0
         self.recovery_failures = 0
         self.recovery_event = None
+        self.recovery_phase = 'pending'
         self.lock = threading.RLock()
         self.lease_changed = threading.Condition(self.lock)
         self.current = None
@@ -811,14 +819,29 @@ class Sessions:
             self.recovery_event = event
             if self.recovery_failures >= 3 and now >= self.recovery_due:
                 self.recovery_failures = 0
-        if not force and (now < self.recovery_due or self.recovery_failures >= 3):
+        if not force and now < self.recovery_due:
             return False
-        self.recovery_due = now+15
+        if session_kind() != 'wayland':
+            self.recovery_phase = 'unavailable'
+            self.recovery_due = now+15
+            return False
+        read_only = self.recovery_failures >= 3 and not reset_attempts
+        self.recovery_due = now+(30 if read_only else 15)
+        if not read_only:
+            self.recovery_phase = 'restoring'
         try:
-            release = lambda: None if capture_stopped else stop()
-            return self.layout.retry_restore(release) if reset_attempts else self.layout.restore(release)
+            release_capture = (lambda: None) if capture_stopped else require_capture_idle if read_only else stop
+            if reset_attempts:
+                complete = self.layout.retry_restore(release_capture)
+            elif read_only:
+                complete = self.layout.restore(release_capture,reconcile_only=True)
+            else:
+                complete = self.layout.restore(release_capture)
+            self.recovery_phase = 'clear' if complete else 'pending'
+            return complete
         except remote_layout.LIFECYCLE_ERRORS as error:
             self.recovery_failures += 1
+            self.recovery_phase = 'failed'
             if self.recovery_failures == 1:
                 print(f'BCM Remote display recovery is pending. {error}',flush=True)
             return False
@@ -853,6 +876,7 @@ class Sessions:
             raise ValueError('Choose a supported display configuration.')
         output = options.get('display','')
         replacement = options.get('replaceLease')
+        recovery_notice = ''
         with self.lock:
             approved = access.devices().get(device,{})
             if (self.done.is_set() or 'streaming' not in approved.get('scopes',[])
@@ -870,14 +894,18 @@ class Sessions:
                 if current and self.authorized(current) and time.monotonic() < current['deadline']:
                     raise ValueError('Another approved device is already using Remote Desktop.')
                 self.end()
-                if not self.recover_layout():
-                    raise ValueError('Display recovery is pending. Reconnect the original displays and try again.')
+                if remote_layout.journal_path().exists():
+                    if selection == 'profile':
+                        raise ValueError('Resolve display recovery before streaming with a temporary profile.')
+                    if selection == 'adaptive':
+                        selection = 'current'
+                        recovery_notice = 'Display recovery is pending. Streaming with the current layout.'
                 targeted = self.capture_target(output,mode) if selection == 'current' else None
             config = settings()
             if not config.get('appId'):
                 raise ValueError('Configure Remote Desktop Streaming in the Manager first.')
             lease_id = replacement or secrets.token_urlsafe(18)
-            layout_notice = current.get('layoutNotice','') if replacement is not None else ''
+            layout_notice = current.get('layoutNotice','') if replacement is not None else recovery_notice
             with release.installation_lock():
                 try:
                     if replacement is not None:
@@ -890,7 +918,7 @@ class Sessions:
                                 raise ValueError('Profile streaming requires Sunshine managed by BCM.')
                             layout_notice = 'Sunshine uses an existing capture configuration. Keeping the current layout.'
                         else:
-                            layout_notice = self.layout.apply(selection,{**options,'_layoutSession':lease_id})
+                            layout_notice = self.layout.apply(selection,{**options,'_layoutSession':lease_id}) or layout_notice
                     if targeted is None:
                         targeted = self.capture_target('',mode)
                     display,alternatives,notice = targeted
@@ -911,10 +939,10 @@ class Sessions:
                     try:
                         stop()
                     finally:
-                        if replacement is None:
-                            self.recover_layout(force=True)
-                        else:
+                        if replacement is not None:
                             current['deadline'] = time.monotonic()+LEASE_SECONDS
+                        elif selection != 'current':
+                            self.recover_layout(force=True)
                     raise
             token = secrets.token_urlsafe(32)
             input_id = secrets.token_urlsafe(18)
@@ -922,6 +950,8 @@ class Sessions:
             self.current = {'device':device,'digest':approved['digest'],'token':token,'client':client,'id':lease_id,
                             'deadline':time.monotonic()+LEASE_SECONDS,'mode':mode,'quality':preset,'config':config,
                             'dimensions':dimensions,'resource':None,'layoutNotice':layout_notice,'inputId':input_id,'remote':remote}
+            self.current['layoutChanged'] = (current.get('layoutChanged',False) if replacement is not None
+                else selection != 'current' and not layout_notice and remote_layout.journal_path().exists())
             if self.monitor is None:
                 self.monitor = threading.Thread(target=self.watch,daemon=True,name='BCM desktop leases')
                 self.monitor.start()
@@ -981,11 +1011,32 @@ class Sessions:
                 self.stop_media(current)
                 stopped = True
             finally:
-                self.recover_layout(force=True,capture_stopped=stopped)
+                if current.get('layoutChanged'):
+                    self.recover_layout(force=True,capture_stopped=stopped)
 
     def layout_pending(self):
         with self.lock:
             return self.current is None and remote_layout.journal_path().exists()
+
+    def recovery_status(self, mode=None):
+        if not remote_layout.journal_path().exists():
+            return 'clear'
+        if self.current is not None:
+            return 'temporary' if self.current.get('layoutChanged') else 'pending'
+        if self.recovery_phase == 'restoring':
+            return 'restoring'
+        if mode is not None and mode != 'wayland':
+            return 'unavailable'
+        return 'failed' if self.recovery_phase == 'failed' else 'pending'
+
+    def keep_current_layout(self):
+        with self.lock, release.installation_lock():
+            if self.current is not None:
+                raise ValueError('Stop Remote Desktop before accepting the current display layout.')
+            if self.layout and remote_layout.journal_path().exists():
+                self.layout.keep_current(require_capture_idle)
+                self.recovery_due = self.recovery_failures = 0
+                self.recovery_phase = 'clear'
 
     def retry_layout_recovery(self):
         with self.lock:
@@ -995,7 +1046,7 @@ class Sessions:
             if not path.exists():
                 return False
             if not self.layout or session_kind() != 'wayland':
-                raise ValueError('Display recovery requires the original KDE Wayland session.')
+                raise ValueError('Open a KDE Wayland desktop to retry display recovery.')
             self.recovery_due = self.recovery_failures = 0
             # A user-requested retry gets a fresh bounded correction budget.
             # Keep the original snapshot intact until KDE verifies restoration.

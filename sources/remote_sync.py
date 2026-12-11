@@ -50,14 +50,14 @@ class ConfigurationChanges:
                       'custom-actions.json','action-aliases.json','ssh-aliases.json','action-favorites.json',
                       'remote-controller-preference.json','components.json','version',
                       'wake-on-lan.json','wake-on-lan-observed.json','component-state.json',
-                      'file-transfer-changes.json', access.DEVICES.name},
+                      'file-transfer-changes.json','remote-stream-layout.json',access.DEVICES.name},
             bcm.UNIVERSAL_CONF: {'steam.json','generic.json'},
             bcm.BIN.parent: {bcm.BIN.name,bcm.CUSTOM_BIN.name},
             bcm.BIN: None, bcm.CUSTOM_BIN: None,
         }
         if local:
             self.interests[bcm.CONF].update({'file-transfer-progress.json','manager-ui.json',
-                                            'remote-settings.json','remote-stream-layout.json','remote-paused.json','wake-bluetooth.json',
+                                            'remote-settings.json','remote-paused.json','wake-bluetooth.json',
                                             'controller-wake-devices.json','wake-session-switch.json'})
             systemd = bcm.HOME/'.config/systemd/user'
             self.interests[systemd] = {'default.target.wants'}

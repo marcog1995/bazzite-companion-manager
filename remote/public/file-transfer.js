@@ -48,15 +48,24 @@ export function filePanels(pc, state, h, node) {
   let running = false;
   let cancelled = false;
   let closePreview;
+  let online, renderedFiles, allowed;
 
   function refresh(payload) {
     const {fileTransfer, incomingFiles} = payload;
+    const connected = payload.connection === 'Online';
+    if (online === connected && renderedFiles === incomingFiles && allowed === fileTransfer) return;
+    online = connected;
+    renderedFiles = incomingFiles;
+    allowed = fileTransfer;
     const previouslyFocused = list.contains(document.activeElement) ? document.activeElement.dataset.fileAction : '';
     send.hidden = !fileTransfer;
+    start.disabled = !online || running || !items.length;
     if (!fileTransfer) {
       xhr?.abort();
       closePreview?.();
       list.replaceChildren(note('Enable File Transfer for this device in the Manager.'));
+    } else if (!online) {
+      list.replaceChildren(note('Connect to the PC to see incoming files.'));
     } else {
       const current = incomingFiles || [];
       list.replaceChildren(...(current.length ? current.map(file => {
@@ -227,7 +236,7 @@ export function filePanels(pc, state, h, node) {
   }
 
   function renderSelection() {
-    start.disabled = running || !items.length;
+    start.disabled = !online || running || !items.length;
     cancel.hidden = !running;
     chooser.disabled = running;
     selected.replaceChildren(...items.map(item => node('div',{class:'file-row'},

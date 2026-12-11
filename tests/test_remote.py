@@ -19,7 +19,7 @@ import threading
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from build_release import SRC_DIR, build_pyz, current_version
@@ -101,6 +101,23 @@ class RemoteTests(unittest.TestCase):
             download_tickets={}, session_lock=self.server.session_lock)
         self.server.finished = threading.Event()
         return 8766
+
+    def test_keep_display_layout_requires_streaming_scope_and_confirmation(self):
+        port = self.start_https()
+        authorized, _ = self.pair(port,streaming=True)
+        regular, _ = self.pair(port)
+        self.server.desktop = SimpleNamespace(keep_current_layout=Mock(),layout_pending=lambda: False,
+                                               recovery_status=lambda: 'clear')
+        with patch.object(self.backend.desktop,'local_app',return_value=True), \
+                patch.object(self.manager,'component_enabled',return_value=True):
+            route = 'desktop-keep-layout'
+            self.assertEqual(self.send(port,route,{'confirmed':True},auth=regular)[0],403)
+            self.assertEqual(self.send(port,route,{},auth=authorized)[0],422)
+            self.server.desktop.keep_current_layout.assert_not_called()
+            status, reply, _ = self.send(port,route,{'confirmed':True},auth=authorized)
+            self.assertEqual(status,200,reply)
+            self.assertEqual(reply['displayRecovery'],'clear')
+            self.server.desktop.keep_current_layout.assert_called_once_with()
 
     def run_input_websocket(self, auth, *, event=None, revoke=False, abrupt=False, idle=False):
         import base64
@@ -1271,6 +1288,7 @@ class RemoteTests(unittest.TestCase):
                 'Output: 2 DP-2\n connected\n enabled\n Geometry: 960,314 1920x1080\n'
                 'Output: 3 DP-3\n connected\n enabled\n Geometry: 1920,200 1920x1080\n')
         with patch.object(screens,'load',return_value={'profiles':{'preview':profile}}), \
+             patch.object(screens,'apply_verified_profile',return_value=False), \
              patch.object(screens,'status',return_value=SimpleNamespace(returncode=0,stdout=live)), \
              patch.object(screens.subprocess,'call',return_value=1) as run:
             self.assertEqual(screens.main(['apply','preview']),1)

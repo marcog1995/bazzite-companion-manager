@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#10121b" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f3f4fa" media="(prefers-color-scheme: light)">
   <meta name="referrer" content="no-referrer">
@@ -35,7 +35,9 @@
   <div class="shell">
     <main id="content" tabindex="-1">
       <div id="banner" aria-live="polite"></div>
-      <div id="view"><h1>BCM Remote</h1><p>Opening local storage…</p></div>
+      <p id="connection-note" class="notice small" role="status" hidden></p>
+      <div id="view"><h1>BCM Remote</h1><p>Opening saved information…</p>
+        <p><a href="./guide.txt">Read the BCM Remote guide</a></p></div>
     </main>
   </div>
   <noscript>BCM Remote needs JavaScript to store and synchronize configurations.</noscript>

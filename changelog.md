@@ -1,5 +1,13 @@
 # Release notes
 
+## 1.0.9
+
+- Reconcile pending display recovery against the live KDE layout, including after a reboot. Clear the saved recovery state when the original layout is already active or after a selected BCM display profile is verified.
+- Add **Retry Display Recovery** and **Keep Current Display Layout** to BCM Remote. Keep streaming available on the current layout while recovery is pending.
+- Check synchronization on foregrounding, network recovery and host changes, with a lightweight periodic fallback. Keep configuration drafts and local preferences independent of live status.
+- Retain a complete previous PWA shell, validate the synchronized offline configuration and show cached mappings, profiles, aliases and component information when the PC is unreachable.
+- Make the Remote Input touchpad and keyboard controls immediately accessible on small screens. Move sensitivity into **Pointer** and keep both keyboard modes on the existing connection.
+
 ## 1.0.8
 
 - Refine **Manager Settings** and **Install & updates** with compact activation controls, clearer package states and one place for repair and removal.

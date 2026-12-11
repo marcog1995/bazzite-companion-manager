@@ -4,6 +4,9 @@ const VERSION = 1;
 function connect() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE, VERSION);
+    let failed = false;
+    const fail = error => { failed = true; clearTimeout(timeout); reject(error); };
+    const timeout = setTimeout(() => fail(Error('Local storage did not respond.')), 5000);
     request.onupgradeneeded = ({oldVersion}) => {
       const db = request.result;
       if (oldVersion === 0) {
@@ -11,16 +14,18 @@ function connect() {
         db.createObjectStore('settings');
       }
     };
-    request.onblocked = () => reject(Error('Close other BCM Remote windows to finish updating local storage.'));
-    request.onerror = () => reject(request.error);
+    request.onblocked = () => fail(Error('Close other BCM Remote windows to finish updating local storage.'));
+    request.onerror = () => fail(request.error);
     request.onsuccess = () => {
-      request.result.onversionchange = () => request.result.close();
+      clearTimeout(timeout);
+      if (failed) { request.result.close(); return; }
+      request.result.onversionchange = () => { request.result.close(); database = undefined; };
       resolve(request.result);
     };
   });
 }
 let database;
-function db() { return database ??= connect(); }
+function db() { return database ??= connect().catch(error => { database = undefined; throw error; }); }
 
 async function use(store, mode, action) {
   const database = await db();
