@@ -15,6 +15,7 @@
   "bcm-components/bcm-toolkit/bin/bcm_action_registry.py": "BCM-Components/BCM-Toolkit/bin/bcm_action_registry.py",
   "bcm-components/bcm-toolkit/bin/clipboard-ssh": "BCM-Components/BCM-Toolkit/bin/clipboard-ssh",
   "bcm-components/bcm-toolkit/bin/clipboard_bridge.py": "BCM-Components/BCM-Toolkit/bin/clipboard_bridge.py",
+  "bcm-components/bcm-toolkit/bin/gamescope_keyboard.py": "BCM-Components/BCM-Toolkit/bin/gamescope_keyboard.py",
   "bcm-components/bcm-toolkit/bin/controller-shortcuts-config": "BCM-Components/BCM-Toolkit/bin/controller-shortcuts-config",
   "bcm-components/bcm-toolkit/bin/controller_configurator.py": "BCM-Components/BCM-Toolkit/bin/controller_configurator.py",
   "bcm-components/bcm-toolkit/bin/display-profiles": "BCM-Components/BCM-Toolkit/bin/display-profiles",

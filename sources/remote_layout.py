@@ -18,8 +18,13 @@ import remote_access as access
 ROTATION = {1:'none',2:'left',4:'inverted',8:'right',16:'flipped',32:'flipped90',64:'flipped180',128:'flipped270'}
 FIELDS = ('enabled','mode','modeId','position','scale','rotation','priority','mirror','hdr','wcg','vrr',
           'overscan','rgb','sdr')
+OPTIONAL_FIELDS = {'hdr','wcg','vrr','overscan','rgb','sdr'}
 NAME = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,60}')
 LIFECYCLE_ERRORS = (OSError,ValueError,RuntimeError,subprocess.SubprocessError)
+
+
+class RecoveryBudgetExhausted(ValueError):
+    """This topology has already received its bounded corrections."""
 
 
 def journal_path():
@@ -295,7 +300,8 @@ def recovery_target(current, modes, original, fields):
         if row is None or not output_matches(original[name],row):
             pending.add(name)
             continue
-        row.update(settings)
+        row.update({field:value for field,value in settings.items()
+                    if field not in OPTIONAL_FIELDS or current[name].get(field) is not None})
         if row['enabled'] and mode_id(modes[name],row['mode'],preferred=row.get('modeId')) is None:
             pending.add(name)
             row['mode'] = current[name]['mode']
@@ -335,7 +341,9 @@ def verified_layout(observed, target, *, restoring=False, equivalent_modes=False
 
 def original_is_active(current, original):
     """Compare live output identities and properties, allowing absent inactive outputs."""
-    expected = {name:original.get(name,row) for name,row in current.items()}
+    expected = {name:{**original.get(name,row),**{
+        field:None for field in OPTIONAL_FIELDS if row.get(field) is None
+    }} for name,row in current.items()}
     return (not missing_active_outputs(current,original)
             and all(name in original or not row['enabled'] for name,row in current.items())
             and verified_layout(current,expected,restoring=True,equivalent_modes=True))
@@ -347,6 +355,18 @@ def boot_identity():
     except OSError:
         return ''
 
+
+
+def compositor_identity(env):
+    name = env.get('WAYLAND_DISPLAY')
+    runtime = env.get('XDG_RUNTIME_DIR')
+    if not name or not runtime:
+        return ''
+    try:
+        info = (Path(runtime)/name).stat()
+        return f'{info.st_dev}:{info.st_ino}'
+    except OSError:
+        return ''
 
 def normalize_legacy(record, current, modes):
     """Match the precision of journals written before exact mode IDs."""
@@ -506,7 +526,8 @@ class Layout:
         if not argv:
             return ''
         session = data.get('_layoutSession') or uuid.uuid4().hex
-        record = {'version':4,'session':session,'boot':boot_identity(),'original':before,'planned':target}
+        record = {'version':4,'session':session,'boot':boot_identity(),'compositor':compositor_identity(env),
+                  'original':before,'planned':target}
         write_journal(path,record)
         if access.read(path,{}) != record:
             raise ValueError('Could not verify the saved streaming display snapshot.')
@@ -583,14 +604,31 @@ class Layout:
         if reset_attempts:
             record['attempts'] = {}
             write_journal(path,record)
-        if record.get('boot') != boot_identity() and not reset_attempts:
-            temporary = record.get('applied') or record.get('planned',{})
-            if not verified_layout(current,temporary,restoring=True,equivalent_modes=True):
-                raise ValueError('The layout changed after the previous session. Review the current layout or retry recovery.')
+        boot = boot_identity()
+        compositor = compositor_identity(env)
+        restarted = bool((boot and record.get('boot') != boot) or
+                         (compositor and record.get('compositor') and record['compositor'] != compositor))
+        if restarted and not reset_attempts:
+            missing = missing_active_outputs(current,original)
+            unexpected = {name for name,row in current.items() if row['enabled'] and
+                          (name not in original or not output_matches(original[name],row))}
+            if missing or unexpected:
+                raise ValueError('The original display topology is unavailable. The saved layout is retained.')
         fields = record.get('restore')
-        if fields is None:
-            fields = restore_fields(current,original,record.get('applied') or record.get('planned',{}),
-                                    verified='applied' in record)
+        generation = [boot,compositor]
+        new_recovery_session = restarted and record.get('recoveryGeneration') != generation
+        if new_recovery_session:
+            # KWin may load a different geometry on a new boot. The durable
+            # original is the user's intent until an explicit, verified profile
+            # change supersedes it. Start one bounded budget per boot.
+            record.update(recoveryGeneration=generation,attempts={})
+        if fields is None or new_recovery_session or reset_attempts:
+            if restarted or reset_attempts:
+                fields = {name:known_fields(row) for name,row in original.items()
+                          if row['enabled'] or (name in current and output_matches(row,current[name]))}
+            else:
+                fields = restore_fields(current,original,record.get('applied') or record.get('planned',{}),
+                                        verified='applied' in record)
             record['restore'] = fields
             write_journal(path,record)
             display_log(session,'restoring display properties after capture shutdown',fields)
@@ -611,7 +649,7 @@ class Layout:
             actions = attempted.setdefault(topology,[])
             correction = signature(argv)
             if correction in actions or len(actions) >= 2 or len(attempted) > 4:
-                raise ValueError('Display recovery stopped after repeated or unstable changes. The original layout is saved.')
+                raise RecoveryBudgetExhausted('Display recovery stopped after repeated or unstable changes. The original layout is saved.')
             actions.append(correction)
             write_journal(path,record)
             display_log(session,'applying display recovery delta',argv)
@@ -634,6 +672,12 @@ class Layout:
                 write_journal(path,record)
                 display_log(session,'verified the available displays and kept pending properties',remaining)
             raise ValueError('A saved display or mode is unavailable. Display recovery is pending.')
+        # Enabling an output may make its HDR/VRR controls visible again.
+        # Keep the transaction until those newly readable properties agree.
+        if any(field in OPTIONAL_FIELDS and name in observed and observed[name].get(field) is not None
+               and not matches(field,observed[name][field],value)
+               for name,restore in fields.items() for field,value in restore.items()):
+            raise ValueError('Newly available display settings need another verification pass.')
         self._retire('saved display properties verified')
         display_log(session,'display configuration verified stable',observed)
         return True

@@ -1,4 +1,15 @@
-# BCM Experimental 1.0.9
+# BCM Experimental 1.0.10
+
+## 1.0.10 installed shell, Gamescope text, automatic recovery and Actions
+
+- [x] Replace 1.0.9's navigation fallback to a previous shell. Preserve same-build repairs, the application's origin and offline configuration. Guard activation with the highest activated release and migrate to a worker URL an older BCM server cannot supply.
+- [x] Route Game Mode live edits through the Wayland seat keymap and libxkbcommon. Validate the complete edit before sending deletes or key presses. Keep the existing physical key path and KDE clipboard-based committed text.
+- [x] Resume recovery in the existing user service after a reboot, including when KDE initially reports a different geometry with the original monitors present. Distinguish display readiness failures from a persisted limit on actual corrections. Reuse shared locks and change notifications.
+- [x] Merge remote Audio, System and Steam into independently collapsed panels in Actions. Retain the shared scoped catalog, audio output selector, action confirmations, Favorites and Search. Migrate old navigation links and Quick Access preferences.
+- [x] Pass 226 Python tests, 17 JavaScriptCore tests and the Manager, Remote and PWA WebKitGTK suites. Reproduce the 1.0.8 to 1.0.9 regression with archived code and verify upgrades from both packages, failed updates, offline relaunch, same-build cache repair and stale server protection in 1.0.10.
+- [x] Read an actual Italian keymap from an isolated headless Gamescope seat. Verify XKB mapping for Italian and US keys, unsupported characters, repeated characters, press and release order, and the unchanged KDE paste path in fixtures.
+- [x] Verify staged dependency, installation, update, rollback and removal behavior. Check Python, JSON and shell syntax, and scan the additions for private keys and common credential patterns.
+- [ ] Verify a physical Bazzite shutdown and reboot mid-stream, transition from Game Mode to KDE, real signal stability and live Game Mode keyboard input. Verify foregrounding and offline reopening on iOS Home Screen and Android PWA installations.
 
 ## 1.0.9 display recovery, automatic synchronization and offline Remote
 
@@ -49,7 +60,7 @@ Work on `experimental` coordinates Marco G. (`marcog1995`) and Alberto (`AlbiB97
 
 ## Current scope
 
-- [x] Keep the Manager, Decky and BCM Remote on version 1.0.9 with the shared BCM package and launcher identity.
+- [x] Keep the Manager, Decky and BCM Remote on version 1.0.10 with the shared BCM package and launcher identity.
 - [x] Preserve one Remote backend with independent Local HTTP, Local HTTPS and Tailscale HTTPS listeners. Keep provider updates and certificate renewal scoped to owned records and the configured network.
 - [x] Keep shared revisions and transaction receipts for controllers, keyboard, profiles and Favorites. Keep Quick Access local. Reuse change notifications and the existing foreground fallback.
 - [x] Preserve the PWA manifest identity, pairing and browser preferences across releases. Verify each complete offline bundle before activation and wait for open drafts, saves and stream shutdown.

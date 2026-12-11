@@ -39,7 +39,7 @@ FEATURE_FOR_COMPONENT = {
     'ssh': 'ssh-commands', CONTROLLER_RUNTIME: 'controller-input',
 }
 SCRIPTS = {
-    'clipboard': ('clipboard-ssh', 'clipboard_bridge.py'),
+    'clipboard': ('clipboard-ssh', 'clipboard_bridge.py', 'gamescope_keyboard.py'),
     'remote-input': ('remote-input',),
     'audio': ('audio-control',),
     'displays': ('display-profiles', 'display-ssh', 'display_profiles.py', 'display_audio.py'),

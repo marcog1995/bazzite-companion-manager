@@ -95,6 +95,10 @@ def available(bin_directory):
     return helper.is_file() and not helper.is_symlink() and socket_available()
 
 
+class TextUnavailable(RuntimeError):
+    """The current keyboard layout cannot type the requested text."""
+
+
 class InputWorker:
     """One transient user service per connected remote input client."""
     def __init__(self, bin_directory):
@@ -134,6 +138,8 @@ class InputWorker:
             response = json.loads(self._readline(5 if event['type'] == 'text' else 2))
         except (OSError,ValueError,TypeError,RuntimeError,subprocess.SubprocessError):
             raise RuntimeError('The PC could not apply the input event.') from None
+        if response == {'textUnavailable':True}:
+            raise TextUnavailable
         if response != {'ok':True}:
             raise RuntimeError('The PC could not apply the input event.')
 
@@ -197,6 +203,9 @@ def _run_session():
                     data = b''
                 result = subprocess.run(command,input=data,stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL,env=env,timeout=4,check=False)
+                if argv[0] == '__text__' and result.returncode == 3:
+                    print('{"textUnavailable":true}',flush=True)
+                    continue
                 if result.returncode:
                     raise OSError
             print('{"ok":true}',flush=True)

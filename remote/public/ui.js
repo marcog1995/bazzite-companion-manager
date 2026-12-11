@@ -5,7 +5,7 @@ import {textEdit} from './desktop-keyboard.js';
 
 export const SECTIONS = {
   dashboard:'Dashboard', displays:'Displays', controllers:'Controllers', keyboard:'Keyboard shortcuts',
-  'file-transfer':'File Transfer', audio:'Audio', desktop:'Remote Desktop', system:'System & Steam',
+  'file-transfer':'File Transfer', desktop:'Remote Desktop',
   clipboard:'Clipboard', 'remote-input':'Remote Input', actions:'Actions', settings:'Settings',
 };
 const paths = {
@@ -19,6 +19,7 @@ const paths = {
   desktop:'M4 4h16a1 1 0 0 1 1 1v11H3V5a1 1 0 0 1 1-1Z M8 20h8m-4-4v4 M8 9l2 2-2 2m4 0h4',
   'remote-input':'M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z M8 8h.01m4 0h.01m4 0h.01M8 12h.01m4 0h.01m4 0h.01',
   fullscreen:'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6',
+  steam:'M12 2a10 10 0 1 1-9 14l4 2m4-4 3-4m-7 8a3 3 0 1 0 4-4l-3-1m6-3a4 4 0 1 1 4 2l-5 3',
   system:'M12 2v9m-5.3-6a8 8 0 1 0 10.6 0',
   actions:'m13 2-9 12h7l-1 8 10-12h-7z',
   settings:'M4 5h16M4 12h16M4 19h16 M8 3v4m8 3v4m-6 3v4',
@@ -110,10 +111,7 @@ export function permittedSection(id,pc,state,desktop) {
   if (id === 'clipboard') return clipboardAvailable(pc,state);
   if (id === 'remote-input') return remoteInputAvailable(pc,state);
   if (id === 'file-transfer') return state.fileTransfer === true;
-  if (id === 'actions') return actionGroups(pc,state).length > 0;
-  if (id === 'system') return scopes.includes('control') && (!components ||
-    ['system','session','power','steam'].some(key=>components[key]));
-  if (id === 'audio') return scopes.includes('control') && (!components || components.audio);
+  if (id === 'actions') return audioControlsAvailable(pc,state) || actionGroups(pc,state).length > 0;
   return scopes.includes('configuration') && (!components||components[id]||id==='controllers');
 }
 
@@ -131,10 +129,11 @@ function remoteInputAvailable(pc,state) {
 function actionGroups(pc,state) {
   if (!pc) return [];
   const components = state.components || pc.snapshot?.components;
+  const enabled = state.componentEnabled || pc.snapshot?.componentEnabled;
   return (state.actionGroups || pc.snapshot?.catalog?.groups || []).map(group => ({...group,
     entries:group.entries.filter(action => action.installed !== false &&
       (!action.custom || pc.scopes.includes('custom')) &&
-      state.componentEnabled?.[action.component === 'clipboard' ? 'remote-clipboard' : action.component] !== false &&
+      enabled?.[action.component === 'clipboard' ? 'remote-clipboard' : action.component] !== false &&
       (action.clipboard || action.component === 'clipboard' ? clipboardAvailable(pc,state) :
         pc.scopes.includes('control') && components?.[action.component] !== false)),
   })).filter(group => group.entries.length);
@@ -461,38 +460,55 @@ function canRun(pc, state, action) {
     (!action.custom || pc.scopes.includes('custom'));
 }
 
-export function actionPage(pc, state, h, type) {
-  const titleText = {audio:'Audio', system:'System & Steam', actions:'Actions'}[type];
-  const desc = type === 'actions' ? 'Browse saved commands and add favorites. Running commands requires a live connection.' : 'Controls run only while the PC is reachable.';
-  if (!pc) return node('div', {}, title(titleText, desc), card(notice('Pair a PC first.')));
-  const sections = {audio:['audio'], system:['system','steam','sessions','power']};
-  const groups = actionGroups(pc,state).filter(g => type === 'actions' || sections[type].includes(g.id));
-  const liveOutputs = state.audio?.inventory?.outputs?.filter(output => output.available) ?? [];
-  const outputChoice = select(liveOutputs.map(output => [output.id, output.label]), state.audio?.inventory?.current?.id);
-  const audioLabels = {output:'Output',volume:'Volume',mute:'Output mute',microphone:'Microphone',micMute:'Microphone mute',media:'Playback'};
-  return node('div', {class:'stack'}, title(titleText, desc),
-    type === 'audio' && card(row(node('h2', {}, 'Live audio state'), button('Scan audio outputs', h.audio, {
-      disabled:state.connection !== 'Online' || !pc.scopes.includes('control'), symbol:'sync'})),
-      liveOutputs.length ? row(field('Playback output', outputChoice),
-        button('Switch output', () => h.selectAudio(outputChoice.value), {
-          disabled:state.connection !== 'Online' || !pc.scopes.includes('control')})) :
-        notice(state.audio?.inventory?.message || 'Scan to see the audio outputs currently available on the PC.'),
-      state.audio && grid(Object.entries(audioLabels).map(([key, label]) => node('div', {}, node('h3', {}, label),
-        notice(state.audio[key] || 'Unavailable'))))),
-    groups.length ? groups.map(group => card(node('h2', {}, group.title), group.entries.map(action => {
-      const favorite = favoriteEntries(pc).some(fav => fav.id === action.id);
-      const command = action.shortCommand || action.command;
-      return node('article', {class:'item'}, node('div', {class:'toolbar'}, icon(actionIcon(action)), node('h3', {}, action.name)),
-        notice(action.description), action.input && notice(action.input),
-        type === 'actions' && command && node('code', {class:'code'}, command),
-        type === 'actions' && action.custom && !command && notice('Fixed arguments are managed on the PC.'),
-        row(action.runnable && button('Run', () => h.action(action), {disabled:!canRun(pc,state,action)}),
-          type === 'actions' && action.runnable && button('Preview', () => h.previewAction(action), {disabled:!canRun(pc,state,action)}),
-          type === 'actions' && command && button('Copy', () => h.copy(command)),
-          type === 'actions' && group.id === 'custom' && button('View command and arguments', () => h.details(action), {
-            disabled:state.connection !== 'Online' || !pc.scopes.includes('custom')}),
-          action.runnable && favoriteButton(action,favorite,h)));
-    }))) : card(notice('No commands were reported for this section.')));
+function audioControlsAvailable(pc,state) {
+  const components = state.components || pc.snapshot?.components;
+  const enabled = state.componentEnabled || pc.snapshot?.componentEnabled;
+  return pc.scopes.includes('control') && components?.audio === true &&
+    enabled?.audio !== false && enabled?.['system-audio'] !== false;
+}
+
+export function actionPage(pc,state,h,expanded) {
+  const groups = actionGroups(pc,state);
+  const audio = audioControlsAvailable(pc,state);
+  const online = state.connection === 'Online';
+  const liveOutputs = online ? state.audio?.inventory?.outputs?.filter(output => output.available) ?? [] : [];
+  const outputChoice = select(liveOutputs.map(output => [output.id,output.label]),state.audio?.inventory?.current?.id);
+  const audioLabels = {output:'Output',volume:'Volume',mute:'Output mute',microphone:'Microphone',
+    micMute:'Microphone mute',media:'Playback'};
+  const audioState = audio && card(row(node('h3',{},'Live audio state'),button('Scan audio outputs',h.audio,{
+    disabled:!online,symbol:'sync'})),liveOutputs.length ? row(field('Playback output',outputChoice),
+    button('Switch output',() => h.selectAudio(outputChoice.value),{disabled:!online})) :
+    notice(online ? state.audio?.inventory?.message || 'Scan to see the audio outputs currently available on the PC.' :
+      'Connect to the PC to scan live audio outputs.'),
+    online && state.audio && grid(Object.entries(audioLabels).map(([key,label]) =>
+      node('div',{},node('h4',{},label),notice(state.audio[key] || 'Unavailable')))));
+  const category = action => ['audio','steam'].includes(action.component) ? action.component : 'system';
+  const sections = [['audio','Audio'],['system','System'],['steam','Steam']].map(([id,label]) => {
+    const sections = groups.map(group => ({...group,entries:group.entries.filter(action => category(action) === id)}))
+      .filter(group => group.entries.length);
+    if (!sections.length && !(id === 'audio' && audio)) return null;
+    return node('details',{class:'action-category',open:expanded.has(id),'data-action-category':id},
+      node('summary',{},icon(id),node('span',{},label)),
+      node('div',{class:'stack'},id === 'audio' && audioState,...sections.map(group =>
+        card(group.title !== label && node('h3',{},group.title),group.entries.map(action => renderAction(group,action))))));
+  }).filter(Boolean);
+  return node('div',{class:'stack'},title('Actions'),sections.length ? sections :
+    card(notice('There are no actions available for this device.')));
+
+  function renderAction(group,action) {
+    const favorite = favoriteEntries(pc).some(fav => fav.id === action.id);
+    const command = action.shortCommand || action.command;
+    return node('article',{class:'item'},node('div',{class:'toolbar'},icon(actionIcon(action)),node('h4',{},action.name)),
+      notice(action.description),action.input && notice(action.input),
+      command && node('code',{class:'code'},command),
+      action.custom && !command && notice('Fixed arguments are managed on the PC.'),
+      row(action.runnable && button('Run',() => h.action(action),{disabled:!canRun(pc,state,action)}),
+        action.runnable && button('Preview',() => h.previewAction(action),{disabled:!canRun(pc,state,action)}),
+        command && button('Copy',() => h.copy(command)),
+        group.id === 'custom' && button('View command and arguments',() => h.details(action),{
+          disabled:!online || !pc.scopes.includes('custom')}),
+        action.runnable && favoriteButton(action,favorite,h)));
+  }
 }
 
 export function clipboardPanel(pc, state, h) {
@@ -895,6 +911,7 @@ export function remoteInputPage(pc,state,h) {
     button('Close keyboard',closeKeyboard,{kind:'tiny'})),groupButtons,modifiers,keyboardBody,deviceText);
   const page = node('div',{class:'remote-input-page'},controls,available && node('div',{class:'remote-input-controls'},
     pad,node('div',{class:'remote-input-tools'},row(left,right,pointerSettings),modeButtons),keyboard));
+  page.addEventListener('input-text-rejected',resetText);
   page.addEventListener('inputconnection',event => {
     left.disabled = right.disabled = !event.detail;
     if (event.detail) return;

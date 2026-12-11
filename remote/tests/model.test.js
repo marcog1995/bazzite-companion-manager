@@ -173,8 +173,8 @@ test('validates each shell before activation and only promotes when all app clie
   const events = {};
   const removed = [];
   const scope = 'https://app.example.org/remote/';
-  const name = 'bcm-remote:/remote/:__REMOTE_VERSION__-__BUILD_ID__';
-  let installed, update, claimed, fail;
+  const name = 'bcm-remote:/remote/:1.0.10-__BUILD_ID__';
+  let installed, update, claimed, fail, floor;
   let safe = false;
   const client = (id, url, accepting) => ({id, url, postMessage: (message, [port]) => {
     assert.equal(message,'bcm-update-ready');
@@ -190,7 +190,6 @@ test('validates each shell before activation and only promotes when all app clie
   const entries = new Map([
     [previous,new Set(['index.html','scanner.js?b=1234567890abcdef','guide.txt',
       'vendor/jsQR-1.4.0.js?b=1234567890abcdef'].map(file => scope+file))],
-    [name,new Set()],
   ]);
   const caches = {open:async key => ({
     addAll:async requests => {
@@ -199,7 +198,9 @@ test('validates each shell before activation and only promotes when all app clie
       entries.set(key,new Set(requests.map(request => request.url)));
     },
     keys:async () => [...(entries.get(key) || [])].map(url => ({url})),
-    match:async url => entries.get(key)?.has(url) ? {ok:true,url,cache:key} : undefined,
+    match:async url => key.startsWith('bcm-shell-version:') ? floor :
+      entries.get(key)?.has(url) ? {ok:true,url,cache:key} : undefined,
+    put:async (_url,result) => {if (key.startsWith('bcm-shell-version:')) floor=result;},
   }), keys:async () => ['other-site','bcm-remote:/remote/:old',...entries.keys()],
   delete:async key => {entries.delete(key); removed.push(key);}};
   const LocalRequest = class { constructor(url, options) {this.url = String(url); this.options = options;} };
@@ -211,8 +212,13 @@ test('validates each shell before activation and only promotes when all app clie
   };
   const source = readFileSync(new URL('../public/sw.js',import.meta.url),'utf8').replace(
     '/* build integrity */ {}', JSON.stringify({'index.html':'sha256-index','scanner.js':'sha256-scanner',
-      'guide.txt':'sha256-guide','vendor/jsQR-1.4.0.js':'sha256-qr'}));
-  Function('self','caches','Request','URL','MessageChannel',source)(self,caches,LocalRequest,URL,Channel);
+      'guide.txt':'sha256-guide','vendor/jsQR-1.4.0.js':'sha256-qr'})).replaceAll('__REMOTE_VERSION__','1.0.10');
+  const ResponseFixture = class {
+    constructor(body) { this.body=body; }
+    async text() { return this.body; }
+  };
+  Function('self','caches','Request','URL','MessageChannel','Response',source)(
+    self,caches,LocalRequest,URL,Channel,ResponseFixture);
   function wait(event, properties = {}) {
     let promise;
     events[event]({...properties,waitUntil:value => {promise = value;}});
@@ -243,8 +249,11 @@ test('validates each shell before activation and only promotes when all app clie
     return reply;
   }
   assert.equal((await response('navigate','GET',scope+'?launch=1#settings')).cache,name);
+  fail = true;
   entries.get(name).delete(scope+'scanner.js?b=__BUILD_ID__');
-  assert.equal((await response('navigate','GET',scope)).cache,previous);
+  assert.ok((await response('navigate','GET',scope)).body.includes('installed app files are unavailable'));
+  floor = new ResponseFixture('100.0.0');
+  await assert.rejects(() => wait('install'), {message:'An older BCM Remote release cannot replace the installed version.'});
   assert.equal((await response('cors','GET',scope+'scanner.js?b=1234567890abcdef')).cache,previous);
   assert.equal(response('cors','GET',scope+'scanner.js?b=old'),undefined);
   assert.equal(response('cors','GET',scope+'bcm/v1/status'),undefined);
@@ -273,7 +282,7 @@ test('creates fresh BCM Remote storage for paired PCs and settings', async () =>
 
 test('keeps Quick Access ordering and hidden links independently from Favorites', () => {
   const favorites = [{id:'volume',label:''}];
-  assert.deepEqual(quickAccess(['audio','obsolete','audio','controllers']),['audio','controllers']);
+  assert.deepEqual(quickAccess(['audio','obsolete','system','controllers']),['actions','controllers']);
   assert.deepEqual(quickAccess([]),[]);
   assert.deepEqual(backupPreferences({quickAccess:[],favorites}),{quickAccess:[],favorites});
 });

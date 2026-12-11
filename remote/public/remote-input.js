@@ -96,6 +96,9 @@ export class RemoteInputSession {
             this.startHeartbeat(socket);
             this.update('Connected','Connected securely to this PC.');
             resolve();
+          } else if (message.type === 'text-unavailable') {
+            this.update('Connected','Some text could not be typed with the active Gamescope keyboard layout.');
+            document.querySelector('.remote-input-page')?.dispatchEvent(new Event('input-text-rejected'));
           } else if (message.type === 'heartbeat') {
             this.lastHeartbeat = Date.now();
           }

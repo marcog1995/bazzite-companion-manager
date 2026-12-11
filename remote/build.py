@@ -53,6 +53,7 @@ def site_files(version=VERSION):
                  for name, data in files.items() if name != 'sw.js'}
     files['sw.js'] = files['sw.js'].replace(
         b'/* build integrity */ {}', json.dumps(integrity, separators=(',',':')).encode())
+    files['remote-worker.js'] = files['sw.js']
     files['LICENSE'] = (ROOT / 'LICENSE').read_bytes()
     return files
 

@@ -38,6 +38,7 @@ let editingForm = false;
 let updateHolds = 0;
 let renderedFileTransferPC;
 let renderedRemoteInputPC;
+let renderedActionsKey;
 let renderedRemoteInputKey;
 let remoteInputSession;
 let pollTimer;
@@ -85,7 +86,7 @@ function updateRemoteInputUI(inputState,message='') {
   const detail=document.getElementById('remote-input-detail');
   if (detail) {
     detail.textContent=message;
-    detail.hidden=!message || inputState==='Connected' || message==='Input stopped.';
+    detail.hidden=!message || message==='Connected securely to this PC.' || message==='Input stopped.';
   }
   const connected=inputState==='Connected';
   const connect=document.getElementById('remote-input-connect');
@@ -588,12 +589,12 @@ function completionNotice({returnToTop = false} = {}) {
   const page = pageRevision;
   return message => {
     if (page !== pageRevision) return;
-    if (returnToTop) {
+    if (returnToTop && route !== 'actions') {
       closeMobileMenu();
       for (const section of view.querySelectorAll('details[open]')) section.open = false;
     }
     show(message);
-    if (returnToTop) window.scrollTo(0,0);
+    if (returnToTop && route !== 'actions') window.scrollTo(0,0);
   };
 }
 
@@ -618,6 +619,9 @@ function readRoute() {
     }
     history.replaceState(null, '', '#settings');
     route = 'settings';
+  } else if (['audio','system','steam'].includes(hash)) {
+    history.replaceState(null,'','#actions');
+    route = 'actions';
   } else route = Object.hasOwn(SECTIONS, hash) || hash === 'conflict' ? hash : 'dashboard';
   if (previous==='remote-input'&&route!=='remote-input') stopRemoteInput();
   if (route !== 'settings') {
@@ -751,10 +755,19 @@ function draw(force = false) {
     }
     return;
   }
+  const actionsKey = route === 'actions' && JSON.stringify([selected,pc?.scopes,pc?.draft?.favorites,pc?.favorites,
+    status.connection,status.components || pc?.snapshot?.components,
+    status.componentEnabled || pc?.snapshot?.componentEnabled,status.audio,
+    status.actionGroups || pc?.snapshot?.catalog?.groups]);
+  if (actionsKey && !force && !viewChanged && renderedActionsKey === actionsKey) return;
+  renderedActionsKey = actionsKey;
+  const actionSections = new Set(route === 'actions' && !viewChanged ?
+    [...view.querySelectorAll('details[data-action-category][open]')].map(section => section.dataset.actionCategory) : []);
   viewChanged = false;
   editingForm = false;
   const screens = {
     dashboard: () => dashboard(pc, local, {...handlers,desktop:hasDesktop(pc)}),
+    actions: () => actionPage(pc,local,handlers,actionSections),
     controllers: () => mappings(pc, local, handlers, currentController),
     keyboard: () => mappings(pc, local, handlers, 'keyboard'),
     'file-transfer': () => fileTransferPage(pc, local, handlers),
@@ -765,7 +778,7 @@ function draw(force = false) {
     conflict: () => status.conflict ? conflictPage(status.conflict.items, handlers) :
       dashboard(pc,local,{...handlers,desktop:hasDesktop(pc)}),
   };
-  view.replaceChildren((screens[route] || (() => actionPage(pc,local,handlers,route)))());
+  view.replaceChildren((screens[route] || screens.dashboard)());
   renderedFileTransferPC = route === 'file-transfer' ? selected : undefined;
   renderedRemoteInputPC = route === 'remote-input' ? selected : undefined;
   renderedRemoteInputKey = route === 'remote-input' ? remoteInputKey : undefined;
@@ -1346,7 +1359,7 @@ const handlers = {
     const done = completionNotice({returnToTop:true});
     const pc = current();
     const response = await online('select-audio-output', {id});
-    if (pc.id !== selected || route !== 'audio') return;
+    if (pc.id !== selected || route !== 'actions') return;
     done(response.message);
     await handlers.audio();
   }),
@@ -1422,7 +1435,7 @@ const handlers = {
       : await online('action',{action:action.id, confirmation:action.confirm || undefined});
     if (pc.id !== selected) return;
     done(response.message);
-    if (action.component === 'audio' && route === 'audio') await handlers.audio();
+    if (action.component === 'audio' && route === 'actions') await handlers.audio();
   }),
   details: safe(async action => {
     const pc = current();

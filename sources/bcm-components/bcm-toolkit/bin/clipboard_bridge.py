@@ -213,10 +213,24 @@ def active_plasma():
 
 
 def mode():
-    # Prioritize Gamescope: an outdated WAYLAND_DISPLAY must not imply Plasma.
-    if gamescope_active() and not active_plasma():
-        return 'game'
-    if active_plasma():
+    # A compositor from the previous desktop can still be exiting during a
+    # session switch. Ask logind which desktop is active if both are present.
+    plasma = active_plasma()
+    if gamescope_active():
+        if not plasma:
+            return 'game'
+        try:
+            session = run(['loginctl','show-user',str(os.getuid()),'-p','Display','--value'],timeout=1)
+            if session.returncode == 0 and session.stdout.strip():
+                status = run(['loginctl','show-session',session.stdout.decode().strip(),
+                              '-p','Desktop','-p','Active','-p','Remote'],timeout=1)
+                fields = dict(line.split(b'=',1) for line in status.stdout.splitlines() if b'=' in line)
+                if (status.returncode == 0 and fields.get(b'Active') == b'yes' and fields.get(b'Remote') == b'no'
+                        and fields.get(b'Desktop',b'').lower() in (b'gamescope',b'steam',b'steam gamescope')):
+                    return 'game'
+        except (OSError,subprocess.TimeoutExpired):
+            pass
+    if plasma:
         return 'plasma'
     return 'plasma' if plasma_wayland() else 'game'
 
@@ -372,6 +386,21 @@ def live_edits(raw):
 
 
 def insert_live_edits(edits):
+    if mode() == 'game':
+        from gamescope_keyboard import TextUnavailable, layout_chords, seat_keymap, text_events
+        # Plan every character before deleting any existing text.
+        chords = layout_chords(seat_keymap()) if any(data for _,data,_ in edits) else {}
+        events = []
+        for erase,data,key in edits:
+            events.extend(['14:1','14:0']*erase)
+            events.extend(text_events(data.decode('utf-8'),chords))
+            if key:
+                code = '28' if key == 'Enter' else '111'
+                events.extend((code+':1',code+':0'))
+        if mode() != 'game':
+            raise TextUnavailable('The active graphical session changed during text entry.')
+        ydo('key','--key-delay','0',*events)
+        return
     for erase,data,key in edits:
         keys = ['14:1','14:0']*erase
         if keys:
@@ -460,7 +489,12 @@ def main():
             edits = live_edits(sys.stdin.buffer.read(MAX_RAW_BYTES+1))
         except (ValueError,TypeError) as exc:
             raise RuntimeError('Invalid remote keyboard edits') from exc
-        insert_live_edits(edits)
+        from gamescope_keyboard import TextUnavailable
+        try:
+            insert_live_edits(edits)
+        except TextUnavailable as error:
+            print(error,file=sys.stderr)
+            raise SystemExit(3) from None
     else:
         # Compatible with Android/Termux pipe and iOS SSH "to stdin".
         insert_text(normalize_received_text(sys.stdin.buffer.read(MAX_RAW_BYTES+1)))

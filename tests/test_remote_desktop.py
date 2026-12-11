@@ -270,11 +270,30 @@ class RemoteDesktopTests(unittest.TestCase):
             path.touch()
             self.sessions.layout = Mock()
             self.sessions.layout.restore.return_value = True
-            self.sessions.recovery_failures = 3
+            self.sessions.recovery_budget_blocked = True
             with patch.object(desktop.remote_layout,'journal_path',return_value=path):
                 self.assertTrue(self.sessions.recover_layout())
-                self.sessions.layout.restore.assert_called_once_with(desktop.require_capture_idle,reconcile_only=True)
+                self.sessions.layout.restore.assert_called_once_with(desktop.require_capture_idle)
                 self.stop.assert_not_called()
+
+    def test_recovery_waits_for_desktop_and_retries_readiness_without_a_client(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/'journal'
+            path.touch()
+            self.sessions.layout = Mock()
+            self.sessions.layout.restore.side_effect = [
+                ValueError('KScreen is still loading'),ValueError('KScreen is still loading'),
+                ValueError('KScreen is still loading'),True]
+            with (patch.object(desktop.remote_layout,'journal_path',return_value=path),
+                  patch.object(desktop,'session_kind',side_effect=['game','wayland','wayland','wayland','wayland']),
+                  patch.object(desktop.time,'monotonic',side_effect=[0,15,30,60,120])):
+                self.assertFalse(self.sessions.recover_layout())
+                self.sessions.layout.restore.assert_not_called()
+                for _ in range(3):
+                    self.assertFalse(self.sessions.recover_layout())
+                self.assertTrue(self.sessions.recover_layout())
+                self.assertEqual(self.sessions.layout.restore.call_count,4)
+                self.assertFalse(self.sessions.recovery_budget_blocked)
 
     def test_twenty_stream_cycles_recover_layout_across_connection_modes(self):
         self.config['managed'] = True

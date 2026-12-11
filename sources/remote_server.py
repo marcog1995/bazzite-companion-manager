@@ -564,6 +564,8 @@ class RemoteHandler(BaseHTTPRequestHandler):
                         self._websocket_send(1,b'{"type":"heartbeat"}')
                     elif event.get('type') != 'release':
                         worker.send(event)
+                except remote_input.TextUnavailable:
+                    self._websocket_send(1,b'{"type":"text-unavailable"}')
                 except RuntimeError:
                     self._websocket_close(1011)
                     break
@@ -1204,15 +1206,18 @@ def main():
             try:
                 entries = runtime.refresh_network(access.connections())
                 runtime.reconcile(entries)
-                with session.lock:
-                    if session.current is None and desktop.audio_recovery_path().exists():
-                        desktop.restore_audio_output()
-                    session.recover_layout(event=events.hotplug_cursor if events else None)
                 if time.monotonic() >= next_cleanup:
                     next_cleanup = time.monotonic() + 60
                     runtime.application.transfers.cleanup()
             except (OSError,ValueError,TypeError,KeyError):
                 # A pending configuration write or network change can recover.
+                pass
+            try:
+                with session.lock:
+                    session.recover_layout(event=events.hotplug_cursor if events else None)
+                    if session.current is None and desktop.audio_recovery_path().exists():
+                        desktop.restore_audio_output()
+            except (OSError,ValueError,TypeError,KeyError):
                 pass
             stopping.wait(2)
     finally:

@@ -452,7 +452,10 @@ def main():
           const inventory = {available:true,outputs:[playback],current:playback,message:'Fixture output detected'};
           const power = {id:'power-0123456789ab',name:'Fixture power action',component:'power',runnable:true,confirm:'EXECUTE',shortCommand:'FixturePower'};
           const clipboard = {id:'clipboard-0123456789ab',name:'Send clipboard text',component:'clipboard',clipboard:'insert',shortCommand:'ClipboardSend'};
-          const catalog = {...pc.snapshot.catalog,groups:[{id:'power',title:'Power',entries:[power]},{id:'clipboard',title:'Clipboard',entries:[clipboard]}]};
+          const steam = {id:'steam-0123456789ab',name:'Fixture Steam action',component:'steam',runnable:true};
+          const components = {audio:true,power:true,steam:true,keyboard:true,displays:true,clipboard:true};
+          const catalog = {...pc.snapshot.catalog,groups:[{id:'power',title:'Power',entries:[power]},
+            {id:'steam',title:'Steam',entries:[steam]},{id:'clipboard',title:'Clipboard',entries:[clipboard]}]};
           const original = window.fetch;
           window.fetch = (url, opts) => {
             if (!url.startsWith(pc.endpoint + '/bcm/v1/')) return original(url, opts);
@@ -515,7 +518,7 @@ def main():
               }
             }
             const info = route === 'status' ? {} : {...pc.snapshot,configuration:cfg,catalog};
-            return Promise.resolve(new Response(JSON.stringify({...info,...window.fixtureCapabilities,
+            return Promise.resolve(new Response(JSON.stringify({...info,components,...window.fixtureCapabilities,
               ...(route === 'catalog' ? catalog : {}),protocol:1,revision:rev,catalogStamp:'catalog',
               mode:'https',session:'wayland',cursor:String(cursor)})));
           };
@@ -564,11 +567,25 @@ def main():
         wait_for(lambda: run("return document.querySelector('#banner').textContent") == 'PC settings saved.')
         assert run("return document.querySelector('.alias-fields input')?.value") == 'Draft alias'
         run("location.hash='#audio'; return true;")
-        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Audio')
-        run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Scan audio outputs').click();return true;")
+        wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Actions')
+        assert run("""const sections = [...document.querySelectorAll('details[data-action-category]')];
+            return sections.map(section=>section.dataset.actionCategory).join(',') === 'audio,system,steam' &&
+              sections.every(section=>!section.open) &&
+              !document.querySelector('#navigation a[href="#audio"],#navigation a[href="#system"],#navigation a[href="#steam"]');
+        """) == 'true'
+        run("""document.querySelector('[data-action-category=audio] summary').click();
+            document.querySelector('[data-action-category=steam] summary').click();
+            [...document.querySelectorAll('button')].find(b=>b.textContent === 'Scan audio outputs').click();
+            return true;""")
         wait_for(lambda: run('return document.querySelector("main select option")?.textContent') == 'Fixture speakers')
         run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Switch output').click();return true;")
         wait_for(lambda: run('return window.audioSelection') == 'fixture_sink')
+        assert run("return document.querySelectorAll('.action-category[open]').length") == '2'
+        run("publishCapabilities({componentEnabled:{steam:false}}); return true;")
+        wait_for(lambda: run("return !document.querySelector('[data-action-category=steam]')") == 'true')
+        assert run("return document.querySelector('[data-action-category=audio]').open") == 'true'
+        run("publishCapabilities({componentEnabled:{steam:true}}); return true;")
+        wait_for(lambda: run("return !!document.querySelector('[data-action-category=steam]:not([open])')") == 'true')
         run("location.hash='#displays'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Displays')
         wait_for(lambda: 'Fixture TV' in run('return document.querySelector("#connected-displays")?.innerText'))
@@ -629,8 +646,8 @@ def main():
         """)
         wait_for(lambda: run("return typeof window.finishDisplayApply === 'function'") == 'true')
         run("location.hash='#system'; return true;")
-        wait_for(lambda: 'Fixture power action' in run('return document.querySelector("main").innerText'))
-        run("window.finishDisplayApply();return true;")
+        wait_for(lambda: run('return !!document.querySelector("[data-action-category=system] summary")') == 'true')
+        run("document.querySelector('[data-action-category=system] summary').click(); window.finishDisplayApply();return true;")
         assert run("return document.querySelector('#banner').textContent") == ''
         run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Run').click();return true;")
         wait_for(lambda: run('return window.lastAction?.action') == 'power-0123456789ab')
@@ -1135,6 +1152,7 @@ def main():
                 document.querySelector('#remote-input-device-toggle').getBoundingClientRect().bottom <= innerHeight;
             """) == 'true'
         if os.name == 'posix' and os.environ.get('GDK_BACKEND') == 'x11' and shutil.which('xdotool'):
+            wait_for(lambda: run('return innerWidth >= 940 && innerHeight >= 690') == 'true')
             gi.require_version('GdkX11','4.0')
             from gi.repository import GdkX11
             surface = page.get_surface()

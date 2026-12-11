@@ -181,10 +181,10 @@ export function backup(config, preferences) {
     ...(preferences ? {preferences:backupPreferences(preferences)} : {})};
 }
 
-export const QUICK_ROUTES = ['controllers','keyboard','clipboard','audio','displays','system','desktop'];
+export const QUICK_ROUTES = ['controllers','keyboard','clipboard','actions','displays','desktop'];
 
 export function quickAccess(values) {
-  const valid = Array.isArray(values) ? values.filter(key => QUICK_ROUTES.includes(key)) : QUICK_ROUTES;
+  const valid = Array.isArray(values) ? values.map(key => ['audio','system','steam'].includes(key) ? 'actions' : key).filter(key => QUICK_ROUTES.includes(key)) : QUICK_ROUTES;
   return [...new Set(valid)];
 }
 

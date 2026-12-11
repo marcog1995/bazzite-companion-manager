@@ -100,6 +100,7 @@ class RemoteTests(unittest.TestCase):
             transfer_slots=threading.BoundedSemaphore(3), input_slot=threading.BoundedSemaphore(1),
             download_tickets={}, session_lock=self.server.session_lock)
         self.server.finished = threading.Event()
+        (self.manager.BIN/'gamescope_keyboard.py').touch()
         return 8766
 
     def test_keep_display_layout_requires_streaming_scope_and_confirmation(self):
@@ -229,6 +230,7 @@ class RemoteTests(unittest.TestCase):
         auth,_ = self.pair(port,clipboard=True)
         home = self.manager.HOME
         component_state.set_enabled('remote-clipboard',False,home)
+        (self.manager.BIN/'gamescope_keyboard.py').touch()
         self.assertTrue(self.manager.component_enabled('clipboard'))
         self.assertEqual(self.send(port,'clipboard',{'operation':'read'},auth=auth)[0],409)
         component_state.set_enabled('remote-clipboard',True,home)
@@ -1109,7 +1111,8 @@ class RemoteTests(unittest.TestCase):
                    BCM_FIXTURE_KEYS=str(keys))
         bridge = bin_dir/'clipboard_bridge.py'
         bridge.write_text(
-            "import os, runpy\n"
+            "import os, runpy, sys\n"
+            f"sys.path.insert(0,{str(toolkit)!r})\n"
             f"main = runpy.run_path({str(toolkit/'clipboard_bridge.py')!r})['main']\n"
             "main.__globals__.update(mode=lambda: os.environ['BCM_FIXTURE_MODE'], "
             "session_environment=lambda: dict(os.environ), plasma_wayland=lambda env=None: 'fixture')\n"

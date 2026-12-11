@@ -118,26 +118,33 @@ class LayoutTests(unittest.TestCase):
             observed['DP-1']['hdr'] = True
             self.assertFalse(layout.original_is_active(observed,original))
 
-    def test_reboot_does_not_restore_over_a_different_intentional_layout(self):
+    def test_reboot_restores_original_even_after_kwin_loads_different_geometry(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work)/'journal.json'
             path.touch()
             observed = deepcopy(self.current)
             observed['DP-1']['scale'] = 1.5
+            observed['DP-2']['position'] = [0,200]
+            observed['HDMI-A-1']['vrr'] = None
+            restored = deepcopy(self.current)
+            restored['HDMI-A-1']['vrr'] = None
             temporary = layout.adaptive_plan(self.current,self.modes,(390,844,3,True,True))
-            record = {'version':4,'boot':'previous-boot','original':self.current,'applied':temporary}
+            record = {'version':4,'boot':'previous-boot','original':self.current,'applied':temporary,
+                      'attempts':{'previous-boot':['old']}}
             controller = layout.Layout(None,lambda: 'wayland')
             with (patch.object(layout,'journal_path',return_value=path),
                   patch.object(layout.access,'read',return_value=record),
+                  patch.object(layout,'write_journal'),
                   patch.object(controller,'snapshot',return_value=({},observed,self.modes)),
-                  patch.object(controller,'settled',return_value=({},observed,self.modes)),
+                  patch.object(controller,'settled',side_effect=[
+                      ({},observed,self.modes),({},restored,self.modes)]),
                   patch.object(controller,'invoke') as invoke):
-                with self.assertRaisesRegex(ValueError,'changed after the previous session'):
-                    controller.restore()
-                self.assertTrue(path.exists())
-                self.assertTrue(controller.keep_current(lambda: None))
+                self.assertTrue(controller.restore())
                 self.assertFalse(path.exists())
-                invoke.assert_not_called()
+                self.assertIn('output.DP-1.scale.1',invoke.call_args.args[1])
+                self.assertIn('output.DP-2.position.1920,0',invoke.call_args.args[1])
+                self.assertFalse(any('HDMI-A-1.vrrpolicy' in arg for arg in invoke.call_args.args[1]))
+                self.assertNotIn('previous-boot',record['attempts'])
 
     def test_verified_manual_profile_retires_journal_only_after_success(self):
         with tempfile.TemporaryDirectory() as work:

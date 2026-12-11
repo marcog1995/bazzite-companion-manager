@@ -26,7 +26,7 @@ def _xdg_root(variable, default, home):
     return path if path.is_absolute() and path.is_relative_to(home) else default
 
 
-VERSION = '1.0.9'
+VERSION = '1.0.10'
 CHANNEL = 'stable'
 VERSION_LABEL = VERSION.removesuffix('.0') if VERSION.count('.') == 2 else VERSION
 APP_ID = bcm_paths.APP_ID
@@ -75,6 +75,7 @@ REMOTE_ASSETS = {
     'index.html': 'text/html; charset=utf-8', 'styles.css': 'text/css; charset=utf-8',
     'app.js': 'text/javascript', 'app-update.js': 'text/javascript', 'model.js': 'text/javascript', 'storage.js': 'text/javascript',
     'ui.js': 'text/javascript', 'pdf.js': 'text/javascript', 'sw.js': 'text/javascript',
+    'remote-worker.js': 'text/javascript',
     'manifest.webmanifest': 'application/manifest+json',
     'icons/icon-192.png': 'image/png', 'icons/icon-512.png': 'image/png',
     'icons/apple-touch-icon.png': 'image/png',
@@ -181,6 +182,8 @@ def inspect_pyz(pyz):
             required_content = set(MINIMUM_CONTENT)
             if version_tuple(version) >= (1,0,7):
                 required_content.update(REMOTE_INPUT_CONTENT)
+            if version_tuple(version) >= (1,0,10):
+                required_content.add('BCM-Components/BCM-Toolkit/bin/gamescope_keyboard.py')
             if version_tuple(version) >= (1,0,8):
                 required_content.add('component_state.py')
             if not required_content.issubset(names):
@@ -208,13 +211,17 @@ def inspect_pyz(pyz):
                     raise ValueError('The integrated guides do not match the Manager release')
             if version_tuple(version) >= (1,0,6) and 'components.py' not in names:
                 raise ValueError('Missing BCM component registry')
+            if version_tuple(version) < (1,0,10):
+                assets.discard('remote-worker.js')
+            elif z.read('BCM-Remote/remote-worker.js') != z.read('BCM-Remote/sw.js'):
+                raise ValueError('BCM Remote service worker entry points do not match')
             remote = {'BCM-Remote/'+name for name in (*assets,'LICENSE')}
             if not remote.issubset(names):
                 raise ValueError('Missing BCM Remote component files')
             worker = z.read('BCM-Remote/sw.js').decode('utf-8')
             if f"const VERSION = '{version}-" not in worker:
                 raise ValueError('BCM Remote version does not match the Manager release')
-            for asset in assets - {'sw.js'}:
+            for asset in assets - {'sw.js','remote-worker.js'}:
                 checksum = base64.b64encode(hashlib.sha256(z.read('BCM-Remote/'+asset)).digest()).decode('ascii')
                 if json.dumps(asset)+':'+json.dumps('sha256-'+checksum) not in worker:
                     raise ValueError('BCM Remote asset integrity mismatch: '+asset)

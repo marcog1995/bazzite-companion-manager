@@ -1,5 +1,12 @@
 # Release notes
 
+## 1.0.10
+
+- Launch the latest validated BCM Remote shell offline. Prevent stale server packages and older cached shells from rolling back an installed update.
+- Use the Gamescope seat keymap for Device Keyboard text in Game Mode. Keep the integrated keyboard's physical key and modifier controls.
+- Restore saved display layouts automatically when KDE becomes ready after an interrupted stream or reboot. Wait for a compatible monitor topology, verify the result and maintain a bounded correction budget.
+- Consolidate Audio, System and Steam under **Actions**. Keep independent collapsible panels, existing commands and favorite and search controls.
+
 ## 1.0.9
 
 - Reconcile pending display recovery against the live KDE layout, including after a reboot. Clear the saved recovery state when the original layout is already active or after a selected BCM display profile is verified.

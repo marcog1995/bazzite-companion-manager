@@ -188,6 +188,7 @@ def run(legacy=None):
     fixture = Fixture(first)
     if legacy:
         fixture.manager = re.search(rb'name="bcm-remote-version" content="([^"]+)"',first['index.html'])[1].decode()
+    previous_version = fixture.manager
     expected_build = re.search(rb'name="bcm-remote-build" content="([^"]+)"',second['index.html'])[1].decode()
     read_build = 'return document.querySelector(\'meta[name="bcm-remote-build"]\')?.content'
     # WebKit's network process can still close cache files as the views exit.
@@ -282,7 +283,9 @@ def run(legacy=None):
             assert {key:state['pc'][key] for key in settings} == settings
             assert (state['selected'],state['theme'],state['dock']) == ('fixture','dark','fixture')
             assert state['sensitivity'] == 2.75
-            assert len(state['caches']) == 3 and 'another-application' in state['caches'], state['caches']
+            assert 'another-application' in state['caches'], state['caches']
+            assert 'bcm-shell-version:/' in state['caches'], state['caches']
+            assert len([name for name in state['caches'] if name.startswith('bcm-remote:/:')]) <= 2
             assert any(cache.startswith(f'bcm-remote:/:{VERSION}-') for cache in state['caches'])
             assert fixture.counts['bcm/v1/pair'] == 0
             assert fixture.counts['sw.js'] < 14, fixture.counts
@@ -302,12 +305,13 @@ def run(legacy=None):
             web.js('window.confirm=()=>true; document.getElementById("desktop-keep-layout").click(); return true;')
             wait_for(lambda: web.js('return document.getElementById("desktop-recovery").hidden') == 'true')
 
-            def reopen():
+            def reopen(loaded=True):
                 web.view.load_uri('about:blank')
                 wait_for(lambda: not web.view.is_loading() and web.view.get_uri() == 'about:blank')
                 web.window.close()
                 fresh = Browser(session,url)
-                fresh.loaded()
+                if loaded:
+                    fresh.loaded()
                 return fresh
 
             fixture.offline = True
@@ -317,9 +321,21 @@ def run(legacy=None):
                 const name = (await caches.keys()).find(key => key.endsWith(build));
                 const cache = await caches.open(name);
                 return await cache.delete(new URL('./app.js?b='+build,location.href));""") == 'true'
+            web = reopen(loaded=False)
+            wait_for(lambda: 'installed app files are unavailable' in web.js('return document.body?.textContent || ""'))
+            assert web.version() not in (previous_version,VERSION)
+            fixture.offline = False
             web = reopen()
-            assert web.version() == PREVIOUS
+            assert web.version() == VERSION
             assert web.js('return document.getElementById("view").innerText.includes("Paired fixture")') == 'true'
+            # A serving PC reverting to an old package cannot roll the
+            # browser registration back to the legacy worker.
+            fixture.bundle = {key:value for key,value in first.items() if key != 'remote-worker.js'}
+            fixture.manager = previous_version
+            web.js('try { await (await navigator.serviceWorker.getRegistration()).update(); } catch {} return true;')
+            web = reopen()
+            assert web.version() == VERSION
+            assert web.js('return navigator.serviceWorker.controller.scriptURL.endsWith("/remote-worker.js")') == 'true'
             web.window.close()
 
 

@@ -388,3 +388,12 @@ body{touch-action:manipulation;touch-action:pan-x pan-y}input,select,textarea{fo
   .remote-key-row {gap:3px}
   .remote-key {padding-inline:1px;font-size:.68rem}
 }
+
+.action-category {padding:0}
+.action-category > summary {display:flex;align-items:center;gap:12px;min-height:48px;padding:8px 14px;cursor:pointer}
+.action-category[open] > summary {margin-bottom:4px}
+.action-category > summary::after {content:'›';font-size:1.35rem;margin-inline-start:auto;line-height:1}
+.action-category[open] > summary::after {transform:rotate(90deg)}
+.action-category > summary::-webkit-details-marker {display:none}
+.action-category > .stack {padding:0 12px 12px;gap:10px;min-width:0}
+.action-category h4 {margin:0;font-size:1rem}

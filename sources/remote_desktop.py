@@ -796,6 +796,7 @@ class Sessions:
         self.recovery_due = 0.0
         self.recovery_failures = 0
         self.recovery_event = None
+        self.recovery_budget_blocked = False
         self.recovery_phase = 'pending'
         self.lock = threading.RLock()
         self.lease_changed = threading.Condition(self.lock)
@@ -811,36 +812,42 @@ class Sessions:
     def recover_layout(self, *, force=False, event=None, capture_stopped=False, reset_attempts=False):
         if not remote_layout.journal_path().exists():
             self.recovery_due = self.recovery_failures = 0
+            self.recovery_budget_blocked = False
             return True
         if not self.layout or self.current:
             return False
         now = time.monotonic()
         if event is not None and event != self.recovery_event:
             self.recovery_event = event
-            if self.recovery_failures >= 3 and now >= self.recovery_due:
-                self.recovery_failures = 0
+            self.recovery_budget_blocked = False
+            self.recovery_failures = 0
+            if not self.recovery_due or now >= self.recovery_due - 50:
+                self.recovery_due = min(now+2,self.recovery_due)
         if not force and now < self.recovery_due:
             return False
         if session_kind() != 'wayland':
             self.recovery_phase = 'unavailable'
             self.recovery_due = now+15
             return False
-        read_only = self.recovery_failures >= 3 and not reset_attempts
-        self.recovery_due = now+(30 if read_only else 15)
-        if not read_only:
+        previously_blocked = self.recovery_budget_blocked and not reset_attempts
+        self.recovery_due = now + min(60,15 * 2**min(2,self.recovery_failures))
+        if not previously_blocked:
             self.recovery_phase = 'restoring'
         try:
-            release_capture = (lambda: None) if capture_stopped else require_capture_idle if read_only else stop
+            release_capture = (lambda: None) if capture_stopped else require_capture_idle if previously_blocked else stop
             if reset_attempts:
                 complete = self.layout.retry_restore(release_capture)
-            elif read_only:
-                complete = self.layout.restore(release_capture,reconcile_only=True)
             else:
                 complete = self.layout.restore(release_capture)
             self.recovery_phase = 'clear' if complete else 'pending'
+            if complete:
+                self.recovery_failures = 0
+                self.recovery_budget_blocked = False
             return complete
         except remote_layout.LIFECYCLE_ERRORS as error:
             self.recovery_failures += 1
+            if isinstance(error,remote_layout.RecoveryBudgetExhausted):
+                self.recovery_budget_blocked = True
             self.recovery_phase = 'failed'
             if self.recovery_failures == 1:
                 print(f'BCM Remote display recovery is pending. {error}',flush=True)
