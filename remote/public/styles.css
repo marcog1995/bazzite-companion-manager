@@ -397,3 +397,10 @@ body{touch-action:manipulation;touch-action:pan-x pan-y}input,select,textarea{fo
 .action-category > summary::-webkit-details-marker {display:none}
 .action-category > .stack {padding:0 12px 12px;gap:10px;min-width:0}
 .action-category h4 {margin:0;font-size:1rem}
+
+.profile-summary {display:flex;align-items:center;gap:8px;list-style:none}
+.profile-summary::-webkit-details-marker {display:none}
+.profile-summary::before {content:'›';font-size:1.35rem;line-height:1}
+details[open] > .profile-summary::before {transform:rotate(90deg)}
+.profile-summary > span {min-width:0;flex:1;overflow-wrap:anywhere}
+.profile-summary > button {min-height:44px;flex-shrink:0}

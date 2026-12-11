@@ -111,7 +111,7 @@ export function permittedSection(id,pc,state,desktop) {
   if (id === 'clipboard') return clipboardAvailable(pc,state);
   if (id === 'remote-input') return remoteInputAvailable(pc,state);
   if (id === 'file-transfer') return state.fileTransfer === true;
-  if (id === 'actions') return audioControlsAvailable(pc,state) || actionGroups(pc,state).length > 0;
+  if (id === 'actions') return actionGroups(pc,state).length > 0;
   return scopes.includes('configuration') && (!components||components[id]||id==='controllers');
 }
 
@@ -469,7 +469,7 @@ function audioControlsAvailable(pc,state) {
 
 export function actionPage(pc,state,h,expanded) {
   const groups = actionGroups(pc,state);
-  const audio = audioControlsAvailable(pc,state);
+  const audio = pc && audioControlsAvailable(pc,state);
   const online = state.connection === 'Online';
   const liveOutputs = online ? state.audio?.inventory?.outputs?.filter(output => output.available) ?? [] : [];
   const outputChoice = select(liveOutputs.map(output => [output.id,output.label]),state.audio?.inventory?.current?.id);
@@ -482,16 +482,12 @@ export function actionPage(pc,state,h,expanded) {
       'Connect to the PC to scan live audio outputs.'),
     online && state.audio && grid(Object.entries(audioLabels).map(([key,label]) =>
       node('div',{},node('h4',{},label),notice(state.audio[key] || 'Unavailable')))));
-  const category = action => ['audio','steam'].includes(action.component) ? action.component : 'system';
-  const sections = [['audio','Audio'],['system','System'],['steam','Steam']].map(([id,label]) => {
-    const sections = groups.map(group => ({...group,entries:group.entries.filter(action => category(action) === id)}))
-      .filter(group => group.entries.length);
-    if (!sections.length && !(id === 'audio' && audio)) return null;
+  const sections = groups.map(group => {
+    const {id,title:label} = group;
     return node('details',{class:'action-category',open:expanded.has(id),'data-action-category':id},
-      node('summary',{},icon(id),node('span',{},label)),
-      node('div',{class:'stack'},id === 'audio' && audioState,...sections.map(group =>
-        card(group.title !== label && node('h3',{},group.title),group.entries.map(action => renderAction(group,action))))));
-  }).filter(Boolean);
+      node('summary',{},icon(Object.hasOwn(paths,id) ? id : actionIcon(group.entries[0])),node('span',{},label)),
+      node('div',{class:'stack'},id === 'audio' && audioState,card(group.entries.map(action => renderAction(group,action)))));
+  });
   return node('div',{class:'stack'},title('Actions'),sections.length ? sections :
     card(notice('There are no actions available for this device.')));
 
@@ -959,17 +955,17 @@ export function displaysPage(pc, state, h) {
   const names = new Set([...inventory.map(display => display.name), ...Object.values(profiles).flatMap(p => Object.keys(p.outputs))]);
   const saved = Object.entries(profiles).map(([name, profile]) => displayEditor(name, profile));
   return node('div', {class:'stack'}, title('Displays', 'Edit saved layouts offline. Applying a layout requires KDE and a live PC.'),
+    card(node('div', {class:'toolbar spread'}, node('h2', {}, 'Display Profiles'),
+      button('New profile', h.addDisplay, {kind:'primary', disabled:state.newDisplay})),
+      state.newDisplay && displayEditor('', {description:'', outputs:Object.fromEntries(inventory.map(d => [d.name, {
+        enabled:d.enabled, primary:d.primary, scale:d.scale, orientation:d.orientation, position:d.position, mode:d.currentMode, hdr:d.hdr,
+      }]))}), saved.length ? saved : notice('No profiles saved.')),
     connectedDisplays(pc, state, h),
     card(row(node('h2', {}, live ? 'Live layout inventory' : 'Saved layout inventory'),
       button('Detect displays', h.discover, {disabled:state.connection !== 'Online', symbol:'sync'})),
       inventory.length ? grid(inventory.map(d => node('div', {}, node('h3', {}, d.label || d.name),
         notice([d.name,d.currentMode,d.hdr ? 'HDR' : '', d.orientation, d.scale ? '×' + d.scale : ''].filter(Boolean).join(' · ')))))
-        : notice('No display inventory has been saved.')),
-    card(node('div', {class:'toolbar spread'}, node('h2', {}, 'Display Profiles'),
-      button('New profile', h.addDisplay, {kind:'primary', disabled:state.newDisplay})),
-      state.newDisplay && displayEditor('', {description:'', outputs:Object.fromEntries(inventory.map(d => [d.name, {
-        enabled:d.enabled, primary:d.primary, scale:d.scale, orientation:d.orientation, position:d.position, mode:d.currentMode, hdr:d.hdr,
-      }]))}), saved.length ? saved : notice('No profiles saved.')));
+        : notice('No display inventory has been saved.')));
 
   function displayEditor(name, profile) {
     const editingNew = !name;
@@ -1090,10 +1086,17 @@ export function displaysPage(pc, state, h) {
       }
     };
     const saveButton = button('Save profile', store, {kind:'primary'});
-    const applyButton = !editingNew && button('Apply saved profile', () => h.apply(name),
-      {disabled:!canApplyDisplay(pc,state,name)});
-    if (applyButton) applyButton.dataset.applyProfile = name;
-    return node('details', {open:editingNew}, node('summary', {}, name || 'New profile'),
+    const applyButton = !editingNew && button('Apply', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      h.apply(name);
+    }, {disabled:!canApplyDisplay(pc,state,name)});
+    if (applyButton) {
+      applyButton.dataset.applyProfile = name;
+      applyButton.setAttribute('aria-label','Apply ' + name);
+    }
+    return node('details', {open:editingNew}, node('summary', {class:applyButton && 'profile-summary'},
+      applyButton ? node('span',{},name) : 'New profile', applyButton),
       node('div', {class:'stack'}, profileName && field('Profile name', profileName), field('Description', description),
         node('div', {class:'display-workspace'}, node('div',{class:'stack'},canvas,hint,snapLabel),list),
         node('details', {}, node('summary', {}, 'Audio output'),
@@ -1109,8 +1112,7 @@ export function displaysPage(pc, state, h) {
           button('Delete', () => { if (confirm('Delete this display profile?')) h.edit(doc => {
             if (!equal(profile, doc.displays[name])) throw Error('The saved profile changed. Review it before deleting.');
             delete doc.displays[name];
-          }); }, {kind:'danger'}),
-          applyButton)));
+          }); }, {kind:'danger'}))));
   }
 }
 

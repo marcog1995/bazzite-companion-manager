@@ -5,7 +5,8 @@
 - Launch the latest validated BCM Remote shell offline. Prevent stale server packages and older cached shells from rolling back an installed update.
 - Use the Gamescope seat keymap for Device Keyboard text in Game Mode. Keep the integrated keyboard's physical key and modifier controls.
 - Restore saved display layouts automatically when KDE becomes ready after an interrupted stream or reboot. Wait for a compatible monitor topology, verify the result and maintain a bounded correction budget.
-- Consolidate Audio, System and Steam under **Actions**. Keep independent collapsible panels, existing commands and favorite and search controls.
+- Show the Manager's synchronized action categories as separate collapsible panels under **Actions**. Keep existing commands, Favorites and Search.
+- Put **Display Profiles** first on the Remote Displays page and add **Apply** beside each saved profile name.
 
 ## 1.0.9
 

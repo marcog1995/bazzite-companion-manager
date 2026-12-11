@@ -454,8 +454,13 @@ def main():
           const clipboard = {id:'clipboard-0123456789ab',name:'Send clipboard text',component:'clipboard',clipboard:'insert',shortCommand:'ClipboardSend'};
           const steam = {id:'steam-0123456789ab',name:'Fixture Steam action',component:'steam',runnable:true};
           const components = {audio:true,power:true,steam:true,keyboard:true,displays:true,clipboard:true};
-          const catalog = {...pc.snapshot.catalog,groups:[{id:'power',title:'Power',entries:[power]},
-            {id:'steam',title:'Steam',entries:[steam]},{id:'clipboard',title:'Clipboard',entries:[clipboard]}]};
+          const catalog = {...pc.snapshot.catalog,groups:[
+            {id:'audio',title:'Audio actions',entries:[{id:'audio-fixture',name:'Volume up',component:'audio'}]},
+            {id:'displays',title:'Display profiles and HDR',entries:[{id:'displays-fixture',name:'Display status',component:'displays'}]},
+            {id:'steam',title:'Steam management',entries:[steam]},
+            {id:'system',title:'System actions',entries:[{id:'system-fixture',name:'Screen Lock',component:'steam'}]},
+            {id:'power',title:'Power management',entries:[power]},
+            {id:'clipboard',title:'Clipboard / mobile text',entries:[clipboard]}]};
           const original = window.fetch;
           window.fetch = (url, opts) => {
             if (!url.startsWith(pc.endpoint + '/bcm/v1/')) return original(url, opts);
@@ -569,7 +574,9 @@ def main():
         run("location.hash='#audio'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Actions')
         assert run("""const sections = [...document.querySelectorAll('details[data-action-category]')];
-            return sections.map(section=>section.dataset.actionCategory).join(',') === 'audio,system,steam' &&
+            return sections.map(section=>section.dataset.actionCategory).join(',') === 'audio,displays,steam,system,power,clipboard' &&
+              sections.find(section=>section.dataset.actionCategory==='system').textContent.includes('Screen Lock') &&
+              sections.find(section=>section.dataset.actionCategory==='displays').querySelector('summary').textContent === 'Display profiles and HDR' &&
               sections.every(section=>!section.open) &&
               !document.querySelector('#navigation a[href="#audio"],#navigation a[href="#system"],#navigation a[href="#steam"]');
         """) == 'true'
@@ -588,6 +595,8 @@ def main():
         wait_for(lambda: run("return !!document.querySelector('[data-action-category=steam]:not([open])')") == 'true')
         run("location.hash='#displays'; return true;")
         wait_for(lambda: run('return document.querySelector("main h1")?.textContent') == 'Displays')
+        assert run("""return [...document.querySelectorAll('#view h2')].slice(0,2).map(heading=>heading.textContent)
+            .join(',') === 'Display Profiles,Connected Displays';""") == 'true'
         wait_for(lambda: 'Fixture TV' in run('return document.querySelector("#connected-displays")?.innerText'))
         run("""
           window.confirm = window.prompt = window.alert = () => { throw Error('Actions must not open a confirmation'); };
@@ -640,16 +649,20 @@ def main():
         run("""
           window.holdDisplayApply = true;
           const apply = document.querySelector('[data-apply-profile]');
-          apply.closest('details').open = true;
+          const profile = apply.closest('details');
+          if (apply.parentElement.tagName !== 'SUMMARY' || apply.getAttribute('aria-label') !== 'Apply Living Room')
+            throw Error('Apply must remain next to the saved profile name.');
+          if (profile.open) throw Error('Expected the editor to be closed.');
           apply.click();
+          if (profile.open) throw Error('Apply opened the profile editor.');
           return true;
         """)
         wait_for(lambda: run("return typeof window.finishDisplayApply === 'function'") == 'true')
         run("location.hash='#system'; return true;")
-        wait_for(lambda: run('return !!document.querySelector("[data-action-category=system] summary")') == 'true')
-        run("document.querySelector('[data-action-category=system] summary').click(); window.finishDisplayApply();return true;")
+        wait_for(lambda: run('return !!document.querySelector("[data-action-category=power] summary")') == 'true')
+        run("document.querySelector('[data-action-category=power] summary').click(); window.finishDisplayApply();return true;")
         assert run("return document.querySelector('#banner').textContent") == ''
-        run("[...document.querySelectorAll('button')].find(b => b.textContent === 'Run').click();return true;")
+        run("[...document.querySelectorAll('[data-action-category=power] button')].find(b => b.textContent === 'Run').click();return true;")
         wait_for(lambda: run('return window.lastAction?.action') == 'power-0123456789ab')
         run("""
           location.hash = '#actions';
